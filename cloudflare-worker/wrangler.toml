@@ -6,7 +6,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "gh3sync-directory"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "1d4e0cf5-a996-4555-af8d-91f2ab4121e9"
 
 [[durable_objects.bindings]]
 name = "PRESENCE_ROOM"
