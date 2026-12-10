@@ -1702,8 +1702,8 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
     }
 });
 
-// DIRECT SONG DOWNLOAD FROM CONNECTED USER
-app.MapGet("/api/peer/download-file", async (string remoteUrl, string songId, IHttpClientFactory clientFactory, SyncLogger logger, SecurityService sec) =>
+// DIRECT SONG DOWNLOAD FROM CONNECTED USER (Multi-Path Challenge-HMAC + Built-In Relay)
+app.MapGet("/api/peer/download-file", async (string remoteUrl, string songId, string? friendCode, IHttpClientFactory clientFactory, FriendService friends, SyncLogger logger, SecurityService sec) =>
 {
     var cleanUrl = remoteUrl?.Trim() ?? "";
     var cleanSongId = songId?.Trim() ?? "";
@@ -1713,26 +1713,30 @@ app.MapGet("/api/peer/download-file", async (string remoteUrl, string songId, IH
 
     string? pin = null;
     string? token = null;
-    var uri = new Uri(cleanUrl);
-    var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-    if (!string.IsNullOrEmpty(query["pin"])) pin = query["pin"];
-    if (!string.IsNullOrEmpty(query["token"])) token = query["token"];
-
-    var baseUrl = $"{uri.Scheme}://{uri.Authority}";
+    var baseUrl = cleanUrl;
+    if (!cleanUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase))
+    {
+        var uri = new Uri(cleanUrl);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        if (!string.IsNullOrEmpty(query["pin"])) pin = query["pin"];
+        if (!string.IsNullOrEmpty(query["token"])) token = query["token"];
+        baseUrl = $"{uri.Scheme}://{uri.Authority}";
+    }
 
     try
     {
-        logger.LogInfo($"Downloading song package '{cleanSongId}' from connected user at: {baseUrl}");
-        var client = clientFactory.CreateClient();
-        client.Timeout = TimeSpan.FromMinutes(5);
-        if (!string.IsNullOrEmpty(pin)) client.DefaultRequestHeaders.Add("X-GH3-PIN", pin);
-        if (!string.IsNullOrEmpty(token)) client.DefaultRequestHeaders.Add("X-GH3-Trust-Token", token);
+        var (resolvedTarget, _, transport) = await friends.RaceBestEndpointAsync(friendCode, baseUrl, customClient: clientFactory.CreateClient());
+        var target = resolvedTarget ?? baseUrl;
+        logger.LogInfo($"Downloading song package '{cleanSongId}' from connected user at: {target} ({transport})");
 
-        var sharedSecret = !string.IsNullOrEmpty(token) ? token : (!string.IsNullOrEmpty(pin) ? pin : sec.PairingPin);
-        var downloadUrl = $"{baseUrl}/api/download/{Uri.EscapeDataString(cleanSongId)}";
+        var explicitSecret = !string.IsNullOrEmpty(token) ? token : pin;
+        var dlRes = await friends.ExecuteAuthenticatedPeerRequestAsync(
+            target, HttpMethod.Get, $"/api/download/{Uri.EscapeDataString(cleanSongId)}", sec, explicitSecret, friendCode, customClient: clientFactory.CreateClient());
+        if (!dlRes.Ok)
+            return Results.BadRequest(new { error = $"Peer download failed (HTTP {dlRes.StatusCode}): {dlRes.Error}" });
 
-        var encryptedBytes = await client.GetByteArrayAsync(downloadUrl);
-        var zipBytes = sec.DecryptPayload(encryptedBytes, sharedSecret);
+        var sharedSecret = !string.IsNullOrEmpty(dlRes.UsedSecret) ? dlRes.UsedSecret : (!string.IsNullOrEmpty(explicitSecret) ? explicitSecret : sec.PairingPin);
+        var zipBytes = sec.DecryptPayload(dlRes.Body, sharedSecret);
 
         logger.LogInfo($"Successfully downloaded '{cleanSongId}' ({zipBytes.Length:N0} bytes) from connected user.");
         return Results.File(zipBytes, "application/zip", $"{cleanSongId}.gh3song");
@@ -1992,6 +1996,7 @@ if (args.Contains("--verify-features") || args.Contains("--self-test"))
     var savedFriendsSnapshot = JsonSerializer.Serialize(AppConfig.Current.Friends);
     var savedReqSnapshot = JsonSerializer.Serialize(AppConfig.Current.FriendRequests);
     var savedUnfriendSnapshot = JsonSerializer.Serialize(AppConfig.Current.UnfriendedTimestampsUtc);
+    var savedCreatedDirsSnapshot = JsonSerializer.Serialize(AppConfig.Current.CreatedSongDirectories);
     var savedP2pOnline = AppConfig.Current.P2pOnlineEnabled;
     var savedBuiltInRelay = AppConfig.Current.UseBuiltInRelay;
     var savedWorkerUrl = AppConfig.Current.WorkerRelayUrl;
@@ -2226,8 +2231,10 @@ if (args.Contains("--verify-features") || args.Contains("--self-test"))
                 }
             });
 
+            int relayForwardCalls = 0;
             mockWorkerApp.MapPost("/api/relay/forward/{targetCode}", async (string targetCode, HttpContext ctx) =>
             {
+                Interlocked.Increment(ref relayForwardCalls);
                 if (!wsByCode.TryGetValue(targetCode, out var ws) || ws.State != System.Net.WebSockets.WebSocketState.Open)
                     return Results.StatusCode(502);
                 using var sr = new StreamReader(ctx.Request.Body);
@@ -2261,11 +2268,59 @@ if (args.Contains("--verify-features") || args.Contains("--self-test"))
             // Verify localhost-only route is BLOCKED over Built-In Relay (403 Forbidden!)
             var relayStatusBlocked = await signalingRelay.SendRelayHttpAsync(AppConfig.Current.FriendCode, HttpMethod.Get, "/api/status");
 
+            // Test chunked >950 KB song package download + decrypt over Built-In Relay + default Worker URL check!
+            bool chunkedSongSyncOk = false;
+            var testChunkDir = Path.Combine(Path.GetTempPath(), $"gh3_chunk_sync_{Guid.NewGuid():N}");
+            try
+            {
+                Directory.CreateDirectory(testChunkDir);
+                File.WriteAllText(Path.Combine(testChunkDir, "song.ini"),
+                    "[song]\nname = RelayChunkTest\nartist = Mad Scientist\ncompiled_song_id = selftestchunk\n");
+                File.WriteAllText(Path.Combine(testChunkDir, "notes.chart"), "[Song]\n{\n  Name = \"RelayChunkTest\"\n  Resolution = 192\n}\n");
+                var noise = new byte[950_000];
+                Random.Shared.NextBytes(noise);
+                File.WriteAllBytes(Path.Combine(testChunkDir, "song.ogg"), noise);
+
+                AppConfig.Current.CreatedSongDirectories ??= new();
+                AppConfig.Current.CreatedSongDirectories.Add(testChunkDir);
+                friendService.AddFriendByCode(AppConfig.Current.FriendCode, AppConfig.Current.Username, $"http://127.0.0.1:{port}");
+                var selfSecret = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, AppConfig.Current.FriendCode);
+                var selfF = AppConfig.Current.Friends.First(f => f.FriendCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase));
+                selfF.IsTrusted = true;
+                selfF.TrustToken = selfSecret;
+
+                int callsBefore = relayForwardCalls;
+                var dlChunkRes = await friendService.ExecuteAuthenticatedPeerRequestAsync(
+                    $"relay://{AppConfig.Current.FriendCode}",
+                    HttpMethod.Get,
+                    "/api/download/selftestchunk",
+                    securityService,
+                    selfSecret,
+                    AppConfig.Current.FriendCode);
+                int callsUsed = relayForwardCalls - callsBefore;
+                if (dlChunkRes.Ok && dlChunkRes.Body.Length > 0)
+                {
+                    var decZip = securityService.DecryptPayload(dlChunkRes.Body, selfSecret);
+                    using var msZip = new MemoryStream(decZip);
+                    using var za = new ZipArchive(msZip, ZipArchiveMode.Read);
+                    chunkedSongSyncOk = za.GetEntry("metadata.json") != null && za.GetEntry("notes.chart") != null && callsUsed >= 4;
+                }
+            }
+            catch (Exception exChunk) { Console.WriteLine($"  [WARN] Chunked relay song sync check error: {exChunk.Message}"); }
+            finally
+            {
+                AppConfig.Current.Friends.RemoveAll(f => f.FriendCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase));
+                AppConfig.Current.CreatedSongDirectories?.Remove(testChunkDir);
+                try { if (Directory.Exists(testChunkDir)) Directory.Delete(testChunkDir, true); } catch { }
+            }
+
+            bool defaultConfigOk = AppConfigData.DefaultWorkerRelayUrl == "https://gh3sync-relay.tbailey639.workers.dev" && AppConfig.Current.MinimizeToTray;
             workerAndRelayPassed = signalingRelay.IsWorkerWebSocketConnected && verifiedEcdsaSignature && regOk &&
-                                   resolved.Found && relayProf.Ok && relayStatusBlocked.StatusCode == 403;
+                                   resolved.Found && relayProf.Ok && relayStatusBlocked.StatusCode == 403 &&
+                                   chunkedSongSyncOk && defaultConfigOk;
             Console.WriteLine(workerAndRelayPassed
-                ? $"  [PASS] Worker ECDSA verified, WS connected, /api/profile relayed (HTTP {relayProf.StatusCode}), local-only /api/status blocked over relay (HTTP {relayStatusBlocked.StatusCode})."
-                : $"  [FAIL] ws={signalingRelay.IsWorkerWebSocketConnected}, ecdsa={verifiedEcdsaSignature}, reg={regOk}, prof={relayProf.Ok}/{relayProf.StatusCode}, block={relayStatusBlocked.StatusCode}");
+                ? $"  [PASS] Worker ECDSA verified, WS connected, /api/profile relayed (HTTP {relayProf.StatusCode}), local-only /api/status blocked (HTTP {relayStatusBlocked.StatusCode}), chunked >950KB song relay={chunkedSongSyncOk} ({relayForwardCalls} relay hops), defaultWorkerUrl OK."
+                : $"  [FAIL] ws={signalingRelay.IsWorkerWebSocketConnected}, ecdsa={verifiedEcdsaSignature}, reg={regOk}, prof={relayProf.Ok}/{relayProf.StatusCode}, block={relayStatusBlocked.StatusCode}, chunked={chunkedSongSyncOk}, def={defaultConfigOk}");
 
             // ----- TEST 5: Auth Bypass Closed + Multi-Path Nonce Switch + Symmetric Unfriend Lockout -----
             Console.WriteLine("[TEST 5] Testing Nonce across IP switch, No Sender-Code Bypass & Symmetric Unfriend 401 Lockout...");
@@ -2356,6 +2411,7 @@ if (args.Contains("--verify-features") || args.Contains("--self-test"))
             AppConfig.Current.Friends = JsonSerializer.Deserialize<List<FriendEntry>>(savedFriendsSnapshot) ?? new();
             AppConfig.Current.FriendRequests = JsonSerializer.Deserialize<List<FriendRequestItem>>(savedReqSnapshot) ?? new();
             AppConfig.Current.UnfriendedTimestampsUtc = JsonSerializer.Deserialize<Dictionary<string, long>>(savedUnfriendSnapshot) ?? new(StringComparer.OrdinalIgnoreCase);
+            AppConfig.Current.CreatedSongDirectories = JsonSerializer.Deserialize<List<string>>(savedCreatedDirsSnapshot) ?? new();
             AppConfig.Current.P2pOnlineEnabled = savedP2pOnline;
             AppConfig.Current.UseBuiltInRelay = savedBuiltInRelay;
             AppConfig.Current.WorkerRelayUrl = savedWorkerUrl;
@@ -2433,9 +2489,9 @@ else
 
             wpfApp.Startup += async (_, _) =>
             {
-                // Apply Full-App GPU Acceleration Mode from Config (Direct3D Tier 2 HW vs Software WARP)
+                // Apply Full-App GPU Acceleration Mode on startup, probe GPU off UI thread to avoid splash stall
                 GpuAccelerationService.ApplyRenderMode(AppConfig.Current.EnableGpuAcceleration);
-                GpuAccelerationService.Initialize(syncLogger);
+                var gpuInitTask = Task.Run(() => GpuAccelerationService.Initialize(syncLogger));
 
                 var splash = new GH3_Sync.Views.SplashWindow();
                 splash.Show();
@@ -2539,6 +2595,9 @@ else
                 mainWin.Opacity = 1;
                 mainWin.Show();
                 mainWin.Activate();
+                _ = gpuInitTask.ContinueWith(_ =>
+                    mainWin.Dispatcher.BeginInvoke(() => mainWin.RefreshGpuTelemetryDisplay()),
+                    TaskScheduler.Default);
             };
 
             wpfApp.Run();

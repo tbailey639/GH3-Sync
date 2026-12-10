@@ -71,7 +71,7 @@
                             <TextBlock Text="GH3" FontSize="21" FontWeight="Black" Foreground="{DynamicResource TextPrimary}"/>
                             <TextBlock Text="-SYNC" FontSize="21" FontWeight="Black" Foreground="{DynamicResource FlameGradient}"/>
                             <Border Background="{DynamicResource VersionBadgeBg}" BorderBrush="{DynamicResource VersionBadgeBorder}" BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.6.0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.6.1" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
                             </Border>
                         </StackPanel>
                         <TextBlock Text="Guitar Hero III Companion  •  Studio Edition  •  by Mad Scientist" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
@@ -154,8 +154,8 @@
                     <TextBlock Text="WHAT'S NEW" FontSize="10.5" FontWeight="Black" Foreground="#000000"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.6.0: Onogami Studio v3, Full-Song Chants &amp; OpenSpy Multi-Path P2P" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
-                    <TextBlock x:Name="WhatsNewSubtitleText" Text="• Full-Song Stereo Stadium Chants • 65–240 BPM &amp; Cutoff Charting • Multi-Path P2P + Built-In Relay + Symmetric Unfriend + OpenSpy" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.6.1: Built-In Global Relay, Chunked Sync &amp; Snappy Tray/UI Engine" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
+                    <TextBlock x:Name="WhatsNewSubtitleText" Text="• Built-In Cloudflare D1/WS Relay Active Out-of-the-Box • Multi-Chunk Relay Song Sync • Zero-Lag Tab &amp; Tray Engine" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
                 </StackPanel>
                 <Button Grid.Column="2" Content="✕" Style="{StaticResource OutlineButton}" Padding="10,4" VerticalAlignment="Center" Click="DismissWhatsNewBanner_Click" ToolTip="Dismiss What's New"/>
             </Grid>
@@ -1611,11 +1611,12 @@
 
                                     <TextBlock Text="Behavior &amp; P2P Privacy" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,10"/>
                                     <CheckBox x:Name="SettingsDirectInstallChk" Content="Install imported and synced songs directly into Guitar Hero III" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="SettingsMinToTrayChk" Content="Minimize to system tray (keep P2P active when minimized or closing window)" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsMinLaunchChk" Content="Minimize GH3-Sync to system tray when launching GH3.exe" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsP2pOnlineChk" Content="Online P2P Sharing Enabled (uncheck for Offline Mode — blocks external peers &amp; closes UPnP port 7373)" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsUseBuiltInRelayChk" Content="Enable Built-In Cloudflare Worker Relay fallback when direct P2P / UPnP is blocked by CGNAT" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Cloudflare Worker Signaling &amp; Relay URL (Leave blank for local/rendezvous P2P)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="SettingsWorkerRelayUrlBox" Margin="0,0,0,10" FontFamily="Consolas" ToolTip="Example: https://gh3-sync-signaling.yourname.workers.dev"/>
+                                    <TextBlock Text="Cloudflare Worker Signaling &amp; Relay URL (Pre-configured default active; override only if self-hosting)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="SettingsWorkerRelayUrlBox" Margin="0,0,0,10" FontFamily="Consolas" ToolTip="Default: https://gh3sync-relay.tbailey639.workers.dev"/>
                                     <CheckBox x:Name="SettingsDiscordRpcChk" Content="Enable Discord Rich Presence (show live Guitar Hero III / GH3-Sync status on Discord)" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsNormalizeDefaultChk" Content="Auto-Normalize created song volume via two-pass linear mastering (-13.5 LUFS @ 48 kHz)" Margin="0,0,0,10"/>
 
@@ -2077,7 +2078,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock x:Name="CreditsVersionTitle" Text="GH3-Sync v1.6.0 — Created by Mad Scientist" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                        <TextBlock x:Name="CreditsVersionTitle" Text="GH3-Sync v1.6.1 — Created by Mad Scientist" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
                                             <TextBlock Text="GitHub: " FontSize="12.5" Foreground="{DynamicResource TextMuted}"/>
                                             <TextBlock FontSize="12.5">
@@ -2088,7 +2089,7 @@
                                                 <Hyperlink NavigateUri="https://github.com/tbailey639/GH3-Sync" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource CardInfoTitle}">GH3-Sync Repository</Hyperlink>
                                             </TextBlock>
                                         </StackPanel>
-                                        <TextBlock x:Name="AboutUpdateStatus" Text="Version 1.6.0 (Onogami Studio v3, Full-Song Crowd, Multi-Path P2P Relay &amp; OpenSpy)" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock x:Name="AboutUpdateStatus" Text="Version 1.6.1 (Built-In Global Relay, Chunked CGNAT Song Sync &amp; Snappy UI/Tray)" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="Check for Updates" Style="{StaticResource FlameButton}" VerticalAlignment="Center" Click="CheckUpdatesBtn_Click"/>
                                 </Grid>

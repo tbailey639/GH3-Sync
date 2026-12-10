@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -91,6 +92,15 @@ public class SignalingRelayService
     private readonly SemaphoreSlim _wsSendLock = new(1, 1);
     private readonly HashSet<string> _processedMessageIds = new();
     private readonly object _dedupLock = new();
+
+    private sealed class CachedRelayResponse
+    {
+        public byte[] Bytes { get; init; } = Array.Empty<byte>();
+        public DateTime ExpiresUtc { get; init; }
+    }
+
+    private const int MaxSingleRelayResponseBytes = 384 * 1024;
+    private readonly ConcurrentDictionary<string, CachedRelayResponse> _relayChunkCache = new();
 
     public static Func<string>? ActivityStatusProvider { get; set; }
     public static Func<List<string>>? BestEndpointsProvider { get; set; }
@@ -929,48 +939,117 @@ public class SignalingRelayService
         var normTarget = NormalizeCode(targetCode);
         try
         {
-            var relayBody = JsonSerializer.Serialize(new
-            {
-                method = method.Method,
-                path = pathAndQuery.StartsWith("/") ? pathAndQuery : "/" + pathAndQuery,
-                headers = headers ?? new Dictionary<string, string>(),
-                contentType = contentType ?? "",
-                bodyBase64 = bodyBytes != null && bodyBytes.Length > 0 ? Convert.ToBase64String(bodyBytes) : ""
-            });
+            var single = await SendSingleRelayRequestAsync(normTarget, method, pathAndQuery, headers, bodyBytes, contentType, ct);
+            if (single.ChunkedInfo is not { } chunkMeta)
+                return single.Response;
 
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/relay/forward/{Uri.EscapeDataString(normTarget)}")
-            {
-                Content = new StringContent(relayBody, Encoding.UTF8, "application/json")
-            };
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            linked.CancelAfter(TimeSpan.FromSeconds(28));
-            using var resp = await _http.SendAsync(req, linked.Token);
-            var rawText = await resp.Content.ReadAsStringAsync(linked.Token);
+            if (chunkMeta.TotalBytes <= 0)
+                return new RelayHttpResponse(single.Response.Ok, single.Response.StatusCode, Array.Empty<byte>(), single.Response.Headers, single.Response.Error);
 
-            try
+            // Reassemble oversized song/customs responses across <1 MiB DO WebSocket slices
+            var combined = new byte[chunkMeta.TotalBytes];
+            int offset = 0;
+            int chunkSize = Math.Clamp(chunkMeta.ChunkSize, 32 * 1024, MaxSingleRelayResponseBytes);
+
+            while (offset < chunkMeta.TotalBytes)
             {
-                using var doc = JsonDocument.Parse(rawText);
-                var root = doc.RootElement;
-                int innerStatus = root.TryGetProperty("status", out var st) && st.TryGetInt32(out var sInt) ? sInt : (int)resp.StatusCode;
-                string b64 = root.TryGetProperty("bodyBase64", out var bP) ? bP.GetString() ?? "" : "";
-                byte[] outBytes = !string.IsNullOrEmpty(b64) ? Convert.FromBase64String(b64) : Encoding.UTF8.GetBytes(rawText);
-                var respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                if (root.TryGetProperty("headers", out var hdrObj) && hdrObj.ValueKind == JsonValueKind.Object)
+                int count = Math.Min(chunkSize, chunkMeta.TotalBytes - offset);
+                string chunkPath = $"__relay_chunk/{Uri.EscapeDataString(chunkMeta.ChunkId)}?offset={offset}&count={count}";
+                RelayHttpResponse? sliceRes = null;
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    foreach (var p in hdrObj.EnumerateObject())
-                        respHeaders[p.Name] = p.Value.GetString() ?? "";
+                    sliceRes = (await SendSingleRelayRequestAsync(normTarget, HttpMethod.Get, chunkPath, headers, null, null, ct)).Response;
+                    if (sliceRes.Ok) break;
+                    await Task.Delay(150, ct);
                 }
-                bool ok = innerStatus >= 200 && innerStatus < 300;
-                return new RelayHttpResponse(ok, innerStatus, outBytes, respHeaders, ok ? null : $"HTTP {innerStatus}");
+
+                if (sliceRes == null || !sliceRes.Ok)
+                {
+                    return new RelayHttpResponse(false, sliceRes?.StatusCode ?? 502, Array.Empty<byte>(), chunkMeta.Headers,
+                        $"Relay chunk fetch failed at offset {offset}/{chunkMeta.TotalBytes}: {sliceRes?.Error}");
+                }
+
+                if (sliceRes.Body.Length == 0)
+                    return new RelayHttpResponse(false, 502, Array.Empty<byte>(), chunkMeta.Headers, "Unexpected empty relay chunk.");
+
+                int copyLen = Math.Min(sliceRes.Body.Length, chunkMeta.TotalBytes - offset);
+                Buffer.BlockCopy(sliceRes.Body, 0, combined, offset, copyLen);
+                offset += copyLen;
             }
-            catch
-            {
-                return new RelayHttpResponse(resp.IsSuccessStatusCode, (int)resp.StatusCode, Encoding.UTF8.GetBytes(rawText), new(), resp.IsSuccessStatusCode ? null : rawText);
-            }
+
+            bool ok = chunkMeta.StatusCode >= 200 && chunkMeta.StatusCode < 300;
+            return new RelayHttpResponse(ok, chunkMeta.StatusCode, combined, chunkMeta.Headers, ok ? null : $"HTTP {chunkMeta.StatusCode}");
         }
         catch (Exception ex)
         {
             return new RelayHttpResponse(false, 502, Array.Empty<byte>(), new(), ex.Message);
+        }
+    }
+
+    private readonly record struct RelayChunkMetadata(int StatusCode, Dictionary<string, string> Headers, string ChunkId, int TotalBytes, int ChunkSize);
+
+    private async Task<(RelayHttpResponse Response, RelayChunkMetadata? ChunkedInfo)> SendSingleRelayRequestAsync(
+        string normTarget,
+        HttpMethod method,
+        string pathAndQuery,
+        IDictionary<string, string>? headers,
+        byte[]? bodyBytes,
+        string? contentType,
+        CancellationToken ct)
+    {
+        var cleanPath = (pathAndQuery ?? "/").TrimStart('/');
+        var normalizedPath = cleanPath.StartsWith("__relay_chunk/", StringComparison.OrdinalIgnoreCase)
+            ? "/" + cleanPath
+            : "/" + cleanPath;
+
+        var relayBody = JsonSerializer.Serialize(new
+        {
+            method = method.Method,
+            path = normalizedPath,
+            headers = headers ?? new Dictionary<string, string>(),
+            contentType = contentType ?? "",
+            bodyBase64 = bodyBytes != null && bodyBytes.Length > 0 ? Convert.ToBase64String(bodyBytes) : ""
+        });
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/relay/forward/{Uri.EscapeDataString(normTarget)}")
+        {
+            Content = new StringContent(relayBody, Encoding.UTF8, "application/json")
+        };
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linked.CancelAfter(TimeSpan.FromSeconds(30));
+        using var resp = await _http.SendAsync(req, linked.Token);
+        var rawText = await resp.Content.ReadAsStringAsync(linked.Token);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawText);
+            var root = doc.RootElement;
+            int innerStatus = root.TryGetProperty("status", out var st) && st.TryGetInt32(out var sInt) ? sInt : (int)resp.StatusCode;
+            var respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (root.TryGetProperty("headers", out var hdrObj) && hdrObj.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var p in hdrObj.EnumerateObject())
+                    respHeaders[p.Name] = p.Value.GetString() ?? "";
+            }
+
+            if (root.TryGetProperty("chunked", out var chP) && chP.ValueKind == JsonValueKind.True)
+            {
+                string chunkId = root.TryGetProperty("chunkId", out var cidP) ? (cidP.GetString() ?? "") : "";
+                int totalBytes = root.TryGetProperty("totalBytes", out var tbP) && tbP.TryGetInt32(out var tb) ? tb : 0;
+                int chunkSize = root.TryGetProperty("chunkSize", out var csP) && csP.TryGetInt32(out var cs) ? cs : MaxSingleRelayResponseBytes;
+                bool okChunk = innerStatus >= 200 && innerStatus < 300;
+                return (new RelayHttpResponse(okChunk, innerStatus, Array.Empty<byte>(), respHeaders, okChunk ? null : $"HTTP {innerStatus}"),
+                    new RelayChunkMetadata(innerStatus, respHeaders, chunkId, totalBytes, chunkSize));
+            }
+
+            string b64 = root.TryGetProperty("bodyBase64", out var bP) ? bP.GetString() ?? "" : "";
+            byte[] outBytes = !string.IsNullOrEmpty(b64) ? Convert.FromBase64String(b64) : Encoding.UTF8.GetBytes(rawText);
+            bool ok = innerStatus >= 200 && innerStatus < 300;
+            return (new RelayHttpResponse(ok, innerStatus, outBytes, respHeaders, ok ? null : $"HTTP {innerStatus}"), null);
+        }
+        catch
+        {
+            return (new RelayHttpResponse(resp.IsSuccessStatusCode, (int)resp.StatusCode, Encoding.UTF8.GetBytes(rawText), new(), resp.IsSuccessStatusCode ? null : rawText), null);
         }
     }
 
@@ -996,11 +1075,30 @@ public class SignalingRelayService
         return false;
     }
 
+    private void CleanupExpiredRelayChunks()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var kv in _relayChunkCache)
+        {
+            if (now >= kv.Value.ExpiresUtc)
+                _relayChunkCache.TryRemove(kv.Key, out _);
+        }
+        if (_relayChunkCache.Count > 4)
+        {
+            foreach (var oldest in _relayChunkCache.OrderBy(k => k.Value.ExpiresUtc).Take(_relayChunkCache.Count - 4))
+                _relayChunkCache.TryRemove(oldest.Key, out _);
+        }
+    }
+
     private async Task HandleIncomingRelayRequestAsync(ClientWebSocket ws, string reqId, JsonElement payload, CancellationToken ct)
     {
         int status = 403;
         string bodyB64 = "";
         var respHeaders = new Dictionary<string, string>();
+        bool sendChunkedManifest = false;
+        string chunkId = "";
+        int chunkTotalBytes = 0;
+
         try
         {
             var methodStr = payload.TryGetProperty("method", out var mp) ? (mp.GetString() ?? "GET").ToUpperInvariant() : "GET";
@@ -1008,7 +1106,32 @@ public class SignalingRelayService
             var contentType = payload.TryGetProperty("contentType", out var ctp) ? ctp.GetString() ?? "application/json" : "application/json";
             var inB64 = payload.TryGetProperty("bodyBase64", out var bp) ? bp.GetString() ?? "" : "";
 
-            if (IsAllowedRelayPath(path))
+            // Internal chunk fetch endpoint used cleanly by oversized relay downloads (>384 KB)
+            if (methodStr == "GET" && path.StartsWith("/__relay_chunk/", StringComparison.OrdinalIgnoreCase))
+            {
+                CleanupExpiredRelayChunks();
+                var qIdx = path.IndexOf('?');
+                var basePart = (qIdx >= 0 ? path.Substring(0, qIdx) : path).Substring("/__relay_chunk/".Length).Trim('/');
+                var queryPart = qIdx >= 0 ? path.Substring(qIdx) : "";
+                var qp = System.Web.HttpUtility.ParseQueryString(queryPart);
+                int offset = int.TryParse(qp["offset"], out var o) ? Math.Max(0, o) : 0;
+                int count = int.TryParse(qp["count"], out var c) ? Math.Clamp(c, 1, MaxSingleRelayResponseBytes) : MaxSingleRelayResponseBytes;
+
+                if (_relayChunkCache.TryGetValue(Uri.UnescapeDataString(basePart), out var cached) && offset < cached.Bytes.Length)
+                {
+                    int actual = Math.Min(count, cached.Bytes.Length - offset);
+                    status = 200;
+                    bodyB64 = Convert.ToBase64String(cached.Bytes, offset, actual);
+                    if (offset + actual >= cached.Bytes.Length)
+                        _relayChunkCache.TryRemove(Uri.UnescapeDataString(basePart), out _);
+                }
+                else
+                {
+                    status = 404;
+                    bodyB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"error\":\"Relay chunk expired or not found\"}"));
+                }
+            }
+            else if (IsAllowedRelayPath(path))
             {
                 var targetUrl = $"http://127.0.0.1:{LocalServerPort}{path}";
                 using var localReq = new HttpRequestMessage(methodStr == "POST" ? HttpMethod.Post : HttpMethod.Get, targetUrl);
@@ -1035,9 +1158,25 @@ public class SignalingRelayService
                 using var localResp = await _relayLocalHttp.SendAsync(localReq, ct);
                 status = (int)localResp.StatusCode;
                 var respBytes = await localResp.Content.ReadAsByteArrayAsync(ct);
-                bodyB64 = Convert.ToBase64String(respBytes);
                 foreach (var h in localResp.Headers)
                     respHeaders[h.Key] = string.Join(",", h.Value);
+
+                if (respBytes.Length > MaxSingleRelayResponseBytes)
+                {
+                    CleanupExpiredRelayChunks();
+                    chunkId = Guid.NewGuid().ToString("N")[..12];
+                    _relayChunkCache[chunkId] = new CachedRelayResponse
+                    {
+                        Bytes = respBytes,
+                        ExpiresUtc = DateTime.UtcNow.AddMinutes(3)
+                    };
+                    sendChunkedManifest = true;
+                    chunkTotalBytes = respBytes.Length;
+                }
+                else
+                {
+                    bodyB64 = Convert.ToBase64String(respBytes);
+                }
             }
             else
             {
@@ -1053,14 +1192,27 @@ public class SignalingRelayService
 
         try
         {
-            var respJson = JsonSerializer.Serialize(new
-            {
-                kind = "relay_resp",
-                reqId,
-                status,
-                headers = respHeaders,
-                bodyBase64 = bodyB64
-            });
+            object respObj = sendChunkedManifest
+                ? new
+                {
+                    kind = "relay_resp",
+                    reqId,
+                    status,
+                    headers = respHeaders,
+                    chunked = true,
+                    chunkId,
+                    totalBytes = chunkTotalBytes,
+                    chunkSize = MaxSingleRelayResponseBytes
+                }
+                : new
+                {
+                    kind = "relay_resp",
+                    reqId,
+                    status,
+                    headers = respHeaders,
+                    bodyBase64 = bodyB64
+                };
+            var respJson = JsonSerializer.Serialize(respObj);
             await _wsSendLock.WaitAsync(ct);
             try
             {

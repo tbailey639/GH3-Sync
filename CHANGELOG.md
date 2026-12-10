@@ -4,6 +4,15 @@ Created by **Mad Scientist** ([tbailey639](https://github.com/tbailey639)). Nota
 
 ---
 
+## [v1.6.1] - 2026-12-10 — Built-In Cloudflare Relay Default, Chunked Song Sync & Snappy UI/Tray
+
+* **Baked-In Cloudflare Worker Relay:** Pre-configured `https://gh3sync-relay.tbailey639.workers.dev` as the built-in default (auto-upgraded cleanly for existing configs), enabling permanent friend discovery, WebSocket invites, and CGNAT relay out of the box with zero setup.
+* **Chunked CGNAT Relay Song Transfers:** Added transparent `384 KB` HTTP-over-WebSocket slice streaming in `SignalingRelayService` so full song downloads (`/api/download/{songId}`) and `customs.pak.xen` (`/api/download-customs-pak`) transfer cleanly past Cloudflare's 1 MiB WebSocket frame limit, plus multi-path Challenge-HMAC support on `/api/peer/download-file`.
+* **Eliminated UI Slowdowns & Lag:** Moved `nvidia-smi` GPU detection off startup and tab switches, cached NIC adapter scans, re-engineered the 60ms audio visualizer & VU meter for zero per-frame allocations/shadow churn, added lazy song context menus, cached album thumbnails & frozen brushes, and debounced library search.
+* **Reliable Windows System Tray Minimizing:** Added explicit `MinimizeToTray` setting (enabled by default), deferred `ShowInTaskbar = false` + `Hide()` cleanly after DWM transitions, eliminated duplicate closing balloon notifications, paused idle animations in tray, unified game-launch minimize, and ensured clean tray icon disposal on exit.
+
+---
+
 ## [v1.6.0] - 2026-12-10 — Onogami Studio v3, Full-Song Stadium Chants, Multi-Path P2P Relay & OpenSpy Edition
 
 ### 🎸 Onogami Song Creator v3 & Full-Song Stadium Chants

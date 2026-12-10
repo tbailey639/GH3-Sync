@@ -295,14 +295,17 @@ public partial class MainWindow
         var moreBtn = new System.Windows.Controls.Button { Content = "⋮", Style = (Style)FindResource("OutlineButton"), FontWeight = FontWeights.Bold, Padding = new Thickness(8, 2, 8, 2), ToolTip = "More Actions" };
         moreBtn.Click += (_, _) =>
         {
-            var menu = BuildSongContextMenu(song);
+            var menu = CreateSongContextMenuShell();
+            PopulateSongContextMenu(menu, song);
             menu.PlacementTarget = moreBtn;
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             menu.IsOpen = true;
         };
         rightBtns.Children.Add(moreBtn);
 
-        row.ContextMenu = BuildSongContextMenu(song);
+        var lazyMenu = CreateSongContextMenuShell();
+        row.ContextMenu = lazyMenu;
+        row.ContextMenuOpening += (_, _) => PopulateSongContextMenu(lazyMenu, song);
         DockPanel.SetDock(rightBtns, Dock.Right);
         dp.Children.Add(rightBtns);
 

@@ -103,29 +103,51 @@ public class DemucsService
         ProgressChanged?.Invoke(_progressPercent, msg);
     }
 
+    private static bool? _cachedNvidiaGpu;
+    private static int _nvidiaProbeRunning = 0;
+
     public static bool DetectNvidiaGpu()
     {
-        try
+        if (_cachedNvidiaGpu.HasValue)
+            return _cachedNvidiaGpu.Value;
+
+        if (GpuAccelerationService.IsNvidia)
         {
-            var psi = new ProcessStartInfo
+            _cachedNvidiaGpu = true;
+            return true;
+        }
+
+        // Kick off non-blocking background probe so UI tab switching never freezes on nvidia-smi
+        if (System.Threading.Interlocked.CompareExchange(ref _nvidiaProbeRunning, 1, 0) == 0)
+        {
+            _ = Task.Run(() =>
             {
-                FileName = "nvidia-smi",
-                Arguments = "--query-gpu=name --format=csv,noheader",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            };
-            using var p = Process.Start(psi);
-            if (p == null) return false;
-            var outStr = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(3000);
-            return p.ExitCode == 0 && !string.IsNullOrWhiteSpace(outStr);
+                bool found = false;
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "nvidia-smi",
+                        Arguments = "--query-gpu=name --format=csv,noheader",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    using var p = Process.Start(psi);
+                    if (p != null)
+                    {
+                        var outStr = p.StandardOutput.ReadToEnd();
+                        p.WaitForExit(3000);
+                        found = p.ExitCode == 0 && !string.IsNullOrWhiteSpace(outStr);
+                    }
+                }
+                catch { }
+                _cachedNvidiaGpu = found;
+                System.Threading.Interlocked.Exchange(ref _nvidiaProbeRunning, 0);
+            });
         }
-        catch
-        {
-            return false;
-        }
+        return _cachedNvidiaGpu ?? GpuAccelerationService.IsNvidia;
     }
 
     private static long _cachedInstalledSize = -1;

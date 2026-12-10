@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -69,8 +70,9 @@ public partial class MainWindow : Window
     private ControllerPollingTesterService? _pollingTester;
     private readonly int _port;
 
-    private readonly DispatcherTimer _stageAnimTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private readonly DispatcherTimer _stageAnimTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly DispatcherTimer _stageToastTimer = new() { Interval = TimeSpan.FromSeconds(3.6) };
+    private DispatcherTimer? _searchDebounceTimer;
     private double _animPhase = 0;
     private double _rockMeterTargetAngle = 42.0;
     private double _rockMeterCurrentAngle = 38.0;
@@ -79,6 +81,28 @@ public partial class MainWindow : Window
     private DateTime _lastCareerScoreScanUtc = DateTime.MinValue;
     private readonly Dictionary<string, (double[] Buckets, int Tier, double PeakNps)> _sparklineCache = new(StringComparer.OrdinalIgnoreCase);
     private string _selectedTagFilter = "";
+    private bool _songsDirty = true;
+    private bool _isRefreshingSongs = false;
+    private bool _isMinimizingToTray = false;
+    private bool _hasShownTrayBalloonThisSession = false;
+
+    private static readonly ConcurrentDictionary<string, WpfBrush> _frozenBrushCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, ImageSource> _albumThumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Windows.Media.FontFamily _impactFontFamily = new("Impact, Arial Black");
+
+    private static WpfBrush GetFrozenBrush(string hex) => _frozenBrushCache.GetOrAdd(hex, h =>
+    {
+        var b = new SolidColorBrush((WpfColor)System.Windows.Media.ColorConverter.ConvertFromString(h));
+        b.Freeze();
+        return b;
+    });
+
+    private static WpfBrush MakeFrozenBrush(byte r, byte g, byte b, byte a = 255)
+    {
+        var brush = new SolidColorBrush(WpfColor.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     private List<CustomSongInfo> _allSongs = new();
     private readonly HashSet<string> _selectedExportIds = new(StringComparer.OrdinalIgnoreCase);
@@ -275,14 +299,18 @@ public partial class MainWindow : Window
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Minimized)
+        if (WindowState == WindowState.Minimized && AppConfig.Current.MinimizeToTray && !_isExplicitExit && !_isMinimizingToTray)
         {
-            Hide();
-            if (_trayIcon != null)
+            // Defer hide until after DWM finishes minimize transition so Windows restore renders cleanly
+            Dispatcher.BeginInvoke(new Action(() =>
             {
-                _trayIcon.Visible = true;
-                _trayIcon.ShowBalloonTip(1800, "GH3-Sync Active", "Running in the system tray so friends can sync songs & invite you to rock out!", WinForms.ToolTipIcon.Info);
-            }
+                if (WindowState == WindowState.Minimized && AppConfig.Current.MinimizeToTray && !_isExplicitExit)
+                    MinimizeToTray(showBalloonOnce: true);
+            }), DispatcherPriority.Background);
+        }
+        else if (WindowState != WindowState.Minimized && AppConfig.Current.EnableUiAnimations && !_stageAnimTimer.IsEnabled)
+        {
+            _stageAnimTimer.Start();
         }
     }
 
@@ -361,17 +389,8 @@ public partial class MainWindow : Window
         }
         catch { }
 
-        // Initialize GPU Telemetry Display in Settings
-        try
-        {
-            if (GpuTelemetryNameText != null)
-                GpuTelemetryNameText.Text = GpuAccelerationService.GpuName;
-            if (GpuTelemetryDriverText != null)
-                GpuTelemetryDriverText.Text = $"Driver {GpuAccelerationService.GpuDriverVersion} • Direct3D Tier {GpuAccelerationService.WpfRenderTier} • Demucs CUDA Active";
-            if (SettingsGpuToggle != null)
-                SettingsGpuToggle.IsChecked = AppConfig.Current.EnableGpuAcceleration;
-        }
-        catch { }
+        // Initialize GPU Telemetry Display in Settings (refreshed once async probe completes)
+        RefreshGpuTelemetryDisplay();
 
         if (AppConfig.Current.EnableHighPrecisionTimer)
         {
@@ -453,12 +472,27 @@ public partial class MainWindow : Window
         AppConfig.Save();
     }
 
+    public void RefreshGpuTelemetryDisplay()
+    {
+        try
+        {
+            if (GpuTelemetryNameText != null)
+                GpuTelemetryNameText.Text = GpuAccelerationService.GpuName;
+            if (GpuTelemetryDriverText != null)
+                GpuTelemetryDriverText.Text = string.IsNullOrWhiteSpace(GpuAccelerationService.GpuDriverVersion)
+                    ? $"Direct3D Tier {GpuAccelerationService.WpfRenderTier}"
+                    : $"Driver {GpuAccelerationService.GpuDriverVersion} • Direct3D Tier {GpuAccelerationService.WpfRenderTier} • Demucs CUDA Active";
+            if (SettingsGpuToggle != null)
+                SettingsGpuToggle.IsChecked = AppConfig.Current.EnableGpuAcceleration;
+            if (SettingsGpuStatusLabel != null)
+                SettingsGpuStatusLabel.Text = GpuAccelerationService.GetStatusBadge();
+        }
+        catch { }
+    }
+
     public void RestoreFromTrayOrActivate()
     {
         RestoreWindow();
-        Topmost = true;
-        Topmost = false;
-        Focus();
     }
 
     private void InitializeTrayIcon()
@@ -479,10 +513,14 @@ public partial class MainWindow : Window
             System.Drawing.Icon? trayIco = null;
             try
             {
-                var streamInfo = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app_icon.ico"));
+                var streamInfo = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/GH3-Sync;component/Assets/app_icon.ico"));
                 if (streamInfo != null) trayIco = new System.Drawing.Icon(streamInfo.Stream);
             }
             catch { }
+            if (trayIco == null && !string.IsNullOrEmpty(Environment.ProcessPath))
+            {
+                try { trayIco = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath); } catch { }
+            }
 
             _trayIcon = new WinForms.NotifyIcon
             {
@@ -501,14 +539,50 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private void MinimizeToTray(bool showBalloonOnce = false)
+    {
+        if (_isMinimizingToTray || _isExplicitExit) return;
+        _isMinimizingToTray = true;
+        try
+        {
+            _stageAnimTimer.Stop();
+            if (WindowState != WindowState.Minimized)
+                WindowState = WindowState.Minimized;
+            ShowInTaskbar = false;
+            if (IsVisible) Hide();
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = true;
+                if (showBalloonOnce && !_hasShownTrayBalloonThisSession)
+                {
+                    _hasShownTrayBalloonThisSession = true;
+                    _trayIcon.ShowBalloonTip(1800, "GH3-Sync Minimized to Tray",
+                        "Still running in background so friends can connect, invite & sync.\nClick the tray icon to reopen or right-click to Exit.",
+                        WinForms.ToolTipIcon.Info);
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            _isMinimizingToTray = false;
+        }
+    }
+
     private void RestoreWindow()
     {
         try
         {
+            _isMinimizingToTray = false;
+            ShowInTaskbar = true;
             if (!IsVisible) Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Topmost = true;
+            Topmost = false;
             Activate();
             Focus();
+            if (AppConfig.Current.EnableUiAnimations && !_stageAnimTimer.IsEnabled)
+                _stageAnimTimer.Start();
         }
         catch { }
     }
@@ -738,77 +812,116 @@ public partial class MainWindow : Window
         WpfColor.FromRgb(249, 115, 22),  // Orange
     };
 
-    private void RenderAudioVisualizerFrame()
+    private static readonly WpfBrush[] _vizBrushesFrozen =
     {
-        PlayerVisualizerCanvas.Children.Clear();
+        MakeFrozenBrush(34, 197, 94),
+        MakeFrozenBrush(239, 68, 68),
+        MakeFrozenBrush(234, 179, 8),
+        MakeFrozenBrush(59, 130, 246),
+        MakeFrozenBrush(249, 115, 22),
+    };
+    private static readonly WpfBrush _vuGreenBrush = MakeFrozenBrush(34, 197, 94);
+    private static readonly WpfBrush _vuAmberBrush = MakeFrozenBrush(245, 158, 11);
+    private static readonly WpfBrush _vuRedBrush = MakeFrozenBrush(239, 68, 68);
+    private static readonly WpfBrush _vuDimBrush = MakeFrozenBrush(71, 85, 105, 40);
+
+    private System.Windows.Shapes.Rectangle[]? _vizBarRects;
+    private System.Windows.Shapes.Rectangle[]? _vuSegRects;
+    private bool _vizIdleRendered = false;
+
+    private void EnsureVisualizerElements()
+    {
         const int bars = 15;
-        double barW = 5.0;
-        double gap = 2.2;
-        double maxH = 26.0;
-
-        double energyBoost = (_isPlayerPlaying && _player.NaturalDuration.HasTimeSpan)
-            ? AudioWaveformAndSfxService.SampleEnergyAt(_activeWaveform, _player.Position.TotalSeconds, _player.NaturalDuration.TimeSpan.TotalSeconds)
-            : 0.5;
-
-        for (int i = 0; i < bars; i++)
+        if (_vizBarRects == null || PlayerVisualizerCanvas.Children.Count != bars)
         {
-            double wave = Math.Abs(Math.Sin(_animPhase * (1.8 + (i % 5) * 0.45) + i * 0.75) * Math.Cos(_animPhase * 0.9 + i * 0.3));
-            double level = _isPlayerPlaying
-                ? Math.Clamp(0.16 + energyBoost * (0.45 + 0.55 * wave), 0.12, 1.0)
-                : 0.12;
-            double bh = Math.Max(3.0, level * maxH);
-            var color = VizFretColors[Math.Clamp(i / 3, 0, 4)];
-            var rect = new System.Windows.Shapes.Rectangle
+            PlayerVisualizerCanvas.Children.Clear();
+            _vizBarRects = new System.Windows.Shapes.Rectangle[bars];
+            const double barW = 5.0;
+            const double gap = 2.2;
+            const double maxH = 26.0;
+            for (int i = 0; i < bars; i++)
             {
-                Width = barW,
-                Height = bh,
-                RadiusX = 2,
-                RadiusY = 2,
-                Fill = new SolidColorBrush(color)
-            };
-            Canvas.SetLeft(rect, i * (barW + gap));
-            Canvas.SetTop(rect, maxH - bh);
-            PlayerVisualizerCanvas.Children.Add(rect);
+                var rect = new System.Windows.Shapes.Rectangle
+                {
+                    Width = barW,
+                    Height = 3.0,
+                    RadiusX = 2,
+                    RadiusY = 2,
+                    Fill = _vizBrushesFrozen[Math.Clamp(i / 3, 0, 4)]
+                };
+                Canvas.SetLeft(rect, i * (barW + gap));
+                Canvas.SetTop(rect, maxH - 3.0);
+                PlayerVisualizerCanvas.Children.Add(rect);
+                _vizBarRects[i] = rect;
+            }
         }
 
-        // 12-Segment Vintage Real-Time LED VU Meter
-        if (PlayerVuMeterCanvas != null)
+        if (PlayerVuMeterCanvas != null && (_vuSegRects == null || PlayerVuMeterCanvas.Children.Count != 12))
         {
             PlayerVuMeterCanvas.Children.Clear();
-            const int segCount = 12;
-            double segW = 44.0;
-            double segH = 1.6;
-            double segGap = 0.5;
-            int litCount = _isPlayerPlaying ? (int)Math.Clamp(Math.Round(energyBoost * 12.0), 1, 12) : 1;
-
-            for (int s = 0; s < segCount; s++)
+            _vuSegRects = new System.Windows.Shapes.Rectangle[12];
+            const double segW = 44.0;
+            const double segH = 1.6;
+            const double segGap = 0.5;
+            for (int s = 0; s < 12; s++)
             {
-                bool isLit = s < litCount;
-                var segColor = s switch
-                {
-                    >= 10 => WpfColor.FromRgb(239, 68, 68),  // 11-12 Red Peak
-                    >= 6 => WpfColor.FromRgb(245, 158, 11),  // 7-10 Amber Gold
-                    _ => WpfColor.FromRgb(34, 197, 94)       // 1-6 Green
-                };
-
                 var segRect = new System.Windows.Shapes.Rectangle
                 {
                     Width = segW,
                     Height = segH,
                     RadiusX = 0.5,
                     RadiusY = 0.5,
-                    Fill = isLit ? new SolidColorBrush(segColor) : new SolidColorBrush(WpfColor.FromArgb(40, 71, 85, 105))
+                    Fill = _vuDimBrush
                 };
-                if (isLit && s >= 10)
-                {
-                    segRect.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 4, ShadowDepth = 0, Color = segColor, Opacity = 0.8 };
-                }
-
                 Canvas.SetLeft(segRect, 2.0);
                 Canvas.SetTop(segRect, 25.0 - (s * (segH + segGap)));
                 PlayerVuMeterCanvas.Children.Add(segRect);
+                _vuSegRects[s] = segRect;
             }
         }
+    }
+
+    private void RenderAudioVisualizerFrame()
+    {
+        if (!_isPlayerPlaying && _vizIdleRendered) return;
+
+        EnsureVisualizerElements();
+        const double maxH = 26.0;
+        double energyBoost = (_isPlayerPlaying && _player.NaturalDuration.HasTimeSpan)
+            ? AudioWaveformAndSfxService.SampleEnergyAt(_activeWaveform, _player.Position.TotalSeconds, _player.NaturalDuration.TimeSpan.TotalSeconds)
+            : 0.5;
+
+        if (_vizBarRects != null)
+        {
+            for (int i = 0; i < _vizBarRects.Length; i++)
+            {
+                double wave = Math.Abs(Math.Sin(_animPhase * (1.8 + (i % 5) * 0.45) + i * 0.75) * Math.Cos(_animPhase * 0.9 + i * 0.3));
+                double level = _isPlayerPlaying
+                    ? Math.Clamp(0.16 + energyBoost * (0.45 + 0.55 * wave), 0.12, 1.0)
+                    : 0.12;
+                double bh = Math.Max(3.0, level * maxH);
+                var rect = _vizBarRects[i];
+                if (Math.Abs(rect.Height - bh) > 0.25)
+                {
+                    rect.Height = bh;
+                    Canvas.SetTop(rect, maxH - bh);
+                }
+            }
+        }
+
+        if (_vuSegRects != null)
+        {
+            int litCount = _isPlayerPlaying ? (int)Math.Clamp(Math.Round(energyBoost * 12.0), 1, 12) : 1;
+            for (int s = 0; s < _vuSegRects.Length; s++)
+            {
+                bool isLit = s < litCount;
+                var targetFill = !isLit ? _vuDimBrush : (s >= 10 ? _vuRedBrush : (s >= 6 ? _vuAmberBrush : _vuGreenBrush));
+                if (!ReferenceEquals(_vuSegRects[s].Fill, targetFill))
+                    _vuSegRects[s].Fill = targetFill;
+            }
+        }
+
+        _vizIdleRendered = !_isPlayerPlaying;
     }
 
     private void AnimatePanelEntrance(UIElement panel)
@@ -893,7 +1006,7 @@ public partial class MainWindow : Window
         try { _pollingTester?.Dispose(); } catch { }
         try { _tunnel?.StopTunnel(); } catch { }
         TunnelAndMeshService.KillAllOrphanCloudflaredProcesses();
-        try { _trayIcon?.Dispose(); } catch { }
+        try { if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); } } catch { }
         System.Windows.Application.Current.Shutdown();
     }
 
@@ -901,21 +1014,14 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (!_isExplicitExit)
+        if (!_isExplicitExit && AppConfig.Current.MinimizeToTray)
         {
             e.Cancel = true;
-            WindowState = WindowState.Minimized;
-            Hide();
-            if (_trayIcon != null)
-            {
-                _trayIcon.Visible = true;
-                _trayIcon.ShowBalloonTip(2000, "GH3-Sync Active in Tray", "GH3-Sync is minimized to system tray so friends can still connect and sync.\nRight-click tray icon to Exit.", WinForms.ToolTipIcon.Info);
-            }
+            MinimizeToTray(showBalloonOnce: true);
             return;
         }
 
         ExitApplication();
-        Environment.Exit(0);
     }
 
     // ==================== LAUNCH GH3 & HYPERLINKS ====================
@@ -980,7 +1086,7 @@ public partial class MainWindow : Window
             });
             _logger.LogInfo("[LAUNCHER] Launched GH3.exe");
             if (AppConfig.Current.MinimizeOnGameLaunch)
-                Hide();
+                MinimizeToTray(showBalloonOnce: false);
         }
         catch (Exception ex)
         {
@@ -1197,7 +1303,7 @@ public partial class MainWindow : Window
             PageSettings;
         if (activePage != null) AnimatePanelEntrance(activePage);
 
-        if (NavCustoms.IsChecked == true) RefreshSongsList();
+        if (NavCustoms.IsChecked == true && (_songsDirty || _allSongs.Count == 0)) _ = RefreshSongsListAsync();
         if (NavCreator.IsChecked == true || NavAiTools.IsChecked == true) RefreshToolsAndAiStatus();
         if (NavFriends.IsChecked == true) RefreshFriendsList();
         if (NavP2P.IsChecked == true) { RefreshNetworkSummary(); RefreshTrustedFriendDropdown(); RefreshTempSessionBanner(); }
@@ -1240,8 +1346,7 @@ public partial class MainWindow : Window
         UpdateFriendCodeDisplay();
         LoadSettingsForm();
 
-        RefreshSongsList();
-        UpdateRockMeterAndMultiplier(compat.IsBetterGh3, compat.IsValid, _allSongs.Count);
+        _ = RefreshSongsListAsync(forceScan: true);
         RefreshSetlistPresets();
         RefreshShowcaseCombo();
         if (FilterMissingOnlyChk != null) FilterMissingOnlyChk.IsChecked = AppConfig.Current.FilterPeerMissingOnly;
@@ -1274,7 +1379,7 @@ public partial class MainWindow : Window
     }
 
     // ==================== BUILT-IN AUDIO & STEM PREVIEW PLAYER ====================
-    private void PlayAudioPreview(string filePath, string trackTitle, CustomSongInfo? song = null, bool isGuitarStem = false)
+    private async void PlayAudioPreview(string filePath, string trackTitle, CustomSongInfo? song = null, bool isGuitarStem = false)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
@@ -1286,8 +1391,9 @@ public partial class MainWindow : Window
         {
             _previewingSong = song;
             _previewingGuitarStem = isGuitarStem;
+            _vizIdleRendered = false;
 
-            // WPF MediaPlayer plays MP3 & WAV natively; if OGG, convert a quick temp WAV via bundled FFmpeg!
+            // WPF MediaPlayer plays MP3 & WAV natively; transcode OGG asynchronously so UI stays responsive
             string playablePath = filePath;
             if (filePath.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase) || filePath.EndsWith(".opus", StringComparison.OrdinalIgnoreCase))
             {
@@ -1295,24 +1401,38 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrEmpty(ffmpeg) && File.Exists(ffmpeg))
                 {
                     var tmpWav = Path.Combine(Path.GetTempPath(), $"gh3_preview_{Path.GetFileNameWithoutExtension(filePath)}.wav");
-                    var psi = new ProcessStartInfo
+                    if (!File.Exists(tmpWav))
                     {
-                        FileName = ffmpeg,
-                        CreateNoWindow = true,
-                        UseShellExecute = false
-                    };
-                    psi.ArgumentList.Add("-y");
-                    psi.ArgumentList.Add("-v");
-                    psi.ArgumentList.Add("error");
-                    psi.ArgumentList.Add("-i");
-                    psi.ArgumentList.Add(filePath);
-                    psi.ArgumentList.Add("-ar");
-                    psi.ArgumentList.Add("44100");
-                    psi.ArgumentList.Add("-ac");
-                    psi.ArgumentList.Add("2");
-                    psi.ArgumentList.Add(tmpWav);
-                    using var p = Process.Start(psi);
-                    p?.WaitForExit(8000);
+                        await Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var psi = new ProcessStartInfo
+                                {
+                                    FileName = ffmpeg,
+                                    CreateNoWindow = true,
+                                    UseShellExecute = false
+                                };
+                                psi.ArgumentList.Add("-y");
+                                psi.ArgumentList.Add("-v");
+                                psi.ArgumentList.Add("error");
+                                psi.ArgumentList.Add("-i");
+                                psi.ArgumentList.Add(filePath);
+                                psi.ArgumentList.Add("-ar");
+                                psi.ArgumentList.Add("44100");
+                                psi.ArgumentList.Add("-ac");
+                                psi.ArgumentList.Add("2");
+                                psi.ArgumentList.Add(tmpWav);
+                                using var p = Process.Start(psi);
+                                if (p != null)
+                                {
+                                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                                    await p.WaitForExitAsync(cts.Token);
+                                }
+                            }
+                            catch { }
+                        });
+                    }
                     if (File.Exists(tmpWav)) playablePath = tmpWav;
                 }
             }
@@ -1723,7 +1843,12 @@ public partial class MainWindow : Window
     private void DismissUpdateBanner_Click(object sender, RoutedEventArgs e) => UpdateBanner.Visibility = Visibility.Collapsed;
 
     // ==================== PAGE 1: MY CUSTOMS ====================
-    private void RefreshSongs_Click(object sender, RoutedEventArgs e) => RefreshSongsList();
+    private void RefreshSongs_Click(object sender, RoutedEventArgs e)
+    {
+        _songsDirty = true;
+        _albumThumbCache.Clear();
+        _ = RefreshSongsListAsync(forceScan: true);
+    }
 
     private void FilterSongs_Click(object sender, RoutedEventArgs e)
     {
@@ -1735,17 +1860,30 @@ public partial class MainWindow : Window
             FilterSyncedBtn.Style = (Style)FindResource(tag == "synced" ? "FlameButton" : "OutlineButton");
             FilterFavBtn.Style = (Style)FindResource(tag == "favorites" ? "FlameButton" : "OutlineButton");
             FilterLobbyBtn.Style = (Style)FindResource(tag == "lobby" ? "FlameButton" : "OutlineButton");
-            RenderSongs();
+            RenderSongs(animate: false);
         }
     }
 
-    private void SongSearchBox_TextChanged(object sender, TextChangedEventArgs e) => RenderSongs();
-    private void SongSortCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (IsLoaded) RenderSongs(); }
+    private void SongSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_searchDebounceTimer == null)
+        {
+            _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+            _searchDebounceTimer.Tick += (_, _) =>
+            {
+                _searchDebounceTimer.Stop();
+                RenderSongs(animate: false);
+            };
+        }
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+    private void SongSortCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (IsLoaded) RenderSongs(animate: false); }
     private void TagFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded) return;
         _selectedTagFilter = TagFilterCombo.SelectedIndex <= 0 ? "" : ((TagFilterCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "");
-        RenderSongs();
+        RenderSongs(animate: false);
     }
 
     private void UpdateLobbyCounters()
@@ -1759,13 +1897,42 @@ public partial class MainWindow : Window
 
     private void RefreshSongsList()
     {
+        _songsDirty = false;
         _allSongs = _gh3.GetInstalledCustomSongs();
         CustomsHeaderTitle.Text = $"Installed Custom Songs ({_allSongs.Count})";
+        var compat = _gh3.VerifyGamePath(_gh3.GamePath);
+        UpdateRockMeterAndMultiplier(compat.IsBetterGh3, compat.IsValid, _allSongs.Count);
         UpdateLobbyCounters();
         RenderSongs();
     }
 
-    private void RenderSongs()
+    private async Task RefreshSongsListAsync(bool forceScan = false)
+    {
+        if (_isRefreshingSongs) return;
+        if (!forceScan && !_songsDirty && _allSongs.Count > 0)
+        {
+            UpdateLobbyCounters();
+            return;
+        }
+        _isRefreshingSongs = true;
+        try
+        {
+            var scanned = await Task.Run(() => _gh3.GetInstalledCustomSongs());
+            _songsDirty = false;
+            _allSongs = scanned;
+            CustomsHeaderTitle.Text = $"Installed Custom Songs ({_allSongs.Count})";
+            var compat = _gh3.VerifyGamePath(_gh3.GamePath);
+            UpdateRockMeterAndMultiplier(compat.IsBetterGh3, compat.IsValid, _allSongs.Count);
+            UpdateLobbyCounters();
+            RenderSongs(animate: false);
+        }
+        finally
+        {
+            _isRefreshingSongs = false;
+        }
+    }
+
+    private void RenderSongs(bool animate = true)
     {
         SongsListPanel.Children.Clear();
         string query = (SongSearchBox.Text ?? "").Trim();
@@ -1825,7 +1992,7 @@ public partial class MainWindow : Window
         {
             var card = compact ? BuildCompactSongRow(s) : BuildSongCard(s);
             SongsListPanel.Children.Add(card);
-            if (AppConfig.Current.EnableUiAnimations && animIdx < 14)
+            if (animate && AppConfig.Current.EnableUiAnimations && animIdx < 10 && list.Count <= 25)
             {
                 try
                 {
@@ -1890,45 +2057,27 @@ public partial class MainWindow : Window
     {
         bool isOnogami = song.CreatedWithOnogamiCreator || song.IsCreatedLocally;
         bool hasProject = !string.IsNullOrWhiteSpace(song.ProjectDirectory) && Directory.Exists(song.ProjectDirectory);
-        bool hasAudio = song.HasAudio || !string.IsNullOrEmpty(Gh3Service.FindSongAudioPath(song));
-        double sizeMb = song.TotalSizeBytes / (1024.0 * 1024.0);
 
         // Guitar Hero III Authentic Setlist Notebook Row (lined paper, Impact font, star ratings)
         var defaultBg = song.IsFavorite
-            ? (WpfBrush)new BrushConverter().ConvertFromString("#FEF3C7")!
+            ? GetFrozenBrush("#FEF3C7")
             : System.Windows.Media.Brushes.Transparent;
 
         var card = new Border
         {
             Background = defaultBg,
-            BorderBrush = (WpfBrush)new BrushConverter().ConvertFromString("#C6D8E8")!,
+            BorderBrush = GetFrozenBrush("#C6D8E8"),
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(76, 7, 14, 7),
             Margin = new Thickness(0)
         };
-        var cardTransform = new TranslateTransform(0, 0);
-        card.RenderTransform = cardTransform;
         card.MouseEnter += (_, _) =>
         {
-            card.Background = (WpfBrush)new BrushConverter().ConvertFromString("#FDE68A")!;
-            if (AppConfig.Current.EnableUiAnimations)
-            {
-                cardTransform.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(3, TimeSpan.FromMilliseconds(110))
-                {
-                    EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
-                });
-            }
+            card.Background = GetFrozenBrush("#FDE68A");
         };
         card.MouseLeave += (_, _) =>
         {
             card.Background = defaultBg;
-            if (AppConfig.Current.EnableUiAnimations)
-            {
-                cardTransform.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(130))
-                {
-                    EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
-                });
-            }
         };
 
         var grid = new Grid();
@@ -1961,7 +2110,12 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "Toggle Favorite"
         };
-        favBtn.Click += (_, _) => { AppConfig.ToggleFavorite(song.SongId); RefreshSongsList(); };
+        favBtn.Click += (_, _) =>
+        {
+            AppConfig.ToggleFavorite(song.SongId);
+            song.IsFavorite = !song.IsFavorite;
+            RenderSongs(animate: false);
+        };
         leftTools.Children.Add(selChk);
         leftTools.Children.Add(favBtn);
 
@@ -1969,20 +2123,26 @@ public partial class MainWindow : Window
         {
             try
             {
-                var bmp = new System.Windows.Media.Imaging.BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 88;
-                bmp.UriSource = new Uri(song.AlbumArtPath, UriKind.Absolute);
-                bmp.EndInit();
-                bmp.Freeze();
+                if (_albumThumbCache.Count > 300) _albumThumbCache.Clear();
+                string artKey = $"{song.AlbumArtPath}|{File.GetLastWriteTimeUtc(song.AlbumArtPath).Ticks}";
+                var cachedThumb = _albumThumbCache.GetOrAdd(artKey, _ =>
+                {
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 88;
+                    bmp.UriSource = new Uri(song.AlbumArtPath, UriKind.Absolute);
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
+                });
                 var artBorder = new Border
                 {
                     Width = 38, Height = 38, CornerRadius = new CornerRadius(4),
                     Margin = new Thickness(4, 0, 0, 0),
-                    BorderBrush = (WpfBrush)new BrushConverter().ConvertFromString("#B8A88A")!,
+                    BorderBrush = GetFrozenBrush("#B8A88A"),
                     BorderThickness = new Thickness(1), ClipToBounds = true,
-                    Background = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill }
+                    Background = new ImageBrush(cachedThumb) { Stretch = Stretch.UniformToFill }
                 };
                 leftTools.Children.Add(artBorder);
             }
@@ -1997,18 +2157,18 @@ public partial class MainWindow : Window
         infoStack.Children.Add(new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(song.Title) ? song.SongId : song.Title,
-            FontFamily = new System.Windows.Media.FontFamily("Impact, Arial Black"),
+            FontFamily = _impactFontFamily,
             FontSize = 18,
-            Foreground = (WpfBrush)new BrushConverter().ConvertFromString(titleColor)!
+            Foreground = GetFrozenBrush(titleColor)
         });
         var artistText = string.IsNullOrWhiteSpace(song.Artist) ? "UNKNOWN ARTIST" : song.Artist.ToUpperInvariant();
         if (song.ExpertNoteCount > 0) artistText += $", {song.ExpertNoteCount:N0} NOTES";
         infoStack.Children.Add(new TextBlock
         {
             Text = artistText,
-            FontFamily = new System.Windows.Media.FontFamily("Impact, Arial Black"),
+            FontFamily = _impactFontFamily,
             FontSize = 11,
-            Foreground = (WpfBrush)new BrushConverter().ConvertFromString("#6B7280")!,
+            Foreground = GetFrozenBrush("#6B7280"),
             Margin = new Thickness(0, 1, 0, 0)
         });
 
@@ -2122,10 +2282,12 @@ public partial class MainWindow : Window
         };
         lobbyBtn.Click += (_, _) =>
         {
-            var (_, msg) = AppConfig.ToggleLobbySetlist(song.SongId);
+            var (nowInLobby, msg) = AppConfig.ToggleLobbySetlist(song.SongId);
             if (msg.Contains("limit reached", StringComparison.OrdinalIgnoreCase))
                 WpfMessageBox.Show(msg, "Lobby Setlist Cap", MessageBoxButton.OK, MessageBoxImage.Information);
-            RefreshSongsList();
+            song.IsInLobbySetlist = nowInLobby;
+            UpdateLobbyCounters();
+            RenderSongs(animate: false);
         };
         btnRow.Children.Add(lobbyBtn);
 
@@ -2151,14 +2313,17 @@ public partial class MainWindow : Window
         };
         moreBtn.Click += (_, _) =>
         {
-            var menu = BuildSongContextMenu(song);
+            var menu = CreateSongContextMenuShell();
+            PopulateSongContextMenu(menu, song);
             menu.PlacementTarget = moreBtn;
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             menu.IsOpen = true;
         };
         btnRow.Children.Add(moreBtn);
 
-        card.ContextMenu = BuildSongContextMenu(song);
+        var lazyMenu = CreateSongContextMenuShell();
+        card.ContextMenu = lazyMenu;
+        card.ContextMenuOpening += (_, _) => PopulateSongContextMenu(lazyMenu, song);
 
         Grid.SetColumn(btnRow, 3);
         grid.Children.Add(btnRow);
@@ -2167,21 +2332,29 @@ public partial class MainWindow : Window
         return card;
     }
 
+    private System.Windows.Controls.ContextMenu CreateSongContextMenuShell() => new()
+    {
+        Background = GetFrozenBrush("#14121E"),
+        Foreground = System.Windows.Media.Brushes.White,
+        BorderBrush = (WpfBrush)FindResource("BorderSubtle"),
+        BorderThickness = new Thickness(1),
+        Padding = new Thickness(4)
+    };
+
     private System.Windows.Controls.ContextMenu BuildSongContextMenu(CustomSongInfo song)
     {
+        var menu = CreateSongContextMenuShell();
+        PopulateSongContextMenu(menu, song);
+        return menu;
+    }
+
+    private void PopulateSongContextMenu(System.Windows.Controls.ContextMenu menu, CustomSongInfo song)
+    {
+        menu.Items.Clear();
         bool isOnogami = song.CreatedWithOnogamiCreator || song.IsCreatedLocally;
         bool hasProject = !string.IsNullOrWhiteSpace(song.ProjectDirectory) && Directory.Exists(song.ProjectDirectory);
         bool hasAudio = song.HasAudio || !string.IsNullOrEmpty(Gh3Service.FindSongAudioPath(song));
         string? chartFile = hasProject ? ChartDoctorService.FindChartFileInProject(song.ProjectDirectory) : null;
-
-        var menu = new System.Windows.Controls.ContextMenu
-        {
-            Background = new SolidColorBrush(WpfColor.FromRgb(20, 18, 30)),
-            Foreground = System.Windows.Media.Brushes.White,
-            BorderBrush = (WpfBrush)FindResource("BorderSubtle"),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(4)
-        };
 
         System.Windows.Controls.MenuItem AddItem(string header, Action onClick, bool isDanger = false)
         {
@@ -2307,12 +2480,12 @@ public partial class MainWindow : Window
             ConfirmAndDeleteSong(song);
         }, isDanger: true);
 
-        return menu;
+        return;
     }
 
     private static Border MakeBadge(string text, string bgHex, string fgHex) => new()
     {
-        Background = new SolidColorBrush((WpfColor)System.Windows.Media.ColorConverter.ConvertFromString(bgHex)),
+        Background = GetFrozenBrush(bgHex),
         CornerRadius = new CornerRadius(5),
         Padding = new Thickness(7, 2, 7, 2),
         Margin = new Thickness(0, 0, 5, 0),
@@ -2321,7 +2494,7 @@ public partial class MainWindow : Window
             Text = text,
             FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush((WpfColor)System.Windows.Media.ColorConverter.ConvertFromString(fgHex))
+            Foreground = GetFrozenBrush(fgHex)
         }
     };
 
@@ -2372,13 +2545,14 @@ public partial class MainWindow : Window
             }
         }
         UpdateBatchSelectionBarUi();
-        RefreshSongsList();
+        RenderSongs(animate: false);
     }
 
     private void BatchDeselectAllBtn_Click(object sender, RoutedEventArgs e)
     {
         _selectedExportIds.Clear();
-        RefreshSongsList();
+        UpdateBatchSelectionBarUi();
+        RenderSongs(animate: false);
     }
 
     private void BatchDeleteBtn_Click(object sender, RoutedEventArgs e)
@@ -8663,6 +8837,7 @@ public partial class MainWindow : Window
         SettingsSongsPathBox.Text = SongCreatorService.ResolveSongsDirectory();
         SettingsHoneycombPathBox.Text = AppConfig.Current.HoneycombPath;
         SettingsDirectInstallChk.IsChecked = AppConfig.Current.DirectInstallToGame;
+        if (SettingsMinToTrayChk != null) SettingsMinToTrayChk.IsChecked = AppConfig.Current.MinimizeToTray;
         SettingsMinLaunchChk.IsChecked = AppConfig.Current.MinimizeOnGameLaunch;
         SettingsP2pOnlineChk.IsChecked = AppConfig.Current.P2pOnlineEnabled;
         if (SettingsUseBuiltInRelayChk != null) SettingsUseBuiltInRelayChk.IsChecked = AppConfig.Current.UseBuiltInRelay;
@@ -8998,10 +9173,18 @@ public partial class MainWindow : Window
         AppConfig.Current.CustomSongsPath = SettingsSongsPathBox.Text.Trim();
         AppConfig.Current.HoneycombPath = SettingsHoneycombPathBox.Text.Trim();
         AppConfig.Current.DirectInstallToGame = SettingsDirectInstallChk.IsChecked == true;
+        if (SettingsMinToTrayChk != null) AppConfig.Current.MinimizeToTray = SettingsMinToTrayChk.IsChecked == true;
         AppConfig.Current.MinimizeOnGameLaunch = SettingsMinLaunchChk.IsChecked == true;
         AppConfig.Current.P2pOnlineEnabled = SettingsP2pOnlineChk.IsChecked == true;
         if (SettingsUseBuiltInRelayChk != null) AppConfig.Current.UseBuiltInRelay = SettingsUseBuiltInRelayChk.IsChecked == true;
-        if (SettingsWorkerRelayUrlBox != null) AppConfig.Current.WorkerRelayUrl = SettingsWorkerRelayUrlBox.Text.Trim().TrimEnd('/');
+        if (SettingsWorkerRelayUrlBox != null)
+        {
+            var rawRelay = SettingsWorkerRelayUrlBox.Text.Trim().TrimEnd('/');
+            AppConfig.Current.WorkerRelayUrl = string.IsNullOrWhiteSpace(rawRelay) && AppConfig.Current.UseBuiltInRelay
+                ? AppConfigData.DefaultWorkerRelayUrl
+                : rawRelay;
+            SettingsWorkerRelayUrlBox.Text = AppConfig.Current.WorkerRelayUrl;
+        }
         AppConfig.Current.EnableDiscordRichPresence = SettingsDiscordRpcChk.IsChecked == true;
         AppConfig.Current.NormalizeAudioLoudness = SettingsNormalizeDefaultChk.IsChecked == true;
         CrNormalizeLoudnessChk.IsChecked = AppConfig.Current.NormalizeAudioLoudness;

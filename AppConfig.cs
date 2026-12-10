@@ -147,6 +147,7 @@ public class AppConfigData
     public List<string> LobbySetlistIds { get; set; } = new();
     public int MaxLobbyAutoSyncSongs { get; set; } = 10;
     public bool MinimizeOnGameLaunch { get; set; } = true;
+    public bool MinimizeToTray { get; set; } = true;
     public string HoneycombPath { get; set; } = "";
     public bool AutoCompileCreatedSongs { get; set; } = true;
     public bool EnableInGameOverlay { get; set; } = true;
@@ -200,8 +201,9 @@ public class AppConfigData
     public HashSet<string> KeptFriendSongIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string LastSeenWhatsNewVersion { get; set; } = "";
 
-    // v1.6.0 Cloudflare Signaling, Built-In Relay, Symmetric Unfriend & OpenSpy Support
-    public string WorkerRelayUrl { get; set; } = "";
+    // v1.6.1 Built-In Cloudflare Signaling, Relay, Symmetric Unfriend & OpenSpy Support
+    public const string DefaultWorkerRelayUrl = "https://gh3sync-relay.tbailey639.workers.dev";
+    public string WorkerRelayUrl { get; set; } = DefaultWorkerRelayUrl;
     public bool UseBuiltInRelay { get; set; } = true;
     public bool UseOpenSpyMultiplayer { get; set; } = false;
     public Dictionary<string, long> UnfriendedTimestampsUtc { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -270,7 +272,14 @@ public static class AppConfig
                         Current.FriendRequests ??= new();
                         Current.Usage ??= new FeatureUsageStats();
                         Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
+                        bool migratedRelay = false;
+                        if (string.IsNullOrWhiteSpace(Current.WorkerRelayUrl))
+                        {
+                            Current.WorkerRelayUrl = AppConfigData.DefaultWorkerRelayUrl;
+                            migratedRelay = true;
+                        }
                         EnsureSeedCreatedSongs();
+                        if (migratedRelay) Save();
                         return;
                     }
                 }

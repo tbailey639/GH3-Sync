@@ -33,6 +33,8 @@ public class TunnelAndMeshService : IDisposable
     private readonly SyncLogger _logger;
     private Process? _tunnelProcess;
     private readonly object _lock = new();
+    private List<MeshInterfaceInfo> _cachedMeshInterfaces = new();
+    private DateTime _lastMeshScanUtc = DateTime.MinValue;
     private bool _disposed;
 
     public bool IsTunnelActive { get; private set; }
@@ -59,6 +61,11 @@ public class TunnelAndMeshService : IDisposable
     /// </summary>
     public List<MeshInterfaceInfo> DetectMeshInterfaces()
     {
+        lock (_lock)
+        {
+            if ((DateTime.UtcNow - _lastMeshScanUtc).TotalSeconds < 4)
+                return _cachedMeshInterfaces.ToList();
+        }
         var results = new List<MeshInterfaceInfo>();
         try
         {
@@ -105,6 +112,11 @@ public class TunnelAndMeshService : IDisposable
         catch (Exception ex)
         {
             _logger.LogWarn($"[MESH] Mesh interface scan warning: {ex.Message}");
+        }
+        lock (_lock)
+        {
+            _cachedMeshInterfaces = results.ToList();
+            _lastMeshScanUtc = DateTime.UtcNow;
         }
         return results;
     }
