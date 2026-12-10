@@ -38,7 +38,7 @@ public class SecurityService
     private readonly Dictionary<string, (int attempts, DateTime lastAttempt, string reason)> _failedAttempts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _manualBannedIps = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DateTime>> _ipRequestTimestamps = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (string ip, DateTime expiresUtc)> _activeChallenges = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> _activeChallenges = new(StringComparer.Ordinal);
     private readonly List<ExpiringInviteRecord> _expiringInvites = new();
     private readonly List<string> _securityAuditLog = new();
     private readonly object _lock = new();
@@ -104,6 +104,17 @@ public class SecurityService
         lock (_lock)
         {
             return Convert.ToBase64String(_hostIdentityKey.SignData(payload, HashAlgorithmName.SHA256));
+        }
+    }
+
+    public (string Timestamp, string SignatureB64, string PubKeyB64) SignWorkerRequest(string friendCode, string bodyText)
+    {
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        var canonical = Encoding.UTF8.GetBytes($"{friendCode}|{ts}|{bodyText}");
+        lock (_lock)
+        {
+            var sig = _hostIdentityKey.SignData(canonical, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return (ts, Convert.ToBase64String(sig), HostPublicKeyBase64);
         }
     }
 
@@ -394,17 +405,17 @@ public class SecurityService
     }
 
     // ==================== CHALLENGE-RESPONSE HMAC AUTH ====================
-    public string IssueAuthChallenge(string clientIp)
+    public string IssueAuthChallenge(string clientIp = "")
     {
         lock (_lock)
         {
             var now = DateTime.UtcNow;
-            var expired = _activeChallenges.Where(kv => kv.Value.expiresUtc < now).Select(kv => kv.Key).ToList();
+            var expired = _activeChallenges.Where(kv => kv.Value < now).Select(kv => kv.Key).ToList();
             foreach (var k in expired) _activeChallenges.Remove(k);
 
             if (_activeChallenges.Count > 500) _activeChallenges.Clear();
             var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            _activeChallenges[nonce] = (clientIp, now.AddSeconds(90));
+            _activeChallenges[nonce] = now.AddSeconds(90);
             return nonce;
         }
     }
@@ -433,10 +444,9 @@ public class SecurityService
 
         lock (_lock)
         {
-            if (!_activeChallenges.TryGetValue(nonce, out var entry)) return false;
-            if (entry.expiresUtc < DateTime.UtcNow) { _activeChallenges.Remove(nonce); return false; }
-            if (!string.Equals(entry.ip, clientIp, StringComparison.OrdinalIgnoreCase)) return false;
-            _activeChallenges.Remove(nonce); // Single-use anti-replay
+            if (!_activeChallenges.TryGetValue(nonce, out var expiresUtc)) return false;
+            if (expiresUtc < DateTime.UtcNow) { _activeChallenges.Remove(nonce); return false; }
+            _activeChallenges.Remove(nonce); // Single-use anti-replay across any transport endpoint (LAN/Mesh/UPnP/Relay)
         }
 
         foreach (var (secret, mode, principal) in candidateSecrets)

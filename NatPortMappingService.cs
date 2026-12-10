@@ -22,7 +22,10 @@ public class NatPortMappingService
     public string? PublicIp { get; private set; }
     public int? ExternalPort { get; private set; }
     public bool IsMapped { get; private set; }
+    public bool AreGameSpyUdpPortsMapped { get; private set; }
     public string MappingMethod { get; private set; } = "None";
+
+    public static readonly int[] GameSpyUdpPorts = { 6500, 13139, 27900, 29900 };
 
     public NatPortMappingService(int localPort, SyncLogger logger)
     {
@@ -44,13 +47,14 @@ public class NatPortMappingService
         // 2. Try UPnP Port Forwarding via IGD (Internet Gateway Device)
         try
         {
-            var upnpSuccess = await TryUpnpMapPortAsync(_localPort, "GH3-Sync P2P Engine");
+            var upnpSuccess = await TryUpnpMapPortAsync(_localPort, "GH3-Sync P2P Engine", "TCP");
             if (upnpSuccess)
             {
                 IsMapped = true;
                 ExternalPort = _localPort;
                 MappingMethod = "UPnP IGD";
                 _logger.LogInfo($"[NAT/UPnP] Successfully mapped external port {_localPort} via UPnP IGD.");
+                await MapOpenSpyGameSpyPortsAsync();
                 return;
             }
         }
@@ -115,7 +119,25 @@ public class NatPortMappingService
         return null;
     }
 
-    private async Task<bool> TryUpnpMapPortAsync(int port, string description)
+    public async Task<bool> MapOpenSpyGameSpyPortsAsync()
+    {
+        int mappedCount = 0;
+        foreach (var udpPort in GameSpyUdpPorts)
+        {
+            try
+            {
+                if (await TryUpnpMapPortAsync(udpPort, $"GH3 OpenSpy UDP {udpPort}", "UDP"))
+                    mappedCount++;
+            }
+            catch { }
+        }
+        AreGameSpyUdpPortsMapped = mappedCount > 0;
+        if (AreGameSpyUdpPortsMapped)
+            _logger.LogInfo($"[NAT/UPnP] Mapped {mappedCount}/{GameSpyUdpPorts.Length} OpenSpy GameSpy UDP ports cleanly.");
+        return AreGameSpyUdpPortsMapped;
+    }
+
+    private async Task<bool> TryUpnpMapPortAsync(int port, string description, string protocol = "TCP")
     {
         // Discover UPnP router using SSDP M-SEARCH broadcast
         var query = "M-SEARCH * HTTP/1.1\r\n" +
@@ -177,7 +199,7 @@ public class NatPortMappingService
                        $"<u:AddPortMapping xmlns:u=\"{serviceType}\">\r\n" +
                        $"<NewRemoteHost></NewRemoteHost>\r\n" +
                        $"<NewExternalPort>{port}</NewExternalPort>\r\n" +
-                       $"<NewProtocol>TCP</NewProtocol>\r\n" +
+                       $"<NewProtocol>{protocol}</NewProtocol>\r\n" +
                        $"<NewInternalPort>{port}</NewInternalPort>\r\n" +
                        $"<NewInternalClient>{localIp}</NewInternalClient>\r\n" +
                        $"<NewEnabled>1</NewEnabled>\r\n" +
@@ -236,6 +258,33 @@ public class NatPortMappingService
                 IsMapped = false;
                 MappingMethod = "Closed";
                 _logger.LogInfo($"[NAT/UPnP] Removed UPnP port mapping for TCP {_localPort} cleanly.");
+            }
+            if (AreGameSpyUdpPortsMapped)
+            {
+                foreach (var udpPort in GameSpyUdpPorts)
+                {
+                    try
+                    {
+                        var delBody = $"<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
+                                      $"<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\r\n" +
+                                      $"<s:Body>\r\n" +
+                                      $"<u:DeletePortMapping xmlns:u=\"{_upnpServiceType}\">\r\n" +
+                                      $"<NewRemoteHost></NewRemoteHost>\r\n" +
+                                      $"<NewExternalPort>{udpPort}</NewExternalPort>\r\n" +
+                                      $"<NewProtocol>UDP</NewProtocol>\r\n" +
+                                      $"</u:DeletePortMapping>\r\n" +
+                                      $"</s:Body>\r\n" +
+                                      $"</s:Envelope>";
+                        var delReq = new HttpRequestMessage(HttpMethod.Post, _upnpControlUri)
+                        {
+                            Content = new StringContent(delBody, Encoding.UTF8, "text/xml")
+                        };
+                        delReq.Headers.Add("SOAPACTION", $"\"{_upnpServiceType}#DeletePortMapping\"");
+                        await http.SendAsync(delReq);
+                    }
+                    catch { }
+                }
+                AreGameSpyUdpPortsMapped = false;
             }
         }
         catch (Exception ex)

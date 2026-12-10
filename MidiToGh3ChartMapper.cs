@@ -73,7 +73,8 @@ public static class MidiToGh3ChartMapper
         bool isStudioConstantTempo = true,
         List<double>? measureEnergies = null,
         List<DetectedMusicalSection>? detectedSections = null,
-        ChartBuildStats? statsOut = null)
+        ChartBuildStats? statsOut = null,
+        double audioEndCutoffSeconds = 0.0)
     {
         double safeBpm = Math.Clamp(exactBpm > 20 ? exactBpm : (meta.Bpm > 20 ? meta.Bpm : 120.0), 60.0, 240.0);
 
@@ -83,9 +84,32 @@ public static class MidiToGh3ChartMapper
         if (statsOut != null) statsOut.UsedConstantStudioGrid = useConstant;
 
         Func<double, int> secondsToTick = sec => ConvertSecondsToTick(sec, tempoAnchors);
+        Func<int, double> tickToSeconds = tk => ConvertTickToSeconds(tk, tempoAnchors);
 
-        // 2. Clean, group, and strictly quantize raw transcribed notes onto musical subdivisions
-        var allEvents = GroupAndQuantizeNoteEvents(rawNotes, secondsToTick);
+        double rawSongDur = durationSeconds > 5
+            ? durationSeconds
+            : (rawNotes != null && rawNotes.Count > 0 ? rawNotes.Max(n => n.EndSec) + 1.0 : 180.0);
+        double effectiveCutoffSec = (audioEndCutoffSeconds > 5.0 && audioEndCutoffSeconds < rawSongDur)
+            ? audioEndCutoffSeconds
+            : rawSongDur;
+
+        // Clamp and prune raw transcribed notes strictly to the active musical audio cutoff
+        var boundedRawNotes = (rawNotes ?? new List<TranscribedNote>())
+            .Where(n => n.StartSec <= effectiveCutoffSec - 0.14)
+            .Select(n => new TranscribedNote
+            {
+                StartSec = n.StartSec,
+                EndSec = Math.Min(effectiveCutoffSec, n.EndSec),
+                MidiPitch = n.MidiPitch,
+                Amplitude = n.Amplitude
+            })
+            .Where(n => n.EndSec > n.StartSec + 0.025)
+            .ToList();
+
+        // 2. Clean, group, and tightly quantize raw transcribed notes (<= 18 ms grid tolerance)
+        var allEvents = GroupAndQuantizeNoteEvents(boundedRawNotes, secondsToTick, tickToSeconds);
+        int maxCutoffTick = Math.Max(TicksPerBar, secondsToTick(effectiveCutoffSec));
+        allEvents.RemoveAll(e => e.Tick > maxCutoffTick);
 
         // Musical Key & Scale Snapping (eliminates microtonal feedback and out-of-scale dissonant notes)
         var detectedScale = DetectMusicalScale(allEvents);
@@ -95,9 +119,7 @@ public static class MidiToGh3ChartMapper
             ev.TopPitch = detectedScale.SnapMidiPitch(ev.TopPitch);
         }
 
-        double songDuration = durationSeconds > 5
-            ? durationSeconds
-            : (allEvents.Count > 0 ? allEvents[^1].EndSec + 2.0 : 180.0);
+        double songDuration = effectiveCutoffSec;
 
         var (lowPitch, highPitch) = ComputeRobustPitchRange(allEvents, 45, 72);
 
@@ -110,9 +132,37 @@ public static class MidiToGh3ChartMapper
 
         (int soloStartTick, int soloEndTick) = DetectSoloSection(allEvents, secondsToTick, songDuration);
 
-        bool hasCoopBass = bassNotes != null && bassNotes.Count >= 20;
-        var bassEvents = hasCoopBass ? GroupAndQuantizeNoteEvents(bassNotes!, secondsToTick) : new List<NoteEvent>();
-        if (bassEvents.Count < 16) hasCoopBass = false;
+        var boundedBassNotes = (bassNotes ?? new List<TranscribedNote>())
+            .Where(n => n.StartSec <= effectiveCutoffSec - 0.14)
+            .Select(n => new TranscribedNote
+            {
+                StartSec = n.StartSec,
+                EndSec = Math.Min(effectiveCutoffSec, n.EndSec),
+                MidiPitch = n.MidiPitch,
+                Amplitude = n.Amplitude
+            })
+            .Where(n => n.EndSec > n.StartSec + 0.025)
+            .ToList();
+
+        bool hasCoopBass = boundedBassNotes.Count >= 16;
+        var bassEvents = hasCoopBass ? GroupAndQuantizeNoteEvents(boundedBassNotes, secondsToTick, tickToSeconds) : new List<NoteEvent>();
+        bassEvents.RemoveAll(e => e.Tick > maxCutoffTick);
+        if (bassEvents.Count < 16)
+        {
+            hasCoopBass = false;
+            // Fallback clean root-note Co-Op track derived from guitar so DoubleBass & DoubleRhythm are never empty
+            bassEvents = allEvents.Select(e => new NoteEvent
+            {
+                StartSec = e.StartSec,
+                EndSec = e.EndSec,
+                RootPitch = e.RootPitch,
+                TopPitch = e.RootPitch,
+                NoteCount = 1,
+                PeakAmplitude = e.PeakAmplitude,
+                Tick = e.Tick,
+                DurationTicks = e.DurationTicks
+            }).ToList();
+        }
         else
         {
             foreach (var bev in bassEvents)
@@ -161,7 +211,7 @@ public static class MidiToGh3ChartMapper
         sb.AppendLine("}");
 
         // Write authentic bar-aligned [Events] section markers & Solo markers
-        int sectionsWritten = WriteEventsSection(sb, allEvents, detectedSections, secondsToTick, songDuration, soloStartTick, soloEndTick);
+        int sectionsWritten = WriteEventsSection(sb, allEvents, detectedSections, secondsToTick, songDuration, soloStartTick, soloEndTick, maxCutoffTick);
         if (statsOut != null) statsOut.SectionsCount = sectionsWritten;
 
         // Build all 4 Lead Guitar difficulties (with Riff Memory, Hand-Box Ergonomics, Forced HOPOs/Strums, Energy Chords)
@@ -169,55 +219,59 @@ public static class MidiToGh3ChartMapper
             soloStartTick, soloEndTick, safeBpm,
             maxFrets: 5, minSpacingSec: 0.098 * feelScale,
             allowChords: true, allowThreeNoteChords: true, allowSustains: true, allowForcedMarkers: true,
-            ampFloor: 0.14f, isBassTrack: false, statsOut: statsOut);
+            ampFloor: 0.14f, isBassTrack: false, statsOut: statsOut, maxCutoffTick: maxCutoffTick);
 
         // HardSingle: Full 5 frets (Green through Orange)! Introduces the index-finger slide and moderate density
         WriteDifficultyTrack(sb, "HardSingle", allEvents, lowPitch, highPitch, measureEnergies,
             soloStartTick, soloEndTick, safeBpm,
             maxFrets: 5, minSpacingSec: 0.155 * feelScale,
             allowChords: true, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: true,
-            ampFloor: 0.18f, isBassTrack: false, statsOut: null);
+            ampFloor: 0.18f, isBassTrack: false, statsOut: null, maxCutoffTick: maxCutoffTick);
 
         // MediumSingle: Strictly 4 frets (Green, Red, Yellow, Blue). STRICTLY 0% Orange! Hand stays in home position
         WriteDifficultyTrack(sb, "MediumSingle", allEvents, lowPitch, highPitch, measureEnergies,
             soloStartTick, soloEndTick, safeBpm,
             maxFrets: 4, minSpacingSec: 0.260 * feelScale,
             allowChords: true, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
-            ampFloor: 0.24f, isBassTrack: false, statsOut: null);
+            ampFloor: 0.24f, isBassTrack: false, statsOut: null, maxCutoffTick: maxCutoffTick);
 
-        // EasySingle: Strictly 3 frets (Green, Red, Yellow). Single notes only, relaxed tempo
+        // EasySingle: Strictly 3 frets (Green, Red, Yellow). Single notes only (0 chords), relaxed tempo
         WriteDifficultyTrack(sb, "EasySingle", allEvents, lowPitch, highPitch, measureEnergies,
             soloStartTick, soloEndTick, safeBpm,
             maxFrets: 3, minSpacingSec: 0.420 * feelScale,
             allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
-            ampFloor: 0.32f, isBassTrack: false, statsOut: null);
+            ampFloor: 0.32f, isBassTrack: false, statsOut: null, maxCutoffTick: maxCutoffTick);
 
-        // Build all 4 Co-Op Bass difficulties when isolated bass transcription is available
-        if (hasCoopBass)
+        // Build mirrored Co-Op DoubleBass & DoubleRhythm tracks so P2 Partner matches seamlessly in Co-Op / Pro Face-Off
+        if (bassEvents.Count >= 8)
         {
             var (bassLow, bassHigh) = ComputeRobustPitchRange(bassEvents, 32, 56);
             var bassStats = new ChartBuildStats();
-            WriteDifficultyTrack(sb, "ExpertDoubleBass", bassEvents, bassLow, bassHigh, measureEnergies,
-                0, 0, safeBpm, maxFrets: 5, minSpacingSec: 0.105 * feelScale,
-                allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: true,
-                ampFloor: 0.14f, isBassTrack: true, statsOut: bassStats);
+            foreach (var coopSuffix in new[] { "DoubleBass", "DoubleRhythm" })
+            {
+                bool isFirst = coopSuffix == "DoubleBass";
+                WriteDifficultyTrack(sb, $"Expert{coopSuffix}", bassEvents, bassLow, bassHigh, measureEnergies,
+                    0, 0, safeBpm, maxFrets: 5, minSpacingSec: 0.105 * feelScale,
+                    allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: true,
+                    ampFloor: 0.14f, isBassTrack: true, statsOut: isFirst ? bassStats : null, maxCutoffTick: maxCutoffTick);
 
-            WriteDifficultyTrack(sb, "HardDoubleBass", bassEvents, bassLow, bassHigh, measureEnergies,
-                0, 0, safeBpm, maxFrets: 5, minSpacingSec: 0.160 * feelScale,
-                allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
-                ampFloor: 0.18f, isBassTrack: true, statsOut: null);
+                WriteDifficultyTrack(sb, $"Hard{coopSuffix}", bassEvents, bassLow, bassHigh, measureEnergies,
+                    0, 0, safeBpm, maxFrets: 5, minSpacingSec: 0.160 * feelScale,
+                    allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
+                    ampFloor: 0.18f, isBassTrack: true, statsOut: null, maxCutoffTick: maxCutoffTick);
 
-            WriteDifficultyTrack(sb, "MediumDoubleBass", bassEvents, bassLow, bassHigh, measureEnergies,
-                0, 0, safeBpm, maxFrets: 4, minSpacingSec: 0.260 * feelScale,
-                allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
-                ampFloor: 0.24f, isBassTrack: true, statsOut: null);
+                WriteDifficultyTrack(sb, $"Medium{coopSuffix}", bassEvents, bassLow, bassHigh, measureEnergies,
+                    0, 0, safeBpm, maxFrets: 4, minSpacingSec: 0.260 * feelScale,
+                    allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
+                    ampFloor: 0.24f, isBassTrack: true, statsOut: null, maxCutoffTick: maxCutoffTick);
 
-            WriteDifficultyTrack(sb, "EasyDoubleBass", bassEvents, bassLow, bassHigh, measureEnergies,
-                0, 0, safeBpm, maxFrets: 3, minSpacingSec: 0.420 * feelScale,
-                allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
-                ampFloor: 0.32f, isBassTrack: true, statsOut: null);
+                WriteDifficultyTrack(sb, $"Easy{coopSuffix}", bassEvents, bassLow, bassHigh, measureEnergies,
+                    0, 0, safeBpm, maxFrets: 3, minSpacingSec: 0.420 * feelScale,
+                    allowChords: false, allowThreeNoteChords: false, allowSustains: true, allowForcedMarkers: false,
+                    ampFloor: 0.32f, isBassTrack: true, statsOut: null, maxCutoffTick: maxCutoffTick);
+            }
 
-            if (statsOut != null) statsOut.BassNoteCount = bassStats.ExpertNoteCount;
+            if (statsOut != null && hasCoopBass) statsOut.BassNoteCount = bassStats.ExpertNoteCount;
         }
 
         return sb.ToString();
@@ -321,7 +375,27 @@ public static class MidiToGh3ChartMapper
         return a.Tick + (int)Math.Round(dt * ticksPerSec);
     }
 
-    private static List<NoteEvent> GroupAndQuantizeNoteEvents(List<TranscribedNote> rawNotes, Func<double, int> secondsToTick)
+    private static double ConvertTickToSeconds(int tick, List<TempoAnchor> anchors)
+    {
+        if (tick <= 0 || anchors.Count == 0) return 0.0;
+
+        int idx = 0;
+        for (int i = 1; i < anchors.Count; i++)
+        {
+            if (anchors[i].Tick <= tick) idx = i;
+            else break;
+        }
+
+        var a = anchors[idx];
+        double dTicks = tick - a.Tick;
+        double ticksPerSec = Resolution * (a.Bpm / 60.0);
+        return ticksPerSec > 0 ? a.TimeSec + (dTicks / ticksPerSec) : a.TimeSec;
+    }
+
+    private static List<NoteEvent> GroupAndQuantizeNoteEvents(
+        List<TranscribedNote> rawNotes,
+        Func<double, int> secondsToTick,
+        Func<int, double> tickToSeconds)
     {
         var events = new List<NoteEvent>();
         if (rawNotes == null || rawNotes.Count == 0) return events;
@@ -366,9 +440,9 @@ public static class MidiToGh3ChartMapper
             i = j;
         }
 
-        // Strict musical grid quantization:
-        // Prefer 16th-note grid (48 ticks) and 8th-triplet grid (64 ticks);
-        // allow 32nd-note grid (24 ticks) only when inside a rapid solo/shred burst (< 0.115s neighbor spacing).
+        // Tight musical grid quantization (<= 18 ms max snap shift):
+        // Never yank a genuine played note by 60-100ms onto a distant 16th slot!
+        const double maxSnapMs = 18.0;
         for (int k = 0; k < groupedRaw.Count; k++)
         {
             var g = groupedRaw[k];
@@ -379,23 +453,35 @@ public static class MidiToGh3ChartMapper
             int snap16 = ((g.RawTick + 24) / 48) * 48;
             int snapTriplet = ((g.RawTick + 32) / 64) * 64;
             int snap32 = ((g.RawTick + 12) / 24) * 24;
+            int snap48 = ((g.RawTick + 8) / 16) * 16;
+            int snap64 = ((g.RawTick + 6) / 12) * 12;
 
-            int dist16 = Math.Abs(g.RawTick - snap16);
-            int distTriplet = Math.Abs(g.RawTick - snapTriplet);
-            int dist32 = Math.Abs(g.RawTick - snap32);
+            double err16 = Math.Abs(tickToSeconds(snap16) - g.StartSec) * 1000.0;
+            double errTriplet = Math.Abs(tickToSeconds(snapTriplet) - g.StartSec) * 1000.0;
+            double err32 = Math.Abs(tickToSeconds(snap32) - g.StartSec) * 1000.0;
+            double err48 = Math.Abs(tickToSeconds(snap48) - g.StartSec) * 1000.0;
+            double err64 = Math.Abs(tickToSeconds(snap64) - g.StartSec) * 1000.0;
 
             int finalTick;
-            if (inFastBurst && dist32 < dist16 - 4 && dist32 < distTriplet - 4)
+            if (!inFastBurst && err16 <= maxSnapMs && (err16 <= errTriplet + 2.0))
             {
-                finalTick = snap32;
+                finalTick = snap16;
             }
-            else if (distTriplet + 5 < dist16)
+            else if (errTriplet <= maxSnapMs && errTriplet + 2.0 < err16)
             {
                 finalTick = snapTriplet;
             }
+            else if (err32 <= maxSnapMs)
+            {
+                finalTick = snap32;
+            }
+            else if (err48 <= maxSnapMs)
+            {
+                finalTick = snap48;
+            }
             else
             {
-                finalTick = snap16;
+                finalTick = err64 <= maxSnapMs ? snap64 : g.RawTick;
             }
 
             if (finalTick < Resolution) finalTick = Resolution;
@@ -440,7 +526,8 @@ public static class MidiToGh3ChartMapper
         Func<double, int> secondsToTick,
         double songDuration,
         int soloStartTick,
-        int soloEndTick)
+        int soloEndTick,
+        int maxCutoffTick)
     {
         sb.AppendLine("[Events]");
         sb.AppendLine("{");
@@ -448,7 +535,8 @@ public static class MidiToGh3ChartMapper
         var entries = new SortedDictionary<int, List<string>>();
         void AddEvt(int tick, string line)
         {
-            int t = Math.Max(Resolution, tick);
+            if (line.Contains("_ENDOFSONG", StringComparison.OrdinalIgnoreCase)) return;
+            int t = Math.Clamp(tick, Resolution, maxCutoffTick);
             if (!entries.TryGetValue(t, out var list))
             {
                 list = new List<string>();
@@ -463,9 +551,10 @@ public static class MidiToGh3ChartMapper
             int lastBarTick = -TicksPerBar * 4;
             foreach (var sec in detectedSections.OrderBy(s => s.TimeSec))
             {
+                if (sec.Name.Contains("_ENDOFSONG", StringComparison.OrdinalIgnoreCase)) continue;
                 int rawTick = secondsToTick(sec.TimeSec);
                 int barTick = Math.Max(Resolution, ((rawTick + (TicksPerBar / 2)) / TicksPerBar) * TicksPerBar);
-                if (barTick - lastBarTick < TicksPerBar * 2) continue;
+                if (barTick > maxCutoffTick - Resolution || barTick - lastBarTick < TicksPerBar * 2) continue;
                 AddEvt(barTick, $"E \"section {EscapeChartStr(sec.Name)}\"");
                 lastBarTick = barTick;
                 sectionCount++;
@@ -473,7 +562,7 @@ public static class MidiToGh3ChartMapper
         }
         else
         {
-            int totalTicks = secondsToTick(songDuration);
+            int totalTicks = Math.Min(maxCutoffTick, secondsToTick(songDuration));
             int firstTick = allEvents.Count > 0 ? Math.Max(Resolution, (allEvents[0].Tick / TicksPerBar) * TicksPerBar) : TicksPerBar;
             if (firstTick < Resolution) firstTick = Resolution;
             AddEvt(firstTick, "E \"section Intro\"");
@@ -481,23 +570,26 @@ public static class MidiToGh3ChartMapper
             int verse1Tick = Math.Max(firstTick + TicksPerBar, ((int)(totalTicks * 0.15) / TicksPerBar) * TicksPerBar);
             int chorus1Tick = Math.Max(verse1Tick + TicksPerBar, ((int)(totalTicks * 0.35) / TicksPerBar) * TicksPerBar);
             int verse2Tick = Math.Max(chorus1Tick + TicksPerBar, ((int)(totalTicks * 0.54) / TicksPerBar) * TicksPerBar);
-            int outroTick = Math.Max(verse2Tick + TicksPerBar, ((int)(totalTicks * 0.85) / TicksPerBar) * TicksPerBar);
+            int outroTick = Math.Min(maxCutoffTick - Resolution, Math.Max(verse2Tick + TicksPerBar, ((int)(totalTicks * 0.85) / TicksPerBar) * TicksPerBar));
 
             AddEvt(verse1Tick, "E \"section Verse 1\"");
             AddEvt(chorus1Tick, "E \"section Chorus\"");
             AddEvt(verse2Tick, "E \"section Verse 2\"");
-            AddEvt(outroTick, "E \"section Outro\"");
+            if (outroTick > verse2Tick) AddEvt(outroTick, "E \"section Outro\"");
             sectionCount = 5;
         }
 
         if (soloStartTick > 0 && soloEndTick > soloStartTick + TicksPerBar)
         {
             int sStart = Math.Max(Resolution, ((soloStartTick + 96) / Resolution) * Resolution);
-            int sEnd = Math.Max(sStart + TicksPerBar, ((soloEndTick + 96) / Resolution) * Resolution);
-            AddEvt(sStart, "E \"section Solo\"");
-            AddEvt(sStart, "E solo");
-            AddEvt(sEnd, "E soloend");
-            sectionCount++;
+            int sEnd = Math.Min(maxCutoffTick, Math.Max(sStart + TicksPerBar, ((soloEndTick + 96) / Resolution) * Resolution));
+            if (sEnd > sStart + Resolution)
+            {
+                AddEvt(sStart, "E \"section Solo\"");
+                AddEvt(sStart, "E solo");
+                AddEvt(sEnd, "E soloend");
+                sectionCount++;
+            }
         }
 
         foreach (var kv in entries)
@@ -528,7 +620,8 @@ public static class MidiToGh3ChartMapper
         bool allowForcedMarkers,
         float ampFloor,
         bool isBassTrack,
-        ChartBuildStats? statsOut)
+        ChartBuildStats? statsOut,
+        int maxCutoffTick = int.MaxValue)
     {
         sb.AppendLine($"[{trackName}]");
         sb.AppendLine("{");
@@ -690,9 +783,10 @@ public static class MidiToGh3ChartMapper
             bool inSolo = soloStartTick > 0 && ev.Tick >= soloStartTick && ev.Tick <= soloEndTick;
             bool onBarDownbeat = (ev.Tick % TicksPerBar) == 0;
 
-            // Authentic Guitar Hero III Musical Sustain Calculation:
-            int nextNoteTick = (i + 1 < diffEvents.Count) ? diffEvents[i + 1].Tick : (ev.Tick + TicksPerBar * 2);
-            int availableGapTicks = nextNoteTick - ev.Tick;
+            // Authentic Guitar Hero III Musical Sustain Calculation bounded strictly by next note AND audioEndCutoff:
+            int nextNoteTick = (i + 1 < diffEvents.Count) ? diffEvents[i + 1].Tick : Math.Min(maxCutoffTick, ev.Tick + TicksPerBar * 2);
+            int maxTickAllowed = Math.Min(nextNoteTick, maxCutoffTick);
+            int availableGapTicks = maxTickAllowed - ev.Tick;
             int maxSustainHeadroom = Math.Max(0, availableGapTicks - 36); // leave a crisp 36-tick visual/strike release gap
 
             int sustain = 0;
@@ -800,16 +894,19 @@ public static class MidiToGh3ChartMapper
                 prevWasChord = false;
             }
 
-            // Smart Star Power placement: favor bar boundaries leading into high-energy sections & solos
+            // Smart Star Power placement: favor bar boundaries leading into high-energy sections & solos (non-overlapping, within audio cutoff)
             double spCooldown = energy >= 0.68 ? 17.0 : 23.0;
             bool goodSpSpot = onBarDownbeat || energy >= 0.68 || inSolo;
-            if (goodSpSpot && ev.StartSec - lastStarPowerSec >= spCooldown && i + 6 < diffEvents.Count)
+            if (goodSpSpot && ev.StartSec - lastStarPowerSec >= spCooldown && i + 4 < diffEvents.Count)
             {
                 int spEndIdx = Math.Min(i + 8, diffEvents.Count - 1);
-                int spEndTick = diffEvents[spEndIdx].Tick;
-                int spLen = Math.Clamp(spEndTick - ev.Tick, 384, 1536);
-                sb.AppendLine($"  {ev.Tick} = S 2 {spLen}");
-                lastStarPowerSec = ev.StartSec;
+                int spEndTick = Math.Min(maxCutoffTick, diffEvents[spEndIdx].Tick);
+                int spLen = Math.Clamp(spEndTick - ev.Tick, 192, 1536);
+                if (ev.Tick + spLen <= maxCutoffTick)
+                {
+                    sb.AppendLine($"  {ev.Tick} = S 2 {spLen}");
+                    lastStarPowerSec = ev.StartSec;
+                }
             }
         }
 

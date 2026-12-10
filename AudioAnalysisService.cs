@@ -11,6 +11,7 @@ public class AudioAnalysisResult
     public double Bpm { get; set; } = 120.0;
     public double DownbeatOffsetMs { get; set; } = 0.0;
     public double DurationSeconds { get; set; } = 0.0;
+    public double AudioEndCutoffSeconds { get; set; } = 0.0;
     public List<double> OnsetTimestampsSeconds { get; set; } = new();
     public List<float> OnsetEnergies { get; set; } = new();
     public List<double> BeatTimestampsSeconds { get; set; } = new();
@@ -66,10 +67,11 @@ public class AudioAnalysisService
             }
 
             result.DurationSeconds = (double)samples.Length / sampleRate;
+            result.AudioEndCutoffSeconds = DetectMusicalEndCutoffSeconds(samples, sampleRate);
 
-            // 1. Compute Guitar-Bandpass (130 Hz - 3200 Hz) Spectral Flux using FFT
+            // 1. Compute Dual-Band Guitar-Bandpass Spectral Flux (120-3800 Hz + 1100-3500 Hz pick transient) using FFT
             const int fftSize = 1024;
-            const int hopSize = 256; // ~86.13 fps (~11.6 ms precision!)
+            const int hopSize = 128; // ~172.3 fps (~5.8 ms precision!)
             double fps = (double)sampleRate / hopSize;
 
             var (flux, bandEnergy, chordfulness) = ComputeGuitarSpectralFlux(samples, sampleRate, fftSize, hopSize);
@@ -88,8 +90,10 @@ public class AudioAnalysisService
             result.DownbeatOffsetMs = Math.Round(DetectDownbeatOffsetMs(flux, fps, beatIntervalSec), 1);
             result.BeatTimestampsSeconds = TrackDynamicBeats(flux, fps, result.Bpm);
 
-            // 3. Adaptive local peak picking for guitar transients
-            var peakFrames = PickAdaptiveOnsets(flux, fps);
+            // 3. Adaptive local peak picking for guitar transients (clamped cleanly to musical end cutoff)
+            var peakFrames = PickAdaptiveOnsets(flux, fps)
+                .Where(f => (f / fps) <= result.AudioEndCutoffSeconds - 0.08)
+                .ToList();
 
             // 4. Estimate actual musical MIDI pitch (YIN) & sustain length at every onset!
             for (int p = 0; p < peakFrames.Count; p++)
@@ -131,8 +135,9 @@ public class AudioAnalysisService
                     endFrame++;
                 }
 
-                // Generous natural ring-out: at least 0.18s for any pitched onset, or full tracked ring
-                double endSec = Math.Max(startSec + 0.18, endFrame / fps);
+                // Generous natural ring-out clamped to musical ending cutoff
+                double endSec = Math.Min(result.AudioEndCutoffSeconds, Math.Max(startSec + 0.18, endFrame / fps));
+                if (endSec <= startSec + 0.04) endSec = Math.Min(result.AudioEndCutoffSeconds, startSec + 0.05);
 
                 result.TranscribedNotes.Add(new TranscribedNote
                 {
@@ -217,9 +222,11 @@ public class AudioAnalysisService
         for (int i = 0; i < fftSize; i++)
             window[i] = 0.5f * (1f - MathF.Cos(2f * MathF.PI * i / (fftSize - 1)));
 
-        // Guitar harmonic frequency bins: 130 Hz (just above kick fundamental) to 3200 Hz (below hi-hat hiss)
-        int minBin = Math.Max(1, (int)(130.0 * fftSize / sampleRate));
-        int maxBin = Math.Min(fftSize / 2 - 1, (int)(3200.0 * fftSize / sampleRate));
+        // Guitar harmonic frequency bins: 120 Hz - 3800 Hz + high-band pick transient 1100 Hz - 3500 Hz
+        int minBin = Math.Max(1, (int)(120.0 * fftSize / sampleRate));
+        int maxBin = Math.Min(fftSize / 2 - 1, (int)(3800.0 * fftSize / sampleRate));
+        int pickMinBin = Math.Max(minBin, (int)(1100.0 * fftSize / sampleRate));
+        int pickMaxBin = Math.Min(maxBin, (int)(3500.0 * fftSize / sampleRate));
 
         var prevMag = new float[fftSize / 2];
         var re = new float[fftSize];
@@ -238,7 +245,8 @@ public class AudioAnalysisService
 
             FftInPlace(re, im);
 
-            float frameFlux = 0f;
+            float fullFlux = 0f;
+            float pickFlux = 0f;
             float frameBandSum = 0f;
             int activePeaks = 0;
             float maxBinMag = 1e-6f;
@@ -249,12 +257,18 @@ public class AudioAnalysisService
                 // Log-compress magnitude so loud & quiet sections both respond musically
                 float logMag = MathF.Log10(1f + 10f * mag);
                 float diff = logMag - prevMag[b];
-                if (diff > 0f) frameFlux += diff;
+                if (diff > 0f)
+                {
+                    fullFlux += diff;
+                    if (b >= pickMinBin && b <= pickMaxBin) pickFlux += diff;
+                }
                 prevMag[b] = logMag;
 
                 frameBandSum += mag;
                 if (mag > maxBinMag) maxBinMag = mag;
             }
+
+            float frameFlux = fullFlux * 0.55f + pickFlux * 0.45f * (float)Math.Max(1.0, (double)(maxBin - minBin + 1) / Math.Max(1, pickMaxBin - pickMinBin + 1)) * 0.65f;
 
             // Estimate spectral richness (chords spread energy across many bins vs single-note spike)
             float avgMag = frameBandSum / Math.Max(1, maxBin - minBin + 1);
@@ -393,10 +407,49 @@ public class AudioAnalysisService
         return Math.Clamp(midi, 36, 88);
     }
 
+    private static double DetectMusicalEndCutoffSeconds(float[] samples, int sampleRate)
+    {
+        double totalDur = (double)samples.Length / sampleRate;
+        if (totalDur <= 8.0) return totalDur;
+
+        int winSamples = Math.Max(1, sampleRate / 10); // 100ms RMS windows
+        int numWins = samples.Length / winSamples;
+        if (numWins < 20) return totalDur;
+
+        var rmsList = new float[numWins];
+        for (int w = 0; w < numWins; w++)
+        {
+            double s = 0;
+            int off = w * winSamples;
+            for (int i = 0; i < winSamples; i++)
+            {
+                float x = samples[off + i];
+                s += x * x;
+            }
+            rmsList[w] = MathF.Sqrt((float)(s / winSamples));
+        }
+
+        // Median active RMS of core song body (middle 70%)
+        var core = rmsList.Skip((int)(numWins * 0.10)).Take((int)(numWins * 0.70)).Where(r => r > 0.005f).OrderBy(r => r).ToArray();
+        if (core.Length < 10) return totalDur;
+        float medRms = core[core.Length / 2];
+        float silenceFloor = Math.Max(0.006f, medRms * 0.08f);
+
+        // Walk backward from track end to locate last musically meaningful frame
+        int lastActiveWin = numWins - 1;
+        while (lastActiveWin > (int)(numWins * 0.55) && rmsList[lastActiveWin] < silenceFloor)
+        {
+            lastActiveWin--;
+        }
+
+        double cutoff = Math.Min(totalDur, (lastActiveWin + 1) * 0.10 + 0.15);
+        return Math.Max(Math.Min(5.0, totalDur), cutoff);
+    }
+
     private static double DetectBpmFromAutocorrelation(float[] envelope, double fps)
     {
-        const double minBpm = 72.0;
-        const double maxBpm = 196.0;
+        const double minBpm = 65.0;
+        const double maxBpm = 240.0;
 
         int minLag = (int)(fps * 60.0 / maxBpm);
         int maxLag = (int)(fps * 60.0 / minBpm);
@@ -404,10 +457,8 @@ public class AudioAnalysisService
         if (maxLag >= envelope.Length) maxLag = envelope.Length - 1;
         if (minLag >= maxLag) return 120.0;
 
-        // Analyze up to first 90 seconds for fast, accurate autocorrelation
-        int limit = Math.Min(envelope.Length, (int)(fps * 90.0));
-        double bestCorr = -1;
-        int bestLag = (int)(fps * 60.0 / 120.0);
+        int limit = Math.Min(envelope.Length, (int)(fps * 95.0));
+        var scores = new double[maxLag + 1];
 
         for (int lag = minLag; lag <= maxLag; lag++)
         {
@@ -416,23 +467,31 @@ public class AudioAnalysisService
             if (count <= 0) continue;
             for (int i = 0; i < count; i++)
                 sum += envelope[i] * envelope[i + lag];
+            scores[lag] = sum / count;
+        }
 
-            // Slight perceptual weight favoring 95-155 BPM (avoids half/double octave traps)
+        // Half/Double Octave Harmonic Scoring across 65..240 BPM
+        double bestScore = -1;
+        int bestLag = (int)(fps * 60.0 / 120.0);
+        for (int lag = minLag; lag <= maxLag; lag++)
+        {
             double candBpm = (fps * 60.0) / lag;
-            double weight = 1.0 - 0.12 * Math.Abs(Math.Log2(candBpm / 122.0));
-            double corr = (sum / count) * weight;
+            double weight = 1.0 - 0.10 * Math.Abs(Math.Log2(candBpm / 124.0));
+            double harm = scores[lag];
+            int halfLag = lag * 2;
+            if (halfLag <= maxLag) harm += scores[halfLag] * 0.45;
+            int dblLag = lag / 2;
+            if (dblLag >= minLag) harm += scores[dblLag] * 0.35;
 
-            if (corr > bestCorr)
+            double total = harm * weight;
+            if (total > bestScore)
             {
-                bestCorr = corr;
+                bestScore = total;
                 bestLag = lag;
             }
         }
 
-        double bpm = (fps * 60.0) / bestLag;
-        if (bpm < 78.0) bpm *= 2.0;
-        else if (bpm > 186.0) bpm /= 2.0;
-        return bpm;
+        return Math.Clamp((fps * 60.0) / bestLag, 65.0, 240.0);
     }
 
     private static double DetectDownbeatOffsetMs(float[] envelope, double fps, double beatIntervalSec)

@@ -84,7 +84,9 @@ public class BossBattleCreatorService
                 }
             }
 
-            // Write back to a new battle chart file
+            // Write updated battle chart directly into the active chartPath (preserving all difficulties + Star Battle S 2 phrases)
+            // and keep a reference copy as notes_battle.chart
+            File.WriteAllLines(chartPath, modifiedLines, Encoding.UTF8);
             string dir = Path.GetDirectoryName(chartPath)!;
             string battleChartPath = Path.Combine(dir, "notes_battle.chart");
             File.WriteAllLines(battleChartPath, modifiedLines, Encoding.UTF8);

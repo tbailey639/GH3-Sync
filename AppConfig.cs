@@ -26,6 +26,7 @@ public class FriendEntry
     public string Username { get; set; } = "";
     public string FriendCode { get; set; } = "";
     public string LastAddress { get; set; } = "";
+    public List<string> Endpoints { get; set; } = new();
     public bool IsTrusted { get; set; }
     public string TrustToken { get; set; } = "";
     public string ActivityStatus { get; set; } = "Offline";
@@ -34,6 +35,7 @@ public class FriendEntry
     {
         get
         {
+            if (ActivityStatus.Equals("Offline", StringComparison.OrdinalIgnoreCase)) return false;
             var u = AppConfig.EnsureUtc(LastSeenUtc);
             var diff = (DateTime.UtcNow - u).TotalSeconds;
             return diff >= -180 && diff < 240;
@@ -197,6 +199,12 @@ public class AppConfigData
     public List<FriendRequestItem> FriendRequests { get; set; } = new();
     public HashSet<string> KeptFriendSongIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string LastSeenWhatsNewVersion { get; set; } = "";
+
+    // v1.6.0 Cloudflare Signaling, Built-In Relay, Symmetric Unfriend & OpenSpy Support
+    public string WorkerRelayUrl { get; set; } = "";
+    public bool UseBuiltInRelay { get; set; } = true;
+    public bool UseOpenSpyMultiplayer { get; set; } = false;
+    public Dictionary<string, long> UnfriendedTimestampsUtc { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public static class AppConfig
@@ -251,15 +259,17 @@ public static class AppConfig
                         {
                             foreach (var f in Current.Friends)
                             {
+                                f.Endpoints ??= new();
                                 f.TrustToken = UnprotectToken(f.TrustToken);
-                                if (string.IsNullOrEmpty(f.TrustToken) && !string.IsNullOrEmpty(Current.FriendCode) && !string.IsNullOrEmpty(f.FriendCode))
+                                if (f.IsTrusted && string.IsNullOrEmpty(f.TrustToken) && !string.IsNullOrEmpty(Current.FriendCode) && !string.IsNullOrEmpty(f.FriendCode))
                                 {
                                     f.TrustToken = FriendService.DeriveSharedSecret(Current.FriendCode, f.FriendCode);
                                 }
                             }
                         }
-                        if (Current.FriendRequests == null) Current.FriendRequests = new();
-                        if (Current.Usage == null) Current.Usage = new FeatureUsageStats();
+                        Current.FriendRequests ??= new();
+                        Current.Usage ??= new FeatureUsageStats();
+                        Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
                         EnsureSeedCreatedSongs();
                         return;
                     }

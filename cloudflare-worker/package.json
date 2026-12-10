@@ -1,0 +1,14 @@
+{
+  "name": "gh3sync-cloudflare-worker",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Free-tier Cloudflare Worker + D1 SQLite + Durable Object WebSocket & Relay server for GH3-Sync",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 execute gh3sync-directory --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^3.99.0"
+  }
+}

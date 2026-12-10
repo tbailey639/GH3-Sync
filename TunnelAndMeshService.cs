@@ -37,7 +37,7 @@ public class TunnelAndMeshService : IDisposable
 
     public bool IsTunnelActive { get; private set; }
     public string? ActiveTunnelUrl { get; private set; }
-    public string TunnelStatusMessage { get; private set; } = "Inactive (Use UPnP, Mesh VPN, or Start HTTPS Tunnel)";
+    public string TunnelStatusMessage { get; private set; } = "Manual Fallback (Built-In Relay & Mesh VPN active)";
 
     public event Action<string?>? TunnelStateChanged;
 

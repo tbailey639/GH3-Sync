@@ -16,11 +16,13 @@ public class SongAudioMixConfig
 
 public class SongAiAnalysisCache
 {
+    public int CacheSchemaVersion { get; set; } = 3;
     public string InstrumentFocusRequested { get; set; } = "Auto";
     public string ResolvedLeadFocus { get; set; } = "Guitar";
     public string StemEnergySummary { get; set; } = "";
     public double PreciseBpm { get; set; } = 120.0;
     public double SongDurationSeconds { get; set; } = 180.0;
+    public double AudioEndCutoffSeconds { get; set; } = 0.0;
     public bool IsStudioConstantTempo { get; set; } = true;
     public bool IsGuitarDominant { get; set; } = true;
     public List<double> PreciseBeatTimes { get; set; } = new();
@@ -262,15 +264,15 @@ public class SongCreatorService
             }
             catch { }
 
-            // 1b. Optional Audio Trim, Fade-Out, & Auto-Loudness Normalization (-14 LUFS) via bundled FFmpeg
+            // 1b. Optional Audio Trim, Fade-Out, & Linear 2-Pass Loudness Normalization (-13.5 LUFS @ 48 kHz)
             bool needTrim = meta.TrimStartSeconds > 0.1 || meta.TrimEndSeconds > 1.0;
             bool needFade = meta.FadeOutSeconds > 0.2;
             bool needLoudnorm = meta.NormalizeLoudness;
             if (needTrim || needFade || needLoudnorm)
             {
                 onProgress?.Invoke(9, needTrim
-                    ? "Applying audio trim, fade-out & -14 LUFS loudness normalization..."
-                    : "Normalizing audio loudness (-14 LUFS) to match official GH3 volume...");
+                    ? "Applying audio trim, fade-out & linear -13.5 LUFS master normalization..."
+                    : "Mastering audio loudness (-13.5 LUFS @ 48 kHz) to match official GH3 volume...");
                 var processedPath = TryPreprocessAudioWithFfmpeg(audioFullPath, targetDir, meta.TrimStartSeconds, meta.TrimEndSeconds, meta.FadeOutSeconds, needLoudnorm);
                 if (!string.IsNullOrEmpty(processedPath) && File.Exists(processedPath))
                 {
@@ -278,11 +280,14 @@ public class SongCreatorService
                 }
             }
 
-            // 2. Analyze Full Mix for BPM & Duration
-            onProgress?.Invoke(12, "Analyzing audio tempo (BPM) & guitar frequencies...");
+            // 2. Analyze Full Mix for BPM, Duration & Musical Ending Cutoff
+            onProgress?.Invoke(12, "Analyzing audio tempo (BPM), musical ending cutoff & guitar frequencies...");
             AudioAnalysisResult? mixAnalysis = _audioAnalysis?.AnalyzeAudio(audioFullPath);
             double exactBpm = meta.Bpm > 20 ? meta.Bpm : 120.0;
             double songDuration = mixAnalysis?.DurationSeconds ?? 180.0;
+            double audioEndCutoff = (mixAnalysis != null && mixAnalysis.AudioEndCutoffSeconds > 5.0)
+                ? mixAnalysis.AudioEndCutoffSeconds
+                : songDuration;
 
             if (mixAnalysis != null && mixAnalysis.Success && (meta.AutoDetectBpm || meta.Bpm <= 0))
             {
@@ -322,8 +327,9 @@ public class SongCreatorService
                 {
                     var cached = JsonSerializer.Deserialize<SongAiAnalysisCache>(File.ReadAllText(aiCachePath));
                     bool sameFocus = cached != null && string.Equals(cached.InstrumentFocusRequested, meta.InstrumentFocus ?? "Auto", StringComparison.OrdinalIgnoreCase);
+                    bool cacheVersionOk = cached != null && cached.CacheSchemaVersion >= 3 && cached.AudioEndCutoffSeconds > 5.0;
                     bool canReuseAudio = cached != null && (!cached.IsGuitarDominant || meta.AudioMixMode.Equals("StudioMaster", StringComparison.OrdinalIgnoreCase) || !meta.SeparateStemsWithDemucs);
-                    if (cached != null && sameFocus && canReuseAudio && cached.TranscribedGuitarNotes.Count >= 12)
+                    if (cached != null && sameFocus && cacheVersionOk && canReuseAudio && cached.TranscribedGuitarNotes.Count >= 12)
                     {
                         onProgress?.Invoke(62, "Instant Re-Chart Cache hit! Skipping Demucs & Basic Pitch (~5s build)...");
                         usedAiCache = true;
@@ -333,7 +339,8 @@ public class SongCreatorService
                         stemEnergySummary = cached.StemEnergySummary;
                         measureEnergies = cached.MeasureEnergies;
                         detectedSections = cached.DetectedSections;
-                        if (cached.PreciseBpm >= 55 && cached.PreciseBpm <= 230 && (meta.AutoDetectBpm || meta.Bpm <= 0))
+                        if (cached.AudioEndCutoffSeconds > 5.0) audioEndCutoff = cached.AudioEndCutoffSeconds;
+                        if (cached.PreciseBpm >= 60 && cached.PreciseBpm <= 240 && (meta.AutoDetectBpm || meta.Bpm <= 0))
                         {
                             exactBpm = cached.PreciseBpm;
                             meta.Bpm = exactBpm;
@@ -341,7 +348,7 @@ public class SongCreatorService
                         if (cached.PreciseBeatTimes.Count >= 8) bestBeats = cached.PreciseBeatTimes;
                         bestNotes = cached.TranscribedGuitarNotes;
                         bassNotes = cached.TranscribedBassNotes;
-                        chartingEngine = $"ONOGAMI AI v2 [Instant Cache] ({resolvedLeadFocus})";
+                        chartingEngine = $"ONOGAMI v3 [Instant Cache] ({resolvedLeadFocus})";
                     }
                 }
                 catch { }
@@ -371,9 +378,11 @@ public class SongCreatorService
                     stemEnergySummary = demucsRes.StemEnergySummary;
                     measureEnergies = demucsRes.MeasureEnergies;
                     detectedSections = demucsRes.DetectedSections;
+                    if (demucsRes.AudioEndCutoffSeconds > 5.0)
+                        audioEndCutoff = Math.Min(songDuration, demucsRes.AudioEndCutoffSeconds);
 
                     // Prefer Librosa precision beat tracker & BPM on drums/mix!
-                    if (demucsRes.PreciseBpm >= 55 && demucsRes.PreciseBpm <= 230 && (meta.AutoDetectBpm || meta.Bpm <= 0))
+                    if (demucsRes.PreciseBpm >= 60 && demucsRes.PreciseBpm <= 240 && (meta.AutoDetectBpm || meta.Bpm <= 0))
                     {
                         exactBpm = demucsRes.PreciseBpm;
                         meta.Bpm = exactBpm;
@@ -386,23 +395,25 @@ public class SongCreatorService
                     if (demucsRes.TranscribedGuitarNotes.Count >= 12)
                     {
                         bestNotes = demucsRes.TranscribedGuitarNotes;
-                        chartingEngine = $"ONOGAMI AI v2 ({resolvedLeadFocus})";
+                        chartingEngine = $"ONOGAMI v3 ({resolvedLeadFocus})";
                     }
                     if (demucsRes.TranscribedBassNotes.Count >= 16)
                     {
                         bassNotes = demucsRes.TranscribedBassNotes;
                     }
 
-                    // Persist lightweight ~80 KB AI cache for 5-second future re-chart tweaks!
+                    // Persist lightweight ~80 KB v3 AI cache for 5-second future re-chart tweaks!
                     try
                     {
                         var cacheObj = new SongAiAnalysisCache
                         {
+                            CacheSchemaVersion = 3,
                             InstrumentFocusRequested = meta.InstrumentFocus ?? "Auto",
                             ResolvedLeadFocus = resolvedLeadFocus,
                             StemEnergySummary = stemEnergySummary,
                             PreciseBpm = exactBpm,
                             SongDurationSeconds = songDuration,
+                            AudioEndCutoffSeconds = audioEndCutoff,
                             IsStudioConstantTempo = isStudioConstantTempo,
                             IsGuitarDominant = isGuitarDominant,
                             PreciseBeatTimes = bestBeats ?? new(),
@@ -511,7 +522,8 @@ public class SongCreatorService
                     isStudioConstantTempo: isStudioConstantTempo,
                     measureEnergies: measureEnergies,
                     detectedSections: detectedSections,
-                    statsOut: chartStats);
+                    statsOut: chartStats,
+                    audioEndCutoffSeconds: audioEndCutoff);
                 File.WriteAllText(chartFullPath, chartContent);
             }
 
@@ -560,7 +572,7 @@ public class SongCreatorService
                     catch { }
                 }
 
-                // 4. Cryptographic Charter Signature
+                // 4. Cryptographic Charter Signature (or remove stale .gh3sig when unchecked)
                 if (meta.EnableCharterSignature)
                 {
                     try
@@ -568,6 +580,11 @@ public class SongCreatorService
                         _charterSignatureService.SignChart(chartFullPath, meta.Charter, meta.CharterFriendCode);
                     }
                     catch { }
+                }
+                else
+                {
+                    var staleSig = Path.ChangeExtension(chartFullPath, CharterSignatureService.SigExtension);
+                    if (File.Exists(staleSig)) { try { File.Delete(staleSig); } catch { } }
                 }
 
                 // Now convert the fully-enhanced .chart to .mid
@@ -597,14 +614,31 @@ public class SongCreatorService
             iniSb.AppendLine("icon = onogami_creator");
             File.WriteAllText(iniPath, iniSb.ToString());
 
-            // 5b. Optional AI Stadium Crowd Sing-Along & Chants (Chorus & melodic vocal formant choir)
+            // 5b. Full-Song Per-Song Stadium Crowd Singalong (Vocal/Melodic Stereo Choir blended into Backing Stream 2)
+            string stemsDirResolved = Path.Combine(targetDir, "stems");
             if (meta.EnableStadiumChants && !string.IsNullOrEmpty(backingAudioPath) && File.Exists(backingAudioPath))
             {
-                onProgress?.Invoke(77, "Synthesizing authentic stadium concert crowd sing-along choir...");
-                await _stadiumChants.GenerateStadiumChantsAsync(backingAudioPath, chartFullPath, exactBpm, (p, m) => onProgress?.Invoke(p, m));
-                // Note: The concert crowd choir is saved to song_crowd.wav and packed as the dynamic rhythm stream,
-                // keeping backingAudioPath untouched at pristine studio fidelity!
+                onProgress?.Invoke(77, "Synthesizing full-song stadium crowd singalong choir...");
+                await _stadiumChants.GenerateStadiumChantsAsync(
+                    backingAudioPath,
+                    chartFullPath,
+                    exactBpm,
+                    (p, m) => onProgress?.Invoke(p, m),
+                    Directory.Exists(stemsDirResolved) ? stemsDirResolved : null);
             }
+            else
+            {
+                AiStadiumChantsService.SetSongIniCrowdFlag(targetDir, false);
+            }
+
+            // 5c. Slice crisp 30.0s chorus preview (1.5s fade-in, 2.5s fade-out) for Guitar Hero III song select menu
+            var songPreviewPath = Path.Combine(targetDir, "song_preview.wav");
+            var ffmpegForPrev = HoneycombCompilerService.EnsureFfmpeg(HoneycombCompilerService.FindHoneycombDirectory());
+            if (!string.IsNullOrEmpty(ffmpegForPrev) && File.Exists(ffmpegForPrev))
+            {
+                HoneycombCompilerService.Ensure30SecPreviewWav(ffmpegForPrev, audioFullPath, songPreviewPath, Math.Max(0, meta.PreviewStartMs));
+            }
+            string resolvedPreviewAudio = File.Exists(songPreviewPath) ? songPreviewPath : audioFullPath;
 
             // 6. Generate .ghproj
             var ghprojName = $"{meta.Title}.ghproj";
@@ -647,16 +681,16 @@ public class SongCreatorService
                 bassPath = effectiveRhythm,
                 vocalsPath = "",
                 backingPaths = backingAudioPath,
-                crowdPath = effectiveCrowd,
-                previewAudioPath = audioFullPath,
+                crowdPath = "",
+                previewAudioPath = resolvedPreviewAudio,
                 guitarPathGh3 = guitarAudioPath,
                 rhythmPathGh3 = effectiveRhythm,
                 backingPathsGh3 = backingAudioPath,
                 coopGuitarPath = guitarAudioPath,
                 coopRhythmPath = effectiveRhythm,
                 coopBackingPaths = backingAudioPath,
-                crowdPathGh3 = effectiveCrowd,
-                previewAudioPathGh3 = audioFullPath,
+                crowdPathGh3 = "",
+                previewAudioPathGh3 = resolvedPreviewAudio,
                 midiPathGh3 = chosenMidiPath,
                 perfPathGh3 = "",
                 skaPathGh3 = "",
@@ -687,7 +721,7 @@ public class SongCreatorService
                 gh5Genre = 0,
                 worGenre = 0,
                 previewStart = Math.Max(0, meta.PreviewStartMs),
-                previewEnd = 30000,
+                previewEnd = Math.Max(0, meta.PreviewStartMs) + 30000,
                 hmxHopoVal = 170,
                 skaSourceGh3 = 0,
                 venueSourceGh3 = 0,
@@ -1019,12 +1053,13 @@ public class SongCreatorService
             var stats = new ChartBuildStats();
             var content = MidiToGh3ChartMapper.BuildChartFromNotes(
                 meta, leadNotes, cache.PreciseBpm, cache.SongDurationSeconds,
-                $"ONOGAMI AI v2 [Instant Cache] ({cache.ResolvedLeadFocus})",
+                $"ONOGAMI v3 [Instant Cache] ({cache.ResolvedLeadFocus})",
                 cache.PreciseBeatTimes, bassNotes,
                 isStudioConstantTempo: cache.IsStudioConstantTempo,
                 measureEnergies: cache.MeasureEnergies,
                 detectedSections: cache.DetectedSections,
-                statsOut: stats);
+                statsOut: stats,
+                audioEndCutoffSeconds: cache.AudioEndCutoffSeconds > 5.0 ? cache.AudioEndCutoffSeconds : cache.SongDurationSeconds);
             File.WriteAllText(chartPath, content);
             TryConvertChart(chartPath);
 
@@ -1095,8 +1130,8 @@ public class SongCreatorService
     }
 
     /// <summary>
-    /// Applies optional Start/End Trim, Fade-Out, and EBU R128 Loudness Normalization (-14 LUFS)
-    /// using bundled FFmpeg so every custom song plays at balanced official GH3 volume.
+    /// Applies optional Start/End Trim, Fade-Out, and Two-Pass Linear EBU R128 Loudness Normalization
+    /// (-13.5 LUFS, -1.0 dBTP @ 48 kHz) using bundled FFmpeg so every custom song plays cleanly at official GH3 volume.
     /// </summary>
     public static string? TryPreprocessAudioWithFfmpeg(
         string inputPath,
@@ -1112,16 +1147,83 @@ public class SongCreatorService
             if (string.IsNullOrEmpty(ff) || !File.Exists(ff)) return null;
 
             var outPath = Path.Combine(targetDir, "song_processed.mp3");
-            var filters = new List<string>();
-            if (normalizeLoudness)
-                filters.Add("loudnorm=I=-14:TP=-1.5:LRA=11");
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var baseFilters = new List<string>();
 
             if (fadeOutSec > 0.2 && trimEndSec > trimStartSec + fadeOutSec + 1.0)
             {
                 double trimmedDur = trimEndSec - Math.Max(0, trimStartSec);
                 double fadeStart = Math.Max(0, trimmedDur - fadeOutSec);
-                filters.Add($"afade=t=out:st={fadeStart.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}:d={fadeOutSec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}");
+                baseFilters.Add($"afade=t=out:st={fadeStart.ToString("F2", inv)}:d={fadeOutSec.ToString("F2", inv)}");
             }
+
+            void AddInputWindow(System.Diagnostics.ProcessStartInfo pInfo)
+            {
+                pInfo.ArgumentList.Add("-y");
+                if (trimStartSec > 0.1)
+                {
+                    pInfo.ArgumentList.Add("-ss");
+                    pInfo.ArgumentList.Add(trimStartSec.ToString("F2", inv));
+                }
+                pInfo.ArgumentList.Add("-i");
+                pInfo.ArgumentList.Add(inputPath);
+                if (trimEndSec > trimStartSec + 1.0)
+                {
+                    double dur = trimEndSec - Math.Max(0, trimStartSec);
+                    pInfo.ArgumentList.Add("-t");
+                    pInfo.ArgumentList.Add(dur.ToString("F2", inv));
+                }
+            }
+
+            string loudnormFilter = "";
+            if (normalizeLoudness)
+            {
+                // Pass 1: measure true integrated LUFS / True Peak / LRA / Offset for linear two-pass normalization
+                try
+                {
+                    var p1Filters = new List<string>(baseFilters) { "loudnorm=I=-13.5:TP=-1.0:LRA=11:print_format=json" };
+                    var psi1 = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = ff,
+                        UseShellExecute = false,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    AddInputWindow(psi1);
+                    psi1.ArgumentList.Add("-af");
+                    psi1.ArgumentList.Add(string.Join(",", p1Filters));
+                    psi1.ArgumentList.Add("-vn");
+                    psi1.ArgumentList.Add("-f");
+                    psi1.ArgumentList.Add("null");
+                    psi1.ArgumentList.Add("-");
+                    using var p1 = System.Diagnostics.Process.Start(psi1);
+                    if (p1 != null)
+                    {
+                        string stderr = p1.StandardError.ReadToEnd();
+                        p1.WaitForExit(60_000);
+                        int jsonStart = stderr.LastIndexOf('{');
+                        int jsonEnd = stderr.LastIndexOf('}');
+                        if (jsonStart >= 0 && jsonEnd > jsonStart)
+                        {
+                            using var jDoc = JsonDocument.Parse(stderr.Substring(jsonStart, jsonEnd - jsonStart + 1));
+                            var jr = jDoc.RootElement;
+                            string GetJ(string k) => jr.TryGetProperty(k, out var el) ? (el.GetString() ?? "") : "";
+                            string mi = GetJ("input_i"), mtp = GetJ("input_tp"), mlra = GetJ("input_lra"), mth = GetJ("input_thresh"), moff = GetJ("target_offset");
+                            if (!string.IsNullOrEmpty(mi) && !mi.Contains("inf", StringComparison.OrdinalIgnoreCase))
+                            {
+                                loudnormFilter = $"loudnorm=I=-13.5:TP=-1.0:LRA=11:measured_I={mi}:measured_TP={mtp}:measured_LRA={mlra}:measured_thresh={mth}:offset={moff}:linear=true:print_format=summary";
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                if (string.IsNullOrEmpty(loudnormFilter))
+                    loudnormFilter = "loudnorm=I=-13.5:TP=-1.0:LRA=11:linear=true";
+            }
+
+            var pass2Filters = new List<string>(baseFilters);
+            if (!string.IsNullOrEmpty(loudnormFilter)) pass2Filters.Add(loudnormFilter);
 
             var psi = new System.Diagnostics.ProcessStartInfo
             {
@@ -1129,32 +1231,19 @@ public class SongCreatorService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            psi.ArgumentList.Add("-y");
-            if (trimStartSec > 0.1)
-            {
-                psi.ArgumentList.Add("-ss");
-                psi.ArgumentList.Add(trimStartSec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
-            }
-            psi.ArgumentList.Add("-i");
-            psi.ArgumentList.Add(inputPath);
-            if (trimEndSec > trimStartSec + 1.0)
-            {
-                double dur = trimEndSec - Math.Max(0, trimStartSec);
-                psi.ArgumentList.Add("-t");
-                psi.ArgumentList.Add(dur.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
-            }
-            if (filters.Count > 0)
+            AddInputWindow(psi);
+            if (pass2Filters.Count > 0)
             {
                 psi.ArgumentList.Add("-af");
-                psi.ArgumentList.Add(string.Join(",", filters));
+                psi.ArgumentList.Add(string.Join(",", pass2Filters));
             }
             psi.ArgumentList.Add("-vn");
             psi.ArgumentList.Add("-c:a");
             psi.ArgumentList.Add("libmp3lame");
             psi.ArgumentList.Add("-b:a");
-            psi.ArgumentList.Add("192k");
+            psi.ArgumentList.Add("256k");
             psi.ArgumentList.Add("-ar");
-            psi.ArgumentList.Add("44100");
+            psi.ArgumentList.Add("48000");
             psi.ArgumentList.Add("-ac");
             psi.ArgumentList.Add("2");
             psi.ArgumentList.Add(outPath);

@@ -129,6 +129,9 @@ public static class AiLyricSectionService
                 var trimmed = line.Trim();
                 if (string.IsNullOrWhiteSpace(trimmed) || trimmed.StartsWith("{")) continue;
 
+                if (trimmed.Contains("_ENDOFSONG", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 if (trimmed.Contains("section ", StringComparison.OrdinalIgnoreCase) ||
                     trimmed.Contains("pr_", StringComparison.OrdinalIgnoreCase))
                 {
@@ -144,7 +147,7 @@ public static class AiLyricSectionService
         }
 
         // If chart already has comprehensive section markers, do not overwrite or duplicate them!
-        // But still sort existing events chronologically so no out-of-order ticks crash GH3.
+        // Strip legacy [end] markers beyond active song body so no phantom _ENDOFSONG leaks occur.
         if (!alreadyHasSections)
         {
             var generatedSections = GenerateNeversoftSections(durationSec, bpm, resolution);
@@ -153,14 +156,6 @@ public static class AiLyricSectionService
                 string line = $"  {s.Tick} = E \"section {s.Name}\"";
                 existingEvents.Add(new ParsedEvent(s.Tick, line));
             }
-        }
-
-        // Ensure [end] event exists at the end of the song
-        double beatsPerSec = bpm / 60.0;
-        long endTick = (long)(durationSec * beatsPerSec * resolution);
-        if (endTick > 0 && !existingEvents.Any(e => e.RawLine.Contains("\"end\"") || e.RawLine.Contains(" end")))
-        {
-            existingEvents.Add(new ParsedEvent(endTick, $"  {endTick} = E \"end\""));
         }
 
         // Strictly order all events by tick!

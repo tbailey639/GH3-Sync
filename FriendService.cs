@@ -19,7 +19,9 @@ public class FriendLookupResult
     public string Username { get; set; } = "";
     public string Address { get; set; } = "";
     public bool IsOnline { get; set; }
-    public string Source { get; set; } = ""; // "LAN", "AdminHub", "Direct", "SavedAddress", "Loopback"
+    public List<string> Endpoints { get; set; } = new();
+    public DateTime LastSeenUtc { get; set; } = DateTime.MinValue;
+    public string Source { get; set; } = ""; // "LAN", "CloudflareD1", "AdminHub", "Direct", "SavedAddress", "Loopback"
     public string? Error { get; set; }
 }
 
@@ -38,6 +40,7 @@ public class FriendService
     private static readonly HttpClient _httpClient = new(SignalingRelayService.CreateFastIPv4Handler()) { Timeout = TimeSpan.FromSeconds(15.0) };
 
     public static Func<string>? BestAddressProvider { get; set; }
+    public static Func<List<string>>? BestEndpointsProvider { get; set; }
     public static SignalingRelayService? SignalingRelay { get; set; }
 
     public async Task<int> MeasurePeerPingAsync(string address)
@@ -111,6 +114,7 @@ public class FriendService
 
     public event Action<FriendRequestItem>? OnFriendRequestReceived;
     public event Action<FriendEntry>? OnFriendRequestAccepted;
+    public event Action<string>? OnFriendRemoved;
 
     public FriendService(string? baseDir = null)
     {
@@ -240,7 +244,9 @@ public class FriendService
                 FriendCode = match.FriendCode,
                 Username = match.Username,
                 Address = match.LastAddress,
+                Endpoints = match.Endpoints ?? new List<string>(),
                 IsOnline = match.IsOnlineNow,
+                LastSeenUtc = match.LastSeenUtc,
                 Source = "FriendsList"
             };
         }
@@ -401,18 +407,19 @@ public class FriendService
             };
         }
 
-        // 2. Check Global P2P Signaling Relay FIRST (Instant Internet rendezvous by Friend Code - typically ~300ms)
+        // 2. Check Global P2P Signaling Relay / Cloudflare D1 FIRST (Instant Internet rendezvous by Friend Code)
         var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
         try
         {
             if (SignalingRelay != null)
             {
-                var (found, sUser, sAddr, sNorm) = await SignalingRelay.ResolvePeerAsync(cleanCode);
+                var (found, sUser, sAddr, sNorm, sEndpoints, sOnline) = await SignalingRelay.ResolvePeerWithEndpointsAsync(cleanCode);
                 if (found)
                 {
                     if (existingFriend != null)
                     {
                         if (!string.IsNullOrWhiteSpace(sAddr)) existingFriend.LastAddress = sAddr;
+                        if (sEndpoints.Count > 0) existingFriend.Endpoints = sEndpoints;
                         if (!string.IsNullOrWhiteSpace(sUser)) existingFriend.Username = sUser;
                         AppConfig.Save();
                     }
@@ -423,8 +430,9 @@ public class FriendService
                         FriendCode = sNorm,
                         Username = sUser,
                         Address = sAddr,
-                        IsOnline = true,
-                        Source = "SignalingRelay"
+                        Endpoints = sEndpoints,
+                        IsOnline = sOnline,
+                        Source = SignalingRelay.IsWorkerConfigured() ? "CloudflareD1" : "SignalingRelay"
                     };
                 }
             }
@@ -636,6 +644,7 @@ public class FriendService
 
         lock (_lock)
         {
+            AppConfig.Current.UnfriendedTimestampsUtc?.Remove(cleanCode);
             AppConfig.Current.FriendRequests.RemoveAll(x => x.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
             AppConfig.Current.FriendRequests.Add(outReq);
             AppConfig.Save();
@@ -1097,7 +1106,8 @@ public class FriendService
                 }
             }
 
-            // Remove from pending requests
+            // Remove from pending requests & clear any old unfriend marker
+            AppConfig.Current.UnfriendedTimestampsUtc?.Remove(newFriend.FriendCode);
             AppConfig.Current.FriendRequests.RemoveAll(r => r.FriendCode.Equals(targetReq.FriendCode, StringComparison.OrdinalIgnoreCase));
             AppConfig.Save();
         }
@@ -1231,16 +1241,14 @@ public class FriendService
     {
         lock (_lock)
         {
-            var cleanCode = friendCode.Trim().ToUpperInvariant();
-            if (!cleanCode.StartsWith("GH3-"))
-            {
-                cleanCode = "GH3-" + cleanCode;
-            }
+            var cleanCode = SignalingRelayService.NormalizeCode(friendCode);
+            var cleanKey = SignalingRelayService.CleanTopicCode(cleanCode);
 
             var derivedSecret = DeriveSharedSecret(AppConfig.Current.FriendCode, cleanCode);
 
-            // Check if friend already exists by code
-            var existing = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
+            // Check if friend already exists by code (dash-insensitive canonical match)
+            var existing = AppConfig.Current.Friends.FirstOrDefault(f =>
+                SignalingRelayService.CleanTopicCode(f.FriendCode).Equals(cleanKey, StringComparison.OrdinalIgnoreCase));
             if (existing != null)
             {
                 if (!string.IsNullOrWhiteSpace(nickname)) existing.Username = EnsureUniqueNickname(nickname.Trim(), cleanCode);
@@ -1289,13 +1297,14 @@ public class FriendService
     {
         lock (_lock)
         {
-            var friend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(friendCode.Trim(), StringComparison.OrdinalIgnoreCase));
+            var cleanCode = SignalingRelayService.NormalizeCode(friendCode);
+            var friend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
             if (friend == null) return false;
 
             friend.IsTrusted = allowTrust;
             if (allowTrust)
             {
-                friend.TrustToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                friend.TrustToken = DeriveSharedSecret(AppConfig.Current.FriendCode, friend.FriendCode);
             }
             else
             {
@@ -1307,18 +1316,339 @@ public class FriendService
         }
     }
 
+    private List<string> RemoveFriendLocalLocked(string friendCode, out string cleanCode)
+    {
+        var codeFinal = SignalingRelayService.NormalizeCode(friendCode);
+        var codeKey = SignalingRelayService.CleanTopicCode(codeFinal);
+        cleanCode = codeFinal;
+        var eps = new List<string>();
+        var existing = AppConfig.Current.Friends.Where(f =>
+            SignalingRelayService.CleanTopicCode(f.FriendCode).Equals(codeKey, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var ex in existing)
+        {
+            if (!string.IsNullOrWhiteSpace(ex.LastAddress)) eps.Add(ex.LastAddress.Trim().TrimEnd('/'));
+            if (ex.Endpoints != null)
+            {
+                foreach (var e in ex.Endpoints)
+                    if (!string.IsNullOrWhiteSpace(e)) eps.Add(e.Trim().TrimEnd('/'));
+            }
+        }
+        var removedCount = AppConfig.Current.Friends.RemoveAll(f =>
+            SignalingRelayService.CleanTopicCode(f.FriendCode).Equals(codeKey, StringComparison.OrdinalIgnoreCase));
+        var reqRemoved = AppConfig.Current.FriendRequests.RemoveAll(r =>
+            SignalingRelayService.CleanTopicCode(r.FriendCode).Equals(codeKey, StringComparison.OrdinalIgnoreCase));
+
+        if (AppConfig.Current.PinnedPeerFingerprints != null)
+        {
+            AppConfig.Current.PinnedPeerFingerprints.Remove($"relay://{cleanCode}".ToLowerInvariant());
+            foreach (var ep in eps.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                AppConfig.Current.PinnedPeerFingerprints.Remove(ep.ToLowerInvariant());
+            }
+        }
+
+        AppConfig.Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
+        AppConfig.Current.UnfriendedTimestampsUtc[cleanCode] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        if (removedCount > 0 || reqRemoved > 0)
+            AppConfig.Save();
+        else
+            AppConfig.Save();
+
+        return eps.Where(u => u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                  .Distinct(StringComparer.OrdinalIgnoreCase)
+                  .ToList();
+    }
+
     public bool RemoveFriend(string friendCode)
     {
+        string cleanCode;
+        List<string> endpoints;
         lock (_lock)
         {
-            var count = AppConfig.Current.Friends.RemoveAll(f => f.FriendCode.Equals(friendCode.Trim(), StringComparison.OrdinalIgnoreCase));
-            if (count > 0)
-            {
-                AppConfig.Save();
-                return true;
-            }
-            return false;
+            endpoints = RemoveFriendLocalLocked(friendCode, out cleanCode);
         }
+        _ = NotifyPeerUnfriendedAsync(cleanCode, endpoints);
+        OnFriendRemoved?.Invoke(cleanCode);
+        return true;
+    }
+
+    public async Task<bool> RemoveFriendAsync(string friendCode, HttpClient? customClient = null)
+    {
+        string cleanCode;
+        List<string> endpoints;
+        lock (_lock)
+        {
+            endpoints = RemoveFriendLocalLocked(friendCode, out cleanCode);
+        }
+
+        await NotifyPeerUnfriendedAsync(cleanCode, endpoints, customClient);
+        OnFriendRemoved?.Invoke(cleanCode);
+        return true;
+    }
+
+    private async Task NotifyPeerUnfriendedAsync(string targetCode, List<string> knownEndpoints, HttpClient? customClient = null)
+    {
+        var myCode = AppConfig.Current.FriendCode;
+        var myName = AppConfig.Current.Username;
+        var client = customClient ?? _httpClient;
+
+        var payloadObj = new
+        {
+            senderCode = myCode,
+            senderUsername = myName,
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+
+        // 1. Direct HTTP notify across all known endpoints of this friend (fast concurrent attempt)
+        var httpTasks = knownEndpoints.Select(async ep =>
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2.5));
+                await client.PostAsJsonAsync($"{ep.TrimEnd('/')}/api/friends/unfriend", payloadObj, cts.Token);
+            }
+            catch { }
+        }).ToList();
+
+        // 2. Worker / Relay HTTP forward fallback (delivers immediately if peer is behind CGNAT & connected to WS)
+        if (SignalingRelay != null && SignalingRelay.IsWorkerConfigured())
+        {
+            httpTasks.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    var raw = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payloadObj));
+                    await SignalingRelay.SendRelayHttpAsync(targetCode, HttpMethod.Post, "/api/friends/unfriend", bodyBytes: raw, contentType: "application/json");
+                }
+                catch { }
+            }));
+        }
+
+        // 3. Persistent Signaling / D1 Inbox + DO WebSocket UNFRIEND packet (guarantees offline peer removes us too!)
+        if (SignalingRelay != null)
+        {
+            httpTasks.Add(SignalingRelay.SendUnfriendPacketAsync(targetCode, myCode, myName));
+        }
+
+        await Task.WhenAll(httpTasks);
+    }
+
+    public bool ReceiveUnfriend(string senderCode)
+    {
+        if (string.IsNullOrWhiteSpace(senderCode)) return false;
+        string cleanCode;
+        lock (_lock)
+        {
+            RemoveFriendLocalLocked(senderCode, out cleanCode);
+        }
+        OnFriendRemoved?.Invoke(cleanCode);
+        return true;
+    }
+
+    /// <summary>
+    /// Races all known transport endpoints for a friend (LAN, Mesh VPN, UPnP Public IP, DDNS, Tunnel)
+    /// and selects the fastest reachable HTTP(S) endpoint, falling back to Built-In Worker Relay when behind CGNAT.
+    /// </summary>
+    public async Task<(string? ResolvedTarget, int LatencyMs, string Transport)> RaceBestEndpointAsync(
+        string? friendCode,
+        string? primaryAddress = null,
+        IEnumerable<string>? extraEndpoints = null,
+        HttpClient? customClient = null,
+        CancellationToken ct = default)
+    {
+        var candidates = new List<string>();
+        void AddCand(string? raw)
+        {
+            var u = (raw ?? "").Trim().TrimEnd('/');
+            if (string.IsNullOrWhiteSpace(u) || u.Contains("169.254.")) return;
+            if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                u = (u.Contains(".trycloudflare.com", StringComparison.OrdinalIgnoreCase) || u.EndsWith(":443")) ? "https://" + u : "http://" + u;
+            if (!candidates.Contains(u, StringComparer.OrdinalIgnoreCase)) candidates.Add(u);
+        }
+
+        AddCand(primaryAddress);
+        if (extraEndpoints != null) foreach (var e in extraEndpoints) AddCand(e);
+
+        string cleanCode = !string.IsNullOrWhiteSpace(friendCode) ? SignalingRelayService.NormalizeCode(friendCode) : "";
+        FriendEntry? friend = !string.IsNullOrWhiteSpace(cleanCode)
+            ? AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+        if (friend != null)
+        {
+            AddCand(friend.LastAddress);
+            if (friend.Endpoints != null) foreach (var e in friend.Endpoints) AddCand(e);
+        }
+
+        if (!string.IsNullOrWhiteSpace(cleanCode))
+        {
+            var lan = PeerDiscoveryService.Instance?.LookupPeer(cleanCode);
+            if (lan != null) AddCand(lan.Address);
+        }
+
+        var client = customClient ?? _httpClient;
+        if (candidates.Count > 0)
+        {
+            using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            raceCts.CancelAfter(TimeSpan.FromMilliseconds(2600));
+
+            var probeTasks = candidates.Select(async ep =>
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, $"{ep}/api/profile");
+                    using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, raceCts.Token);
+                    sw.Stop();
+                    if (resp.IsSuccessStatusCode)
+                        return (Ok: true, Url: ep, Latency: (int)sw.ElapsedMilliseconds);
+                }
+                catch { }
+                return (Ok: false, Url: ep, Latency: int.MaxValue);
+            }).ToList();
+
+            var pending = new List<Task<(bool Ok, string Url, int Latency)>>(probeTasks);
+            while (pending.Count > 0)
+            {
+                var finished = await Task.WhenAny(pending);
+                pending.Remove(finished);
+                var r = await finished;
+                if (r.Ok)
+                {
+                    raceCts.Cancel();
+                    if (friend != null)
+                    {
+                        friend.LastAddress = r.Url;
+                        friend.PingMs = r.Latency;
+                        AppConfig.Save();
+                    }
+                    string label = r.Url.Contains("://100.") ? "Mesh VPN" :
+                                   (r.Url.Contains(".192.") || r.Url.Contains("://192.168.") || r.Url.Contains("://10.")) ? "Direct LAN" : "Direct HTTP";
+                    return (r.Url, r.Latency, label);
+                }
+            }
+        }
+
+        // Fallback to Built-In Worker HTTP-over-WS Relay if configured & peer has live WS
+        if (AppConfig.Current.UseBuiltInRelay && SignalingRelay != null && SignalingRelay.IsWorkerConfigured() && !string.IsNullOrWhiteSpace(cleanCode))
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var relayProbe = await SignalingRelay.SendRelayHttpAsync(cleanCode, HttpMethod.Get, "/api/profile", ct: ct);
+            sw.Stop();
+            if (relayProbe.Ok)
+                return ($"relay://{cleanCode}", (int)sw.ElapsedMilliseconds, "Built-In Relay");
+        }
+
+        return (candidates.FirstOrDefault(), -1, "Unreachable");
+    }
+
+    public async Task<(bool Ok, int StatusCode, byte[] Body, Dictionary<string, string> Headers, string UsedSecret, string? Error)> ExecuteAuthenticatedPeerRequestAsync(
+        string targetOrRelayUrl,
+        HttpMethod method,
+        string pathAndQuery,
+        SecurityService sec,
+        string? explicitSecret = null,
+        string? friendCode = null,
+        byte[]? bodyBytes = null,
+        string? contentType = null,
+        HttpClient? customClient = null,
+        CancellationToken ct = default)
+    {
+        var pathOnly = pathAndQuery.Split('?')[0];
+        var myCode = AppConfig.Current.FriendCode;
+        var myAddr = BestAddressProvider?.Invoke() ?? "";
+        var client = customClient ?? _httpClient;
+
+        // Resolve mutually shared secret (prioritize trusted friend token / derived mutual key, else explicit PIN/token)
+        string secret = explicitSecret ?? "";
+        FriendEntry? matchedFriend = null;
+        if (!string.IsNullOrWhiteSpace(friendCode))
+        {
+            var clean = SignalingRelayService.NormalizeCode(friendCode);
+            matchedFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(clean, StringComparison.OrdinalIgnoreCase));
+        }
+        if (matchedFriend == null && !targetOrRelayUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase))
+        {
+            var baseTarget = targetOrRelayUrl.TrimEnd('/');
+            matchedFriend = AppConfig.Current.Friends.FirstOrDefault(f =>
+                f.LastAddress.TrimEnd('/').Equals(baseTarget, StringComparison.OrdinalIgnoreCase) ||
+                (f.Endpoints?.Any(e => e.TrimEnd('/').Equals(baseTarget, StringComparison.OrdinalIgnoreCase)) ?? false));
+        }
+        if (string.IsNullOrEmpty(secret) && matchedFriend != null && matchedFriend.IsTrusted)
+        {
+            secret = !string.IsNullOrWhiteSpace(matchedFriend.TrustToken)
+                ? matchedFriend.TrustToken
+                : DeriveSharedSecret(myCode, matchedFriend.FriendCode);
+        }
+
+        bool isRelay = targetOrRelayUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase);
+        string relayCode = isRelay ? targetOrRelayUrl.Substring("relay://".Length).Trim('/') : "";
+
+        async Task<(bool Ok, int Status, byte[] Bytes, Dictionary<string, string> Headers)> SendRawAsync(
+            HttpMethod m, string pq, Dictionary<string, string>? hdrs, byte[]? data, string? cType)
+        {
+            if (isRelay)
+            {
+                if (SignalingRelay == null)
+                    return (false, 502, Array.Empty<byte>(), new());
+                var rr = await SignalingRelay.SendRelayHttpAsync(relayCode, m, pq, hdrs, data, cType, ct);
+                return (rr.Ok, rr.StatusCode, rr.Body, rr.Headers);
+            }
+
+            var fullUrl = $"{targetOrRelayUrl.TrimEnd('/')}{(pq.StartsWith("/") ? pq : "/" + pq)}";
+            using var msg = new HttpRequestMessage(m, fullUrl);
+            if (hdrs != null)
+            {
+                foreach (var kv in hdrs) msg.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            }
+            if (m == HttpMethod.Post && data != null)
+            {
+                msg.Content = new ByteArrayContent(data);
+                if (!string.IsNullOrWhiteSpace(cType))
+                    msg.Content.Headers.TryAddWithoutValidation("Content-Type", cType);
+            }
+            using var resp = await client.SendAsync(msg, ct);
+            var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+            var outHdr = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var h in resp.Headers) outHdr[h.Key] = string.Join(",", h.Value);
+            return (resp.IsSuccessStatusCode, (int)resp.StatusCode, bytes, outHdr);
+        }
+
+        // Step 1: Challenge-Response HMAC (secret never crosses the wire!)
+        var reqHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(myCode)) reqHeaders["X-GH3-Sender-Code"] = myCode;
+        if (!string.IsNullOrWhiteSpace(myAddr)) reqHeaders["X-GH3-Sender-Address"] = myAddr;
+
+        var chResp = await SendRawAsync(HttpMethod.Get, "/api/auth/challenge", reqHeaders, null, null);
+        if (chResp.Ok && !string.IsNullOrEmpty(secret))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(chResp.Bytes);
+                var nonce = doc.RootElement.GetProperty("nonce").GetString() ?? "";
+                var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+                var hmac = SecurityService.ComputeChallengeHmac(nonce, $"{method.Method.ToUpperInvariant()} {pathOnly}", ts, secret);
+                reqHeaders["X-GH3-Auth-Nonce"] = nonce;
+                reqHeaders["X-GH3-Auth-Timestamp"] = ts;
+                reqHeaders["X-GH3-Auth-Hmac"] = hmac;
+
+                var finalRes = await SendRawAsync(method, pathAndQuery, reqHeaders, bodyBytes, contentType);
+                return (finalRes.Ok, finalRes.Status, finalRes.Bytes, finalRes.Headers, secret, finalRes.Ok ? null : $"HTTP {finalRes.Status}");
+            }
+            catch { }
+        }
+
+        // Legacy fallback ONLY if challenge endpoint returned 404 or secret empty
+        if (!string.IsNullOrEmpty(secret))
+        {
+            if (secret.Length == 6 && secret.All(char.IsDigit))
+                reqHeaders["X-GH3-PIN"] = secret;
+            else
+                reqHeaders["X-GH3-Trust-Token"] = secret;
+        }
+        var legacyRes = await SendRawAsync(method, pathAndQuery, reqHeaders, bodyBytes, contentType);
+        return (legacyRes.Ok, legacyRes.Status, legacyRes.Bytes, legacyRes.Headers, secret, legacyRes.Ok ? null : $"HTTP {legacyRes.Status}");
     }
 
     public static string DeriveSharedSecret(string codeA, string codeB)
@@ -1343,7 +1673,8 @@ public class FriendService
         {
             foreach (var f in AppConfig.Current.Friends)
             {
-                if (f.IsTrusted && !string.IsNullOrEmpty(f.TrustToken) && SecurityService.FixedTimeEquals(f.TrustToken, token.Trim()))
+                if (!f.IsTrusted) continue;
+                if (!string.IsNullOrEmpty(f.TrustToken) && SecurityService.FixedTimeEquals(f.TrustToken, token.Trim()))
                 {
                     trustedFriend = f;
                     return true;

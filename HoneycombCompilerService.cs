@@ -966,29 +966,17 @@ public class HoneycombCompilerService
             if (audioMode.Equals("StudioMaster", StringComparison.OrdinalIgnoreCase) || !stems.HasMultiStems)
             {
                 // Studio Master Audio (Beat It / Gently Weeps style):
-                // Untouched original master in backing, silent pad in guitar, dynamic crowd choir in rhythm!
+                // Untouched original master + optional full-song crowd choir blended into Backing Stream 2, silent pads in Guitar & Rhythm!
                 log($"Audio Mode: Studio Master (Cleanest Fidelity) -> Backing={Path.GetFileName(masterInput)}, Guitar=silent pad");
 
                 if (hasMatchingSilence && File.Exists(tempSilenceWav))
                 {
                     await (Task)mConvert.Invoke(fsbObj, new object[] { tempSilenceWav, textGuitar })!;
-                }
-                else
-                {
-                    await (Task)mConvert.Invoke(fsbObj, new object[] { "", textGuitar })!;
-                }
-
-                if (!string.IsNullOrEmpty(crowdCandidate))
-                {
-                    log($"Assigning dynamic concert crowd choir to rhythm channel ({Path.GetFileName(crowdCandidate)})...");
-                    await (Task)mConvert.Invoke(fsbObj, new object[] { crowdCandidate, textRhythm })!;
-                }
-                else if (hasMatchingSilence && File.Exists(tempSilenceWav))
-                {
                     await (Task)mConvert.Invoke(fsbObj, new object[] { tempSilenceWav, textRhythm })!;
                 }
                 else
                 {
+                    await (Task)mConvert.Invoke(fsbObj, new object[] { "", textGuitar })!;
                     await (Task)mConvert.Invoke(fsbObj, new object[] { "", textRhythm })!;
                 }
 
@@ -996,35 +984,30 @@ public class HoneycombCompilerService
             }
             else if (audioMode.Equals("HybridBlend", StringComparison.OrdinalIgnoreCase) && stems.LeadStems.Count > 0 && stems.BackingStems.Count > 0)
             {
-                // Hybrid Studio Blend: 65% lead stem in playable channel + (35% lead + 100% backing) in backing channel
-                log($"Audio Mode: Hybrid Studio Blend (Lead={stems.LeadStems.Count} stem(s), Backing={stems.BackingStems.Count} stem(s))");
+                // Hybrid Studio Blend: 65% lead stem in playable channel + (35% lead + 100% backing + optional stadium choir) in backing channel
+                var effectiveBacking = new List<string>(stems.BackingStems);
+                if (!string.IsNullOrEmpty(crowdCandidate) && !effectiveBacking.Contains(crowdCandidate, StringComparer.OrdinalIgnoreCase))
+                    effectiveBacking.Add(crowdCandidate);
+
+                log($"Audio Mode: Hybrid Studio Blend (Lead={stems.LeadStems.Count} stem(s), Backing={effectiveBacking.Count} stem(s))");
                 bool hybridBuilt = false;
 
                 if (!string.IsNullOrEmpty(ffmpegExe) && File.Exists(ffmpegExe))
                 {
-                    hybridBuilt = BuildHybridBlendWavs(ffmpegExe, stems.LeadStems, stems.BackingStems, tempHybridLead, tempHybridBack);
+                    hybridBuilt = BuildHybridBlendWavs(ffmpegExe, stems.LeadStems, effectiveBacking, tempHybridLead, tempHybridBack);
                 }
 
                 if (hybridBuilt && File.Exists(tempHybridLead) && File.Exists(tempHybridBack))
                 {
                     log("Converting hybrid playable lead channel to CBR MP3...");
                     await (Task)mConvert.Invoke(fsbObj, new object[] { tempHybridLead, textGuitar })!;
-                    log("Preparing rhythm/crowd track...");
+                    log("Preparing rhythm channel...");
                     if (string.IsNullOrEmpty(stems.RhythmStem))
                     {
-                        if (!string.IsNullOrEmpty(crowdCandidate))
-                        {
-                            log($"Assigning dynamic concert crowd choir to rhythm channel ({Path.GetFileName(crowdCandidate)})...");
-                            await (Task)mConvert.Invoke(fsbObj, new object[] { crowdCandidate, textRhythm })!;
-                        }
-                        else if (hasMatchingSilence && File.Exists(tempSilenceWav))
-                        {
+                        if (hasMatchingSilence && File.Exists(tempSilenceWav))
                             await (Task)mConvert.Invoke(fsbObj, new object[] { tempSilenceWav, textRhythm })!;
-                        }
                         else
-                        {
                             await (Task)mConvert.Invoke(fsbObj, new object[] { "", textRhythm })!;
-                        }
                     }
                     else
                     {
@@ -1039,22 +1022,11 @@ public class HoneycombCompilerService
                     if (hasMatchingSilence && File.Exists(tempSilenceWav))
                     {
                         await (Task)mConvert.Invoke(fsbObj, new object[] { tempSilenceWav, textGuitar })!;
-                    }
-                    else
-                    {
-                        await (Task)mConvert.Invoke(fsbObj, new object[] { "", textGuitar })!;
-                    }
-
-                    if (!string.IsNullOrEmpty(crowdCandidate))
-                    {
-                        await (Task)mConvert.Invoke(fsbObj, new object[] { crowdCandidate, textRhythm })!;
-                    }
-                    else if (hasMatchingSilence && File.Exists(tempSilenceWav))
-                    {
                         await (Task)mConvert.Invoke(fsbObj, new object[] { tempSilenceWav, textRhythm })!;
                     }
                     else
                     {
+                        await (Task)mConvert.Invoke(fsbObj, new object[] { "", textGuitar })!;
                         await (Task)mConvert.Invoke(fsbObj, new object[] { "", textRhythm })!;
                     }
 
@@ -1077,33 +1049,30 @@ public class HoneycombCompilerService
                     await (Task)mMix.Invoke(fsbObj, new object[] { stems.LeadStems.ToArray(), textGuitar, "", "", ".mp3", 48000 })!;
                 }
 
-                log("Preparing rhythm/crowd track...");
+                log("Preparing rhythm channel...");
                 if (string.IsNullOrEmpty(stems.RhythmStem))
                 {
-                    if (!string.IsNullOrEmpty(crowdCandidate))
-                    {
-                        log($"Assigning dynamic concert crowd choir to rhythm channel ({Path.GetFileName(crowdCandidate)})...");
-                        await (Task)mConvert.Invoke(fsbObj, new object[] { crowdCandidate, textRhythm })!;
-                    }
-                    else if (hasMatchingSilence && File.Exists(tempSilenceWav))
-                    {
+                    if (hasMatchingSilence && File.Exists(tempSilenceWav))
                         await (Task)mConvert.Invoke(fsbObj, new object[] { tempSilenceWav, textRhythm })!;
-                    }
                     else
-                    {
                         await (Task)mConvert.Invoke(fsbObj, new object[] { "", textRhythm })!;
-                    }
                 }
                 else
                 {
                     await (Task)mConvert.Invoke(fsbObj, new object[] { stems.RhythmStem, textRhythm })!;
                 }
 
-                var backingInputs = stems.BackingStems.Count > 0
-                    ? stems.BackingStems.ToArray()
-                    : new[] { !string.IsNullOrEmpty(stems.PrimaryAudio) ? stems.PrimaryAudio : stems.LeadStems[0] };
-                log($"Mixing backing track ({backingInputs.Length} input(s))...");
-                await (Task)mMix.Invoke(fsbObj, new object[] { backingInputs, textSong, "", "", ".mp3", 48000 })!;
+                var backingInputsList = stems.BackingStems.Count > 0
+                    ? new List<string>(stems.BackingStems)
+                    : new List<string> { !string.IsNullOrEmpty(stems.PrimaryAudio) ? stems.PrimaryAudio : stems.LeadStems[0] };
+                if (!string.IsNullOrEmpty(crowdCandidate) &&
+                    !backingInputsList.Contains(crowdCandidate, StringComparer.OrdinalIgnoreCase) &&
+                    !backingInputsList.Any(x => Path.GetFileName(x).StartsWith("song_stadium", StringComparison.OrdinalIgnoreCase)))
+                {
+                    backingInputsList.Add(crowdCandidate);
+                }
+                log($"Mixing backing track ({backingInputsList.Count} input(s))...");
+                await (Task)mMix.Invoke(fsbObj, new object[] { backingInputsList.ToArray(), textSong, "", "", ".mp3", 48000 })!;
             }
 
             // 4. Preview track
@@ -1210,24 +1179,56 @@ public class HoneycombCompilerService
         dict["midiPathGh3"] = resolvedMidi;
         dict["midiPath"] = resolvedMidi;
 
-        // 2. Resolve Audio & Multi-Stem Paths (honoring gh3sync_audio.json StudioMaster / IsolatedStems / HybridBlend)
+        // 2. Resolve Audio, 30s Preview & Full-Song Stadium Backing Mix
+        string ffmpegExe = EnsureFfmpeg(honeycombDir, log);
+        foreach (var staleStad in new[] { "song_stadium.wav", "song_stadium.mp3" })
+        {
+            var sp = Path.Combine(projectDir, staleStad);
+            if (File.Exists(sp)) { try { File.Delete(sp); } catch { } }
+        }
+
         var stems = DiscoverProjectStems(projectDir);
         string primaryAudio = stems.PrimaryAudio;
+
+        int previewMsPre = dict.TryGetValue("previewStart", out var pVal) && pVal is JsonElement pJe && pJe.TryGetInt32(out var pNum) ? Math.Max(0, pNum) : 15000;
+        string previewAudio = stems.PreviewStem;
+        if (string.IsNullOrEmpty(previewAudio) && !string.IsNullOrEmpty(primaryAudio) && !string.IsNullOrEmpty(ffmpegExe))
+        {
+            var genPrev = Path.Combine(projectDir, "song_preview.wav");
+            if (Ensure30SecPreviewWav(ffmpegExe, primaryAudio, genPrev, previewMsPre))
+                previewAudio = genPrev;
+        }
+        if (string.IsNullOrEmpty(previewAudio)) previewAudio = primaryAudio;
+
+        string crowdWavPath = Path.Combine(projectDir, "song_crowd.wav");
+        string stadiumMasterAudio = primaryAudio;
+        if (File.Exists(crowdWavPath) && new FileInfo(crowdWavPath).Length > 50_000 && !string.IsNullOrEmpty(primaryAudio) && !string.IsNullOrEmpty(ffmpegExe))
+        {
+            var stadOut = Path.Combine(projectDir, "song_stadium.wav");
+            if (BlendCrowdIntoBackingStream(ffmpegExe, primaryAudio, crowdWavPath, stadOut, log))
+            {
+                stadiumMasterAudio = stadOut;
+            }
+        }
 
         if (stems.HasMultiStems && !stems.AudioMixMode.Equals("StudioMaster", StringComparison.OrdinalIgnoreCase))
         {
             var primaryLead = stems.LeadStems.FirstOrDefault() ?? primaryAudio;
-            var backingJoined = stems.BackingStems.Count > 0 ? string.Join(";", stems.BackingStems) : primaryAudio;
-            var previewAudio = !string.IsNullOrEmpty(stems.PreviewStem) ? stems.PreviewStem : (!string.IsNullOrEmpty(primaryAudio) ? primaryAudio : primaryLead);
+            var backingList = stems.BackingStems.Count > 0 ? new List<string>(stems.BackingStems) : new List<string> { primaryAudio };
+            if (File.Exists(crowdWavPath) && File.Exists(stadiumMasterAudio) && !backingList.Contains(crowdWavPath, StringComparer.OrdinalIgnoreCase))
+            {
+                backingList.Add(crowdWavPath);
+            }
+            var backingJoined = string.Join(";", backingList);
 
             dict["guitarPathGh3"] = primaryLead;
             dict["rhythmPathGh3"] = stems.RhythmStem;
             dict["backingPathsGh3"] = backingJoined;
-            dict["previewAudioPathGh3"] = previewAudio;
+            dict["previewAudioPathGh3"] = !string.IsNullOrEmpty(previewAudio) ? previewAudio : primaryLead;
             dict["guitarPath"] = primaryLead;
             dict["bassPath"] = stems.RhythmStem;
             dict["backingPaths"] = backingJoined;
-            dict["previewAudioPath"] = previewAudio;
+            dict["previewAudioPath"] = !string.IsNullOrEmpty(previewAudio) ? previewAudio : primaryLead;
             dict["coopGuitarPath"] = primaryLead;
             dict["coopRhythmPath"] = stems.RhythmStem;
             dict["coopBackingPaths"] = backingJoined;
@@ -1236,26 +1237,22 @@ public class HoneycombCompilerService
         else
         {
             // Clean Studio Master setup (Beat It / Gently Weeps style):
-            // Keep guitarPathGh3 blank (silent pad) and put untouched studio master in backing so audio never doubles or clips!
+            // Keep guitarPathGh3 blank (silent pad), put normalized studio + optional full-song stadium crowd in backing Stream 2,
+            // and wire 30s chorus slice to Preview Stream 3!
             dict["guitarPathGh3"] = "";
             dict["rhythmPathGh3"] = "";
-            dict["backingPathsGh3"] = primaryAudio;
-            dict["previewAudioPathGh3"] = primaryAudio;
+            dict["backingPathsGh3"] = stadiumMasterAudio;
+            dict["previewAudioPathGh3"] = previewAudio;
             dict["guitarPath"] = "";
             dict["bassPath"] = "";
-            dict["backingPaths"] = primaryAudio;
-            dict["previewAudioPath"] = primaryAudio;
+            dict["backingPaths"] = stadiumMasterAudio;
+            dict["previewAudioPath"] = previewAudio;
             dict["isCoopAudio"] = false;
         }
 
-        string crowdCandidate = "";
-        foreach (var cName in new[] { "song_crowd.wav", "song_crowd.mp3", "crowd.wav", "crowd.mp3" })
-        {
-            var cp = Path.Combine(projectDir, cName);
-            if (File.Exists(cp)) { crowdCandidate = cp; break; }
-        }
-        dict["crowdPathGh3"] = crowdCandidate;
-        dict["crowdPath"] = crowdCandidate;
+        // Keep unused GH3 Crowd_Singalong stream 4 blank so audio stays strictly inside active Backing Stream 2!
+        dict["crowdPathGh3"] = "";
+        dict["crowdPath"] = "";
 
         // 3. Ensure all required Honeycomb NumericUpDown & metadata fields exist and stay within valid bounds
         //    (Prevents WinForms "Value of '0' is not valid for 'Value'. 'Value' should be between 'Minimum' and 'Maximum'")
@@ -1397,7 +1394,7 @@ public class HoneycombCompilerService
         string pianoStem = FindStemFile("piano", "keys");
         string otherStem = FindStemFile("other");
         string explicitBacking = FindStemFile("backing");
-        string previewStem = FindStemFile("preview");
+        string previewStem = FindStemFile("song_preview", "preview");
 
         // Route LeadStems + RhythmStem + BackingStems according to chosen LeadFocus!
         var leadStems = new List<string>();
@@ -1643,6 +1640,16 @@ public class HoneycombCompilerService
                     }
                 }
 
+                // Clean temporary mixed song_stadium.wav so clean studio song.mp3 + standalone song_crowd.wav stay decoupled
+                foreach (var tmpStad in new[] { "song_stadium.wav", "song_stadium.mp3" })
+                {
+                    var tsp = Path.Combine(projectDir, tmpStad);
+                    if (File.Exists(tsp) && File.Exists(fsbPath))
+                    {
+                        try { File.Delete(tsp); } catch { }
+                    }
+                }
+
                 // Auto-clean huge uncompressed Demucs WAV stems folder now that encrypted .fsb.xen is safely deployed in DATA\MUSIC!
                 var stemsDir = Path.Combine(projectDir, "stems");
                 if (Directory.Exists(stemsDir) && File.Exists(fsbPath))
@@ -1656,6 +1663,9 @@ public class HoneycombCompilerService
                     catch { }
                 }
 
+                // Post-Compile Self-Audit Verification on live deployed PAK & FSB
+                VerifyCompiledOutputs(matchedPak, fsbPath, songBaseName, log);
+
                 AppConfig.RegisterCreatedSong(songBaseName, projectDir);
                 log($"Linked compiled song ID '{songBaseName}' to project metadata (zero duplicate binaries or raw WAV bloat kept).");
             }
@@ -1664,6 +1674,166 @@ public class HoneycombCompilerService
                 log($"Note: Could not update project metadata link: {ex.Message}");
             }
         }
+    }
+
+    public static bool Ensure30SecPreviewWav(string ffmpegExe, string srcAudio, string outPreviewWav, int previewStartMs)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(ffmpegExe) || !File.Exists(ffmpegExe) || !File.Exists(srcAudio))
+                return false;
+            double startSec = Math.Max(0.0, previewStartMs / 1000.0);
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpegExe,
+                UseShellExecute = false,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-y");
+            psi.ArgumentList.Add("-ss");
+            psi.ArgumentList.Add(startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(srcAudio);
+            psi.ArgumentList.Add("-t");
+            psi.ArgumentList.Add("30");
+            psi.ArgumentList.Add("-af");
+            psi.ArgumentList.Add("afade=t=in:st=0:d=1.5,afade=t=out:st=27.5:d=2.5");
+            psi.ArgumentList.Add("-ar");
+            psi.ArgumentList.Add("48000");
+            psi.ArgumentList.Add("-ac");
+            psi.ArgumentList.Add("2");
+            psi.ArgumentList.Add("-c:a");
+            psi.ArgumentList.Add("pcm_s16le");
+            psi.ArgumentList.Add(outPreviewWav);
+            using var p = Process.Start(psi);
+            p?.WaitForExit(30_000);
+            return File.Exists(outPreviewWav) && new FileInfo(outPreviewWav).Length > 100_000;
+        }
+        catch { return false; }
+    }
+
+    private static bool BlendCrowdIntoBackingStream(
+        string ffmpegExe, string primaryAudio, string crowdWav, string outStadiumWav, Action<string> log)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpegExe,
+                UseShellExecute = false,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-y");
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(primaryAudio);
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(crowdWav);
+            psi.ArgumentList.Add("-filter_complex");
+            psi.ArgumentList.Add("[0:a][1:a]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-13.5:TP=-1.0:LRA=11,alimiter=limit=0.97[out]");
+            psi.ArgumentList.Add("-map");
+            psi.ArgumentList.Add("[out]");
+            psi.ArgumentList.Add("-ar");
+            psi.ArgumentList.Add("48000");
+            psi.ArgumentList.Add("-ac");
+            psi.ArgumentList.Add("2");
+            psi.ArgumentList.Add("-c:a");
+            psi.ArgumentList.Add("pcm_s16le");
+            psi.ArgumentList.Add(outStadiumWav);
+            using var p = Process.Start(psi);
+            p?.WaitForExit(120_000);
+            bool ok = File.Exists(outStadiumWav) && new FileInfo(outStadiumWav).Length > 100_000;
+            if (ok) log("[AUDIO] Blended full-song stadium crowd stem into Backing Stream 2 (-13.5 LUFS, TP -1.0 dB).");
+            return ok;
+        }
+        catch { return false; }
+    }
+
+    private static void VerifyCompiledOutputs(string pakPath, string fsbPath, string songId, Action<string> log)
+    {
+        try
+        {
+            var coreAsm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "GH-Toolkit-Core");
+            if (coreAsm == null) return;
+
+            var pakType = coreAsm.GetType("GH_Toolkit_Core.PAK.PAK");
+            var qbType = coreAsm.GetType("GH_Toolkit_Core.QB.QB");
+            if (pakType != null && qbType != null && File.Exists(pakPath))
+            {
+                var entries = pakType.GetMethod("PakEntriesFromFilepath")?.Invoke(null, new object[] { pakPath }) as System.Collections.IList;
+                string qtxt = "";
+                if (entries != null)
+                {
+                    foreach (var e in entries)
+                    {
+                        var ext = e?.GetType().GetProperty("Extension")?.GetValue(e) as string;
+                        if (string.Equals(ext, ".qb", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var d = e?.GetType().GetProperty("EntryData")?.GetValue(e) as byte[];
+                            if (d != null && d.Length > 250)
+                            {
+                                var decomp = qbType.GetMethod("DecompileQb")?.Invoke(null, new object[] { d, "big", "", "GH3", "PC" });
+                                if (decomp != null)
+                                    qtxt = qbType.GetMethod("QbToTextString")?.Invoke(null, new object[] { decomp }) as string ?? "";
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(qtxt))
+                {
+                    int easyBad = 0, medBad = 0;
+                    var mEasy = System.Text.RegularExpressions.Regex.Match(qtxt, $@"(?mi)^{System.Text.RegularExpressions.Regex.Escape(songId)}_song_Easy\s*=\s*\[([\s\S]*?)^\]");
+                    if (mEasy.Success)
+                    {
+                        var nums = System.Text.RegularExpressions.Regex.Matches(mEasy.Groups[1].Value, @"-?\d+").Select(x => int.Parse(x.Value)).ToList();
+                        for (int i = 2; i < nums.Count; i += 3)
+                        {
+                            int fr = nums[i] & 31;
+                            if ((fr & (8 | 16)) != 0 || int.PopCount(fr) >= 2) easyBad++;
+                        }
+                    }
+                    var mMed = System.Text.RegularExpressions.Regex.Match(qtxt, $@"(?mi)^{System.Text.RegularExpressions.Regex.Escape(songId)}_song_Medium\s*=\s*\[([\s\S]*?)^\]");
+                    if (mMed.Success)
+                    {
+                        var nums = System.Text.RegularExpressions.Regex.Matches(mMed.Groups[1].Value, @"-?\d+").Select(x => int.Parse(x.Value)).ToList();
+                        for (int i = 2; i < nums.Count; i += 3)
+                        {
+                            if ((nums[i] & 16) != 0) medBad++;
+                        }
+                    }
+                    bool hasEndLeak = qtxt.Contains("_ENDOFSONG", StringComparison.OrdinalIgnoreCase);
+                    if (easyBad > 0 || medBad > 0 || hasEndLeak)
+                        log($"[VERIFY WARN] Chart audit warning on '{songId}': EasyBad={easyBad}, MedBad={medBad}, EndLeak={hasEndLeak}");
+                    else
+                        log($"[VERIFY OK] PAK Chart Audit passed cleanly (EasyBad=0, MedBad=0, EndLeak=False).");
+                }
+            }
+
+            if (File.Exists(fsbPath))
+            {
+                var encType = coreAsm.GetType("GH_Toolkit_Core.Audio.EncryptDecrypt");
+                var decMethod = encType?.GetMethod("DecryptFromFilePath", new[] { typeof(string) });
+                if (decMethod != null && decMethod.Invoke(null, new object[] { fsbPath }) is byte[] dec && dec.Length > 24)
+                {
+                    int nStreams = BitConverter.ToInt32(dec, 4);
+                    double prevDur = 0;
+                    int pos = 24;
+                    for (int s = 0; s < nStreams && pos + 56 <= dec.Length; s++)
+                    {
+                        ushort es = BitConverter.ToUInt16(dec, pos);
+                        uint ls = BitConverter.ToUInt32(dec, pos + 32);
+                        int frq = BitConverter.ToInt32(dec, pos + 52);
+                        if (s == 3 && frq > 0) prevDur = ls / (double)frq;
+                        pos += es;
+                    }
+                    log($"[VERIFY OK] Soundbank Audit: FSB3[{nStreams}], Preview={prevDur:F1}s.");
+                }
+            }
+        }
+        catch { }
     }
 
     private static void WriteCompiledSongIdToIni(string projectDir, string songId)

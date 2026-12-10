@@ -58,6 +58,7 @@ public partial class MainWindow : Window
     private readonly YtDlpImporterService _ytDlp;
     private readonly LibraryHealthService _libraryHealth;
     private readonly TunnelAndMeshService _tunnel;
+    private readonly OpenSpyService _openSpy;
     private readonly CareerSaveScoreService _careerScores;
     private readonly ChartStudioToolsService _studioTools;
     private readonly Gh3VaultBackupService _vaultService = new();
@@ -107,6 +108,7 @@ public partial class MainWindow : Window
     private LibraryManifest? _lastPeerManifest;
     private string _lastPeerBaseUrl = "";
     private string _lastPeerSecret = "";
+    private string _lastPeerFriendCode = "";
 
     // Built-in Audio & Stem Preview Player
     private readonly MediaPlayer _player = new();
@@ -161,7 +163,8 @@ public partial class MainWindow : Window
         BetterGh3TweaksService? betterGh3Tweaks = null,
         DiscordRpcService? discordRpc = null,
         TunnelAndMeshService? tunnelService = null,
-        CareerSaveScoreService? careerScores = null)
+        CareerSaveScoreService? careerScores = null,
+        OpenSpyService? openSpyService = null)
     {
         _gh3 = gh3;
         _logger = logger;
@@ -182,6 +185,7 @@ public partial class MainWindow : Window
         _betterGh3Tweaks = betterGh3Tweaks ?? new BetterGh3TweaksService(gh3, logger);
         _discordRpc = discordRpc;
         _tunnel = tunnelService ?? new TunnelAndMeshService(port, logger);
+        _openSpy = openSpyService ?? new OpenSpyService();
         _careerScores = careerScores ?? new CareerSaveScoreService(gh3, saves, logger);
         _studioTools = new ChartStudioToolsService(creator, compiler, logger);
         _security.DownloadApprovalCallback = PromptHostDownloadApprovalAsync;
@@ -232,6 +236,8 @@ public partial class MainWindow : Window
             ShowStageToast("🎉 FRIEND ACCEPTED!", $"{friend.Username} accepted your friend request! You can now sync songs!", "#22C55E");
         });
 
+        _friends.OnFriendRemoved += code => Dispatcher.BeginInvoke(() => HandleFriendRemovedUi(code));
+
         if (FriendService.SignalingRelay != null)
         {
             FriendService.SignalingRelay.OnPeerReadyChanged += (peerCode, isReady) => Dispatcher.BeginInvoke(() => HandleRemotePeerReadyChanged(peerCode, isReady));
@@ -253,6 +259,7 @@ public partial class MainWindow : Window
             {
                 HandleRemoteLobbySessionJoin(peerCode, peerUsername, peerAddr);
             });
+            FriendService.SignalingRelay.OnPeerUnfriended += code => Dispatcher.BeginInvoke(() => HandleFriendRemovedUi(code));
         }
 
         _playerTimer.Tick += PlayerTimer_Tick;
@@ -393,7 +400,7 @@ public partial class MainWindow : Window
             if (AppConfig.Current.LastSeenWhatsNewVersion != UpdateService.CurrentAppVersion)
             {
                 WhatsNewBanner.Visibility = Visibility.Visible;
-                if (WhatsNewTitleText != null) WhatsNewTitleText.Text = $"🎸 GH3-Sync v{UpdateService.CurrentAppVersion}: Stage Overhaul & P2P Auto-Heal Edition";
+                if (WhatsNewTitleText != null) WhatsNewTitleText.Text = $"🎸 GH3-Sync v{UpdateService.CurrentAppVersion}: Onogami Studio v3, Full-Song Chants & OpenSpy Multi-Path P2P";
             }
             else
             {
@@ -402,6 +409,7 @@ public partial class MainWindow : Window
         }
 
         RefreshAllUiState();
+        _ = RefreshOpenSpyReadinessAsync();
 
         // First-time custom song save setup check (only prompts if Honeycomb}{Honeycomb save doesn't exist yet!)
         if (!AppConfig.Current.HasAcknowledgedFirstTimeSaveNotice && _gh3.IsDetected && _gh3.IsFirstTimeCustomSetupNeeded())
@@ -947,8 +955,16 @@ public partial class MainWindow : Window
             }
 
             bool coreOk = File.Exists(Path.Combine(_gh3.GamePath ?? "", "PLUGINS", "core.dll"));
+            if (AppConfig.Current.UseOpenSpyMultiplayer)
+            {
+                if (_nat != null && _nat.IsMapped && !_nat.AreGameSpyUdpPortsMapped)
+                    _ = _nat.MapOpenSpyGameSpyPortsAsync();
+                if (!OpenSpyService.IsOpenSpyHostsConfigured())
+                    _logger.LogWarn("[OPENSPY] Pre-flight check: OpenSpy Windows hosts redirect is not active yet.");
+            }
+            string openSpyNote = OpenSpyService.IsOpenSpyHostsConfigured() ? " • OpenSpy Online Ready" : "";
             ShowStageToast("🎸 LAUNCHING GUITAR HERO III!",
-                $"{(coreOk ? "BetterGH3 core.dll Verified" : "Vanilla GH3")} • {_allSongs.Count} Customs Armed • {lobbySongs.Count} Lobby Songs Ready",
+                $"{(coreOk ? "BetterGH3 core.dll Verified" : "Vanilla GH3")} • {_allSongs.Count} Customs Armed • {lobbySongs.Count} Lobby Songs Ready{openSpyNote}",
                 "#22C55E");
             if (!skipAudioAlert)
             {
@@ -5911,7 +5927,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await Task.Delay(260, cts.Token);
+            await Task.Delay(580, cts.Token);
             if (cts.IsCancellationRequested) return;
 
             var res = await _friends.SearchFriendAsync(rawInput);
@@ -6462,44 +6478,34 @@ public partial class MainWindow : Window
             syncBtn.Click += async (_, _) =>
             {
                 NavP2P.IsChecked = true;
+                PeerCompareStatus.Text = $"Racing best P2P path for {f.Username}...";
+                ShowStageToast("📡 CONNECTING...", $"Finding fastest path to {f.Username}...", "#38BDF8");
 
-                var addr = (f.LastAddress ?? "").Trim();
-                if (addr.Contains("169.254.") || string.IsNullOrWhiteSpace(addr))
+                var (bestTarget, pingMs, transport) = await _friends.RaceBestEndpointAsync(f.FriendCode, f.LastAddress, f.Endpoints);
+                if (string.IsNullOrWhiteSpace(bestTarget) && FriendService.SignalingRelay != null)
                 {
-                    PeerCompareStatus.Text = $"Resolving {f.Username}'s live address from Global Signaling Relay...";
-                    ShowStageToast("📡 RESOLVING PEER...", $"Finding {f.Username}'s live connection address...", "#38BDF8");
-
-                    if (FriendService.SignalingRelay != null)
-                    {
-                        var (found, _, liveAddr, _) = await FriendService.SignalingRelay.ResolvePeerAsync(f.FriendCode);
-                        if (found && !string.IsNullOrWhiteSpace(liveAddr))
-                        {
-                            addr = liveAddr;
-                            f.LastAddress = liveAddr;
-                            AppConfig.Save();
-                        }
-                    }
+                    var (found, _, liveAddr, _, eps, _) = await FriendService.SignalingRelay.ResolvePeerWithEndpointsAsync(f.FriendCode);
+                    if (found)
+                        (bestTarget, pingMs, transport) = await _friends.RaceBestEndpointAsync(f.FriendCode, liveAddr, eps);
                 }
 
-                if (addr.Contains("169.254.") || string.IsNullOrWhiteSpace(addr))
+                if (string.IsNullOrWhiteSpace(bestTarget) || bestTarget.Contains("169.254."))
                 {
                     PeerAddressBox.Text = "";
                     if (!string.IsNullOrWhiteSpace(f.TrustToken))
-                    {
                         PeerPinBox.Text = f.TrustToken;
-                    }
-                    PeerCompareStatus.Text = $"Could not auto-resolve {f.Username}. Ensure {f.Username} has GH3-Sync open online!";
+                    PeerCompareStatus.Text = $"Could not reach {f.Username}. Ensure {f.Username} has GH3-Sync open online!";
                     ShowStageToast("⚠️ FRIEND OFFLINE", $"Ensure {f.Username} has GH3-Sync open online to connect!", "#F59E0B");
                     PeerAddressBox.Focus();
                     return;
                 }
 
-                PeerAddressBox.Text = addr;
+                _lastPeerFriendCode = f.FriendCode;
+                PeerAddressBox.Text = bestTarget;
                 if (!string.IsNullOrWhiteSpace(f.TrustToken))
-                {
                     PeerPinBox.Text = f.TrustToken;
-                }
 
+                PeerCompareStatus.Text = $"Connecting to {f.Username} via {transport} ({pingMs}ms)...";
                 ComparePeerBtn_Click(this, new RoutedEventArgs());
             };
             right.Children.Add(syncBtn);
@@ -6543,7 +6549,22 @@ public partial class MainWindow : Window
             }
 
             var delBtn = new System.Windows.Controls.Button { Content = "Unfriend", Style = (Style)FindResource("DangerButton") };
-            delBtn.Click += (_, _) => { _friends.RemoveFriend(f.FriendCode); RefreshFriendsList(); RefreshTrustedFriendDropdown(); };
+            delBtn.Click += async (_, _) =>
+            {
+                delBtn.IsEnabled = false;
+                delBtn.Content = "Removing...";
+                try
+                {
+                    await _friends.RemoveFriendAsync(f.FriendCode);
+                    RefreshFriendsList();
+                    RefreshTrustedFriendDropdown();
+                }
+                finally
+                {
+                    delBtn.IsEnabled = true;
+                    delBtn.Content = "Unfriend";
+                }
+            };
             right.Children.Add(delBtn);
             Grid.SetColumn(right, 1);
             grid.Children.Add(right);
@@ -6708,37 +6729,36 @@ public partial class MainWindow : Window
             syncBtn.Click += async (_, _) =>
             {
                 syncBtn.IsEnabled = false;
-                syncBtn.Content = "📡 Connecting...";
+                syncBtn.Content = "📡 Racing paths...";
                 try
                 {
-                    string targetAddress = friend.LastAddress ?? "";
-                    if (FriendService.SignalingRelay != null)
+                    var (targetAddress, latencyMs, transport) = await _friends.RaceBestEndpointAsync(friend.FriendCode, friend.LastAddress, friend.Endpoints);
+                    if (string.IsNullOrWhiteSpace(targetAddress) && FriendService.SignalingRelay != null)
                     {
-                        var (found, _, liveAddr, _) = await FriendService.SignalingRelay.ResolvePeerAsync(friend.FriendCode);
-                        if (found && !string.IsNullOrWhiteSpace(liveAddr) && !liveAddr.Contains("169.254."))
+                        var (found, _, liveAddr, _, eps, _) = await FriendService.SignalingRelay.ResolvePeerWithEndpointsAsync(friend.FriendCode);
+                        if (found)
                         {
-                            targetAddress = liveAddr;
-                            friend.LastAddress = liveAddr;
-                            AppConfig.Save();
+                            (targetAddress, latencyMs, transport) = await _friends.RaceBestEndpointAsync(friend.FriendCode, liveAddr, eps);
                         }
                     }
 
                     if (string.IsNullOrWhiteSpace(targetAddress) || targetAddress.Contains("169.254."))
                     {
-                        ShowStageToast("📡 WAITING FOR PEER", $"Could not find a live tunnel for {friend.Username} yet. Ask them to open GH3-Sync!", "#F59E0B");
+                        ShowStageToast("📡 WAITING FOR PEER", $"Could not reach {friend.Username} across LAN/Mesh/Relay yet. Ask them to open GH3-Sync!", "#F59E0B");
                         return;
                     }
 
+                    _lastPeerFriendCode = friend.FriendCode;
                     PeerAddressBox.Text = targetAddress;
                     string secretToUse = !string.IsNullOrWhiteSpace(friend.TrustToken) ? friend.TrustToken : "";
-                    if (string.IsNullOrWhiteSpace(secretToUse) && !string.IsNullOrWhiteSpace(friend.FriendCode))
+                    if (string.IsNullOrWhiteSpace(secretToUse) && friend.IsTrusted && !string.IsNullOrWhiteSpace(friend.FriendCode))
                     {
                         secretToUse = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, friend.FriendCode);
                     }
                     if (!string.IsNullOrWhiteSpace(secretToUse))
                         PeerPinBox.Text = secretToUse;
 
-                    ShowStageToast("🎸 CONNECTING TO LOBBY", $"Connecting directly to {friend.Username}...", "#22C55E");
+                    ShowStageToast("🎸 CONNECTING TO LOBBY", $"Connected to {friend.Username} via {transport} ({latencyMs}ms)...", "#22C55E");
                     ComparePeerBtn_Click(this, new RoutedEventArgs());
                 }
                 finally
@@ -6835,12 +6855,23 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Challenge-Response HMAC-SHA256 P2P GET client: requests a single-use nonce from /api/auth/challenge,
-    /// signs the request with HMAC-SHA256(secret, nonce|methodPath|timestamp), and NEVER sends the secret in plaintext.
-    /// Automatically falls back to header auth only if a legacy pre-1.0.0 peer returns 404 on /api/auth/challenge.
+    /// Challenge-Response HMAC-SHA256 P2P GET client supporting Direct HTTP(S) AND relay:// peer targets.
     /// </summary>
-    private static async Task<HttpResponseMessage> SendChallengeHmacGetAsync(string baseUrl, string path, string secret, TimeSpan timeout)
+    private async Task<HttpResponseMessage> SendChallengeHmacGetAsync(string baseUrl, string path, string secret, TimeSpan timeout)
     {
+        if (baseUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase))
+        {
+            var relayRes = await _friends.ExecuteAuthenticatedPeerRequestAsync(
+                baseUrl, HttpMethod.Get, path, _security, secret, _lastPeerFriendCode);
+            var msg = new HttpResponseMessage((System.Net.HttpStatusCode)relayRes.StatusCode)
+            {
+                Content = new ByteArrayContent(relayRes.Body)
+            };
+            foreach (var kv in relayRes.Headers)
+                msg.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            return msg;
+        }
+
         using var http = new HttpClient(SignalingRelayService.CreateFastIPv4Handler()) { Timeout = timeout };
         var fullUrl = $"{baseUrl.TrimEnd('/')}{path}";
 
@@ -6867,13 +6898,9 @@ public partial class MainWindow : Window
                         var myAddr = FriendService.BestAddressProvider?.Invoke() ?? "";
                         var myCode = AppConfig.Current.FriendCode;
                         if (!string.IsNullOrWhiteSpace(myAddr) && !myAddr.Contains("169.254."))
-                        {
                             req.Headers.Add("X-GH3-Sender-Address", myAddr);
-                        }
                         if (!string.IsNullOrWhiteSpace(myCode))
-                        {
                             req.Headers.Add("X-GH3-Sender-Code", myCode);
-                        }
 
                         return await http.SendAsync(req);
                     }
@@ -6894,13 +6921,9 @@ public partial class MainWindow : Window
         var myFallbackAddr = FriendService.BestAddressProvider?.Invoke() ?? "";
         var myFallbackCode = AppConfig.Current.FriendCode;
         if (!string.IsNullOrWhiteSpace(myFallbackAddr) && !myFallbackAddr.Contains("169.254."))
-        {
             fallbackReq.Headers.Add("X-GH3-Sender-Address", myFallbackAddr);
-        }
         if (!string.IsNullOrWhiteSpace(myFallbackCode))
-        {
             fallbackReq.Headers.Add("X-GH3-Sender-Code", myFallbackCode);
-        }
 
         return await http.SendAsync(fallbackReq);
     }
@@ -7005,7 +7028,111 @@ public partial class MainWindow : Window
         var mode = AppConfig.Current.P2pOnlineEnabled ? "Online" : "OFFLINE MODE";
         P2pNetworkSummary.Text = $"[{mode}] Public / NAT Address: {pub}  •  UPnP / NAT-PMP: {(_nat.IsMapped ? $"Port Forwarded ({_nat.MappingMethod})" : _nat.MappingMethod)}";
         P2pPinSummary.Text = $"Your Session Pairing PIN (View-Only): {pinDisplay}  •  Song Downloads: Trusted Friends / Expiring Invites Only";
+        if (WorkerRelayBadgeText != null)
+        {
+            var rel = FriendService.SignalingRelay;
+            WorkerRelayBadgeText.Text = rel != null && rel.IsWorkerConfigured()
+                ? (rel.IsWorkerWebSocketConnected ? "Relay: Worker WS Active" : "Relay: Worker Standby")
+                : "Relay: P2P Signaling";
+            WorkerRelayBadgeText.Foreground = new SolidColorBrush(
+                rel?.IsWorkerWebSocketConnected == true ? WpfColor.FromRgb(110, 231, 183) : WpfColor.FromRgb(148, 163, 184));
+        }
         UpdateLobbyCounters();
+    }
+
+    private void HandleFriendRemovedUi(string friendCode)
+    {
+        var norm = SignalingRelayService.NormalizeCode(friendCode);
+        RefreshFriendsList();
+        RefreshTrustedFriendDropdown();
+        if (!string.IsNullOrEmpty(_lastPeerFriendCode) &&
+            SignalingRelayService.NormalizeCode(_lastPeerFriendCode).Equals(norm, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastPeerManifest = null;
+            _lastPeerBaseUrl = "";
+            _lastPeerSecret = "";
+            _lastPeerFriendCode = "";
+            if (Gh3NotebookOuter != null) Gh3NotebookOuter.Visibility = Visibility.Collapsed;
+            if (LobbyMatchBanner != null) LobbyMatchBanner.Visibility = Visibility.Collapsed;
+            if (PeerSongsPanel != null) PeerSongsPanel.Children.Clear();
+            if (PeerCompareStatus != null) PeerCompareStatus.Text = $"Friendship with {norm} removed. P2P sync session closed.";
+            if (LobbySlotParityBadgeText != null) LobbySlotParityBadgeText.Text = "Customs Slots: Local Only";
+        }
+        ShowStageToast("👋 FRIEND REMOVED", $"Removed {norm} cleanly across both libraries & revoked sync access.", "#F59E0B");
+    }
+
+    private async Task RefreshOpenSpyReadinessAsync()
+    {
+        try
+        {
+            var report = await _openSpy.ProbeReadinessAsync(_nat, _tunnel, FriendService.SignalingRelay);
+            if (OpenSpyStatusBadgeText != null)
+            {
+                OpenSpyStatusBadgeText.Text = report.HostsConfigured
+                    ? (report.OpenSpyReachable ? $"🟢 OpenSpy Active ({report.OpenSpyResolvedIp})" : "🟡 OpenSpy Hosts Set")
+                    : "⚪ OpenSpy Not Set";
+                OpenSpyStatusBadgeText.Foreground = new SolidColorBrush(
+                    report.OpenSpyReachable ? WpfColor.FromRgb(110, 231, 183)
+                    : (report.HostsConfigured ? WpfColor.FromRgb(251, 191, 36) : WpfColor.FromRgb(148, 163, 184)));
+            }
+            if (MeshVpnBadgeText != null)
+            {
+                MeshVpnBadgeText.Text = report.MeshVpnActive ? $"🟢 {report.MeshLabel}" : "Mesh: None";
+                MeshVpnBadgeText.Foreground = new SolidColorBrush(report.MeshVpnActive ? WpfColor.FromRgb(110, 231, 183) : WpfColor.FromRgb(148, 163, 184));
+            }
+            if (LobbyOpenSpyLaunchChk != null)
+                LobbyOpenSpyLaunchChk.IsChecked = AppConfig.Current.UseOpenSpyMultiplayer;
+            RefreshNetworkSummary();
+        }
+        catch { }
+    }
+
+    private async void SetupOpenSpyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SetupOpenSpyBtn.IsEnabled = false;
+        SetupOpenSpyBtn.Content = "Configuring...";
+        try
+        {
+            var (ok, msg) = await _openSpy.EnableOpenSpyHostsAsync();
+            if (ok && AppConfig.Current.AutoPortMap)
+                _ = _nat.MapOpenSpyGameSpyPortsAsync();
+            await RefreshOpenSpyReadinessAsync();
+            ShowStageToast(ok ? "🌐 OPENSPY ENABLED!" : "⚠️ OPENSPY SETUP", msg, ok ? "#22C55E" : "#F59E0B");
+            if (!ok) WpfMessageBox.Show(msg, "OpenSpy Multiplayer Setup", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            SetupOpenSpyBtn.IsEnabled = true;
+            SetupOpenSpyBtn.Content = "🌐 Setup OpenSpy";
+        }
+    }
+
+    private async void RestoreOpenSpyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        RestoreOpenSpyBtn.IsEnabled = false;
+        try
+        {
+            var (ok, msg) = await _openSpy.DisableOpenSpyHostsAsync();
+            await RefreshOpenSpyReadinessAsync();
+            ShowStageToast(ok ? "✓ HOSTS RESTORED" : "⚠️ RESTORE FAILED", msg, ok ? "#38BDF8" : "#F59E0B");
+        }
+        finally
+        {
+            RestoreOpenSpyBtn.IsEnabled = true;
+        }
+    }
+
+    private async void RefreshOpenSpyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshOpenSpyReadinessAsync();
+        ShowStageToast("🔄 OPENSPY CHECKED", OpenSpyStatusBadgeText?.Text ?? "Readiness updated.", "#38BDF8");
+    }
+
+    private void LobbyOpenSpyLaunchChk_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        AppConfig.Current.UseOpenSpyMultiplayer = LobbyOpenSpyLaunchChk.IsChecked == true;
+        AppConfig.Save();
     }
 
     private void SaveLobbyCapBtn_Click(object sender, RoutedEventArgs e)
@@ -7153,24 +7280,33 @@ public partial class MainWindow : Window
         var secret = PeerPinBox.Text.Trim();
         if (string.IsNullOrEmpty(addr)) return;
 
-        if (!SecurityService.ValidatePeerUrl(addr, out var baseUrl, out var urlErr))
+        string baseUrl = addr;
+        if (!addr.StartsWith("relay://", StringComparison.OrdinalIgnoreCase))
         {
-            PeerCompareStatus.Text = $"Security Block: {urlErr}";
-            return;
+            if (!SecurityService.ValidatePeerUrl(addr, out baseUrl, out var urlErr))
+            {
+                PeerCompareStatus.Text = $"Security Block: {urlErr}";
+                return;
+            }
         }
 
-        var matchingFriend = AppConfig.Current.Friends.FirstOrDefault(f => 
+        var matchingFriend = AppConfig.Current.Friends.FirstOrDefault(f =>
+            (!string.IsNullOrWhiteSpace(_lastPeerFriendCode) && f.FriendCode.Equals(_lastPeerFriendCode, StringComparison.OrdinalIgnoreCase)) ||
+            ($"relay://{f.FriendCode}".Equals(baseUrl, StringComparison.OrdinalIgnoreCase)) ||
             (!string.IsNullOrWhiteSpace(f.LastAddress) && f.LastAddress.TrimEnd('/').Equals(baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrWhiteSpace(f.LastAddress) && baseUrl.Contains(f.LastAddress.TrimEnd('/'))));
+            (f.Endpoints?.Any(ep => ep.TrimEnd('/').Equals(baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) ?? false));
+
+        if (matchingFriend != null)
+            _lastPeerFriendCode = matchingFriend.FriendCode;
 
         if (string.IsNullOrWhiteSpace(secret))
         {
-            if (matchingFriend != null && !string.IsNullOrWhiteSpace(matchingFriend.TrustToken))
+            if (matchingFriend != null && matchingFriend.IsTrusted && !string.IsNullOrWhiteSpace(matchingFriend.TrustToken))
             {
                 secret = matchingFriend.TrustToken;
                 PeerPinBox.Text = secret;
             }
-            else if (matchingFriend != null && !string.IsNullOrWhiteSpace(matchingFriend.FriendCode))
+            else if (matchingFriend != null && matchingFriend.IsTrusted && !string.IsNullOrWhiteSpace(matchingFriend.FriendCode))
             {
                 secret = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, matchingFriend.FriendCode);
                 matchingFriend.TrustToken = secret;
@@ -7201,7 +7337,7 @@ public partial class MainWindow : Window
         try
         {
             var resp = await SendChallengeHmacGetAsync(baseUrl, "/api/manifest", secret, TimeSpan.FromSeconds(15));
-            if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized && matchingFriend != null && !string.IsNullOrWhiteSpace(matchingFriend.FriendCode))
+            if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized && matchingFriend != null && matchingFriend.IsTrusted && !string.IsNullOrWhiteSpace(matchingFriend.FriendCode))
             {
                 var derivedSecret = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, matchingFriend.FriendCode);
                 if (!derivedSecret.Equals(secret, StringComparison.OrdinalIgnoreCase))
@@ -7271,21 +7407,22 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            // Auto-heal fallback: if direct connection timed out/failed, try resolving friend's live tunnel address via Signaling Relay
-            matchingFriend ??= AppConfig.Current.Friends.FirstOrDefault(f => 
+            // Multi-path auto-heal: race Mesh/UPnP/LAN/Built-In Worker Relay when initial path fails
+            matchingFriend ??= AppConfig.Current.Friends.FirstOrDefault(f =>
+                (!string.IsNullOrWhiteSpace(_lastPeerFriendCode) && f.FriendCode.Equals(_lastPeerFriendCode, StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrWhiteSpace(f.LastAddress) && f.LastAddress.TrimEnd('/').Equals(baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrWhiteSpace(f.TrustToken) && f.TrustToken.Equals(secret, StringComparison.OrdinalIgnoreCase)));
 
-            if (matchingFriend != null && FriendService.SignalingRelay != null)
+            if (matchingFriend != null)
             {
-                PeerCompareStatus.Text = $"Connection to {baseUrl} timed out. Resolving {matchingFriend.Username}'s live tunnel...";
-                var (found, _, liveAddr, _) = await FriendService.SignalingRelay.ResolvePeerAsync(matchingFriend.FriendCode);
-                if (found && !string.IsNullOrWhiteSpace(liveAddr) && !liveAddr.TrimEnd('/').Equals(baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                PeerCompareStatus.Text = $"Primary path timed out. Racing alternate paths & relay for {matchingFriend.Username}...";
+                if (FriendService.SignalingRelay != null)
+                    await FriendService.SignalingRelay.ResolvePeerWithEndpointsAsync(matchingFriend.FriendCode);
+                var (bestAddr, pingMs, transport) = await _friends.RaceBestEndpointAsync(matchingFriend.FriendCode, null, matchingFriend.Endpoints);
+                if (!string.IsNullOrWhiteSpace(bestAddr) && !bestAddr.TrimEnd('/').Equals(baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
                 {
-                    PeerAddressBox.Text = liveAddr;
-                    matchingFriend.LastAddress = liveAddr;
-                    AppConfig.Save();
-                    ShowStageToast("🔄 AUTO-HEALED ADDRESS", $"Switched to {matchingFriend.Username}'s live tunnel: {liveAddr}", "#22C55E");
+                    PeerAddressBox.Text = bestAddr;
+                    ShowStageToast("🔄 AUTO-HEALED PATH", $"Switched to {matchingFriend.Username} via {transport} ({pingMs}ms)", "#22C55E");
                     ComparePeerBtn_Click(sender, e);
                     return;
                 }
@@ -7330,6 +7467,14 @@ public partial class MainWindow : Window
         var peerMissingFromLocal = localSongs.Where(s => !peerAllIds.Contains(s.SongId)).ToList();
 
         LobbyMatchBanner.Visibility = Visibility.Visible;
+        if (LobbySlotParityBadgeText != null)
+        {
+            bool exactParity = missingLobby.Count == 0 && peerMissingFromLocal.Count == 0;
+            LobbySlotParityBadgeText.Text = exactParity
+                ? $"🟢 Slot Parity: 100% ({localIds.Count} synced)"
+                : $"🟡 Parity Gap: -{missingLobby.Count} local / -{peerMissingFromLocal.Count} peer";
+            LobbySlotParityBadgeText.Foreground = new SolidColorBrush(exactParity ? WpfColor.FromRgb(110, 231, 183) : WpfColor.FromRgb(251, 191, 36));
+        }
         if (missingLobby.Count == 0 && peerMissingFromLocal.Count == 0)
         {
             LobbyMatchBanner.Background = (WpfBrush)FindResource("CardSuccessBg");
@@ -8520,6 +8665,8 @@ public partial class MainWindow : Window
         SettingsDirectInstallChk.IsChecked = AppConfig.Current.DirectInstallToGame;
         SettingsMinLaunchChk.IsChecked = AppConfig.Current.MinimizeOnGameLaunch;
         SettingsP2pOnlineChk.IsChecked = AppConfig.Current.P2pOnlineEnabled;
+        if (SettingsUseBuiltInRelayChk != null) SettingsUseBuiltInRelayChk.IsChecked = AppConfig.Current.UseBuiltInRelay;
+        if (SettingsWorkerRelayUrlBox != null) SettingsWorkerRelayUrlBox.Text = AppConfig.Current.WorkerRelayUrl ?? "";
         SettingsDiscordRpcChk.IsChecked = AppConfig.Current.EnableDiscordRichPresence;
         SettingsNormalizeDefaultChk.IsChecked = AppConfig.Current.NormalizeAudioLoudness;
         CrNormalizeLoudnessChk.IsChecked = AppConfig.Current.NormalizeAudioLoudness;
@@ -8853,6 +9000,8 @@ public partial class MainWindow : Window
         AppConfig.Current.DirectInstallToGame = SettingsDirectInstallChk.IsChecked == true;
         AppConfig.Current.MinimizeOnGameLaunch = SettingsMinLaunchChk.IsChecked == true;
         AppConfig.Current.P2pOnlineEnabled = SettingsP2pOnlineChk.IsChecked == true;
+        if (SettingsUseBuiltInRelayChk != null) AppConfig.Current.UseBuiltInRelay = SettingsUseBuiltInRelayChk.IsChecked == true;
+        if (SettingsWorkerRelayUrlBox != null) AppConfig.Current.WorkerRelayUrl = SettingsWorkerRelayUrlBox.Text.Trim().TrimEnd('/');
         AppConfig.Current.EnableDiscordRichPresence = SettingsDiscordRpcChk.IsChecked == true;
         AppConfig.Current.NormalizeAudioLoudness = SettingsNormalizeDefaultChk.IsChecked == true;
         CrNormalizeLoudnessChk.IsChecked = AppConfig.Current.NormalizeAudioLoudness;

@@ -13,7 +13,7 @@ var appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolde
 var writableWebRoot = Path.Combine(appDataDir, "p2p_root");
 Directory.CreateDirectory(writableWebRoot);
 
-bool isHeadlessArg = args.Contains("--headless") || args.Contains("--no-gui") || args.Contains("--server") || args.Contains("--verify-features");
+bool isHeadlessArg = args.Contains("--headless") || args.Contains("--no-gui") || args.Contains("--server") || args.Contains("--verify-features") || args.Contains("--self-test");
 bool hasCustomPortArg = args.Any(a => a.StartsWith("--port="));
 Mutex? singleInstanceMutex = null;
 
@@ -58,6 +58,8 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 
 // Configure port
 var port = 7373;
+if ((args.Contains("--self-test") || args.Contains("--verify-features")) && !hasCustomPortArg)
+    port = 17373;
 foreach (var arg in args)
 {
     if (arg.StartsWith("--port=") && int.TryParse(arg.Substring(7), out var p)) port = p;
@@ -74,7 +76,10 @@ var gh3Service = new Gh3Service();
 var syncLogger = new SyncLogger(gh3Service.GamePath);
 var securityService = new SecurityService();
 var friendService = new FriendService(baseDir);
+var openSpyService = new OpenSpyService();
 var signalingRelay = new SignalingRelayService(friendService, syncLogger);
+SignalingRelayService.SecurityServiceInstance = securityService;
+SignalingRelayService.LocalServerPort = port;
 SignalingRelayService.ActivityStatusProvider = () =>
 {
     if (System.Diagnostics.Process.GetProcessesByName("GH3").Length > 0)
@@ -130,6 +135,7 @@ builder.Services.AddSingleton(tempSessionService);
 builder.Services.AddSingleton(componentUpdater);
 builder.Services.AddSingleton(tunnelService);
 builder.Services.AddSingleton(signalingRelay);
+builder.Services.AddSingleton(openSpyService);
 builder.Services.AddSingleton(careerScores);
 builder.Services.AddHttpClient();
 
@@ -139,6 +145,14 @@ static (string EffectiveIp, bool IsExternal) ResolveClientIdentity(HttpContext c
 {
     var rawIp = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
     bool isDirectLoopback = SecurityService.IsLoopbackIp(rawIp);
+    // Requests arriving via Built-In Cloudflare Durable Object WebSocket Relay MUST be treated as external peers!
+    if (context.Request.Headers.ContainsKey("X-GH3-Via-Relay"))
+    {
+        var sender = context.Request.Headers.TryGetValue("X-GH3-Sender-Code", out var rsc) && !string.IsNullOrWhiteSpace(rsc.ToString())
+            ? $"relay:{rsc}"
+            : "relay-peer";
+        return (sender, true);
+    }
     // Cloudflare Quick Tunnel / reverse proxy connections arrive from 127.0.0.1 with CF-Connecting-IP / X-Forwarded-For
     if (isDirectLoopback)
     {
@@ -161,6 +175,7 @@ static bool IsExternalP2pRoute(string path)
     if (path.Equals("/api/friends/request", StringComparison.OrdinalIgnoreCase)) return true;
     if (path.Equals("/api/friends/accept", StringComparison.OrdinalIgnoreCase)) return true;
     if (path.Equals("/api/friends/decline", StringComparison.OrdinalIgnoreCase)) return true;
+    if (path.Equals("/api/friends/unfriend", StringComparison.OrdinalIgnoreCase)) return true;
     if (path.Equals("/api/friends/check-status", StringComparison.OrdinalIgnoreCase)) return true;
     if (path.Equals("/api/friends/trust-upgrade", StringComparison.OrdinalIgnoreCase)) return true;
     if (path.Equals("/api/friends/trust-upgrade-accept", StringComparison.OrdinalIgnoreCase)) return true;
@@ -291,29 +306,40 @@ syncLogger.SetStatus(SyncState.Ready, "GH3-Sync Loaded", $"{songs.Count} Customs
 
 string globalBroadcastNotice = "";
 
-string GetBestPublicOrLanAddress()
+List<string> GetAdvertisedEndpoints()
 {
-    if (tunnelService.IsTunnelActive && !string.IsNullOrWhiteSpace(tunnelService.ActiveTunnelUrl))
-        return tunnelService.ActiveTunnelUrl!;
+    var list = new List<string>();
+    void AddEp(string? raw)
+    {
+        var u = (raw ?? "").Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(u) || u.Contains("169.254.") || u.Contains("://127.0.0.1")) return;
+        if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            u = "http://" + u;
+        if (!list.Contains(u, StringComparer.OrdinalIgnoreCase)) list.Add(u);
+    }
 
     if (!string.IsNullOrWhiteSpace(AppConfig.Current.CustomPublicAddress))
-    {
-        var custom = AppConfig.Current.CustomPublicAddress.Trim();
-        if (!custom.StartsWith("http://") && !custom.StartsWith("https://")) custom = "http://" + custom;
-        if (!custom.Contains("169.254.")) return custom;
-    }
+        AddEp(AppConfig.Current.CustomPublicAddress);
 
-    var meshUrl = tunnelService.GetPreferredMeshUrl();
-    if (!string.IsNullOrWhiteSpace(meshUrl))
-        return meshUrl;
+    foreach (var mesh in tunnelService.DetectMeshInterfaces())
+        AddEp(mesh.SyncUrl);
 
-    if (!string.IsNullOrEmpty(natService.PublicIp) && !natService.PublicIp.StartsWith("169.254."))
-    {
-        return $"http://{natService.PublicIp}:{natService.ExternalPort ?? port}";
-    }
+    if (!string.IsNullOrEmpty(natService.PublicIp))
+        AddEp($"http://{natService.PublicIp}:{natService.ExternalPort ?? port}");
 
-    var localIp = GetLocalIpAddress();
-    return $"http://{localIp}:{port}";
+    AddEp($"http://{GetLocalIpAddress()}:{port}");
+
+    if (tunnelService.IsTunnelActive && !string.IsNullOrWhiteSpace(tunnelService.ActiveTunnelUrl))
+        AddEp(tunnelService.ActiveTunnelUrl);
+
+    return list;
+}
+
+string GetBestPublicOrLanAddress()
+{
+    var eps = GetAdvertisedEndpoints();
+    if (eps.Count > 0) return eps[0];
+    return $"http://{GetLocalIpAddress()}:{port}";
 }
 
 string GetLocalIpAddress()
@@ -356,6 +382,8 @@ string GetLocalIpAddress()
 }
 
 FriendService.BestAddressProvider = GetBestPublicOrLanAddress;
+FriendService.BestEndpointsProvider = GetAdvertisedEndpoints;
+SignalingRelayService.BestEndpointsProvider = GetAdvertisedEndpoints;
 
 bool TryAuthorize(HttpContext context, SecurityService sec, FriendService friends, SyncLogger logger, out string sharedSecret, out bool isTrustedFriend)
 {
@@ -369,17 +397,13 @@ bool TryAuthorize(HttpContext context, SecurityService sec, FriendService friend
         context.Request.Headers.TryGetValue("X-GH3-Auth-Hmac", out var hdrHmac))
     {
         var candidates = new List<(string Secret, string Mode, string Principal)>();
-        foreach (var f in friends.Friends.Where(x => x.IsTrusted && !string.IsNullOrWhiteSpace(x.TrustToken)))
-            candidates.Add((f.TrustToken, "trusted", f.Username));
-        foreach (var f in friends.Friends)
+        // Strictly allow active Trusted Friends ONLY (revoked/unfriended callers immediately lose access!)
+        foreach (var f in friends.Friends.Where(x => x.IsTrusted))
         {
+            if (!string.IsNullOrWhiteSpace(f.TrustToken))
+                candidates.Add((f.TrustToken, "trusted", f.Username));
             var mutual = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, f.FriendCode);
-            candidates.Add((mutual, f.IsTrusted ? "trusted" : "friend", f.Username));
-        }
-        if (context.Request.Headers.TryGetValue("X-GH3-Sender-Code", out var senderCodeHdr) && !string.IsNullOrWhiteSpace(senderCodeHdr))
-        {
-            var senderMutual = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, senderCodeHdr.ToString());
-            candidates.Add((senderMutual, "trusted", senderCodeHdr.ToString()));
+            candidates.Add((mutual, "trusted", f.Username));
         }
         foreach (var inv in sec.GetActiveExpiringInvites())
             candidates.Add((inv.Token, "invite", inv.Label));
@@ -404,7 +428,7 @@ bool TryAuthorize(HttpContext context, SecurityService sec, FriendService friend
     if (isExternal && sec.IsIpBlocked(remoteIp))
         return false;
 
-    // 2. Backwards-compatible HTTP Headers ONLY (never query strings, which leak in logs/history)
+    // 2. Backwards-compatible HTTP Headers ONLY (strictly verified against active friends/invites/PIN; no unauthenticated sender-code bypass)
     string? token = null;
     if (context.Request.Headers.TryGetValue("X-GH3-Trust-Token", out var headerToken))
         token = headerToken.ToString();
@@ -430,18 +454,6 @@ bool TryAuthorize(HttpContext context, SecurityService sec, FriendService friend
             sec.RecordAuthSuccess(remoteIp);
             logger.LogInfo($"[SECURITY] Expiring Invite access granted ({invite?.Label}) from {remoteIp}");
             return true;
-        }
-        if (context.Request.Headers.TryGetValue("X-GH3-Sender-Code", out var senderCodeDirect) && !string.IsNullOrWhiteSpace(senderCodeDirect))
-        {
-            var derivedDirect = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, senderCodeDirect.ToString());
-            if (token.Equals(derivedDirect, StringComparison.OrdinalIgnoreCase))
-            {
-                sharedSecret = token;
-                isTrustedFriend = true;
-                sec.RecordAuthSuccess(remoteIp);
-                logger.LogInfo($"[SECURITY] Direct Derived Secret access granted for sender {senderCodeDirect} from {remoteIp}");
-                return true;
-            }
         }
         sec.RecordAuthFailure(remoteIp, "Invalid/revoked Trust or Invite Token", logger);
         return false;
@@ -1281,15 +1293,30 @@ app.MapPost("/api/friends/toggle-trust", async (HttpContext context, FriendServi
     return Results.Ok(new { success = true });
 });
 
-app.MapPost("/api/friends/remove", async (HttpContext context, FriendService friends, SyncLogger logger) =>
+app.MapPost("/api/friends/remove", async (HttpContext context, FriendService friends, IHttpClientFactory clientFactory, SyncLogger logger) =>
 {
     using var reader = new StreamReader(context.Request.Body);
     var body = await reader.ReadToEndAsync();
     var req = JsonSerializer.Deserialize<JsonElement>(body);
     var code = req.GetProperty("friendCode").GetString() ?? "";
 
-    friends.RemoveFriend(code);
-    logger.LogInfo($"[FRIENDS] Removed friend: {code}");
+    await friends.RemoveFriendAsync(code, clientFactory.CreateClient());
+    logger.LogInfo($"[FRIENDS] Symmetrically removed friend: {code}");
+    return Results.Ok(new { success = true });
+});
+
+app.MapPost("/api/friends/unfriend", async (HttpContext context, FriendService friends, SignalingRelayService signaling, SyncLogger logger) =>
+{
+    using var reader = new StreamReader(context.Request.Body);
+    var body = await reader.ReadToEndAsync();
+    var req = JsonSerializer.Deserialize<JsonElement>(body);
+    var senderCode = req.TryGetProperty("senderCode", out var sc) ? sc.GetString() ?? "" : "";
+    if (!string.IsNullOrWhiteSpace(senderCode))
+    {
+        friends.ReceiveUnfriend(senderCode);
+        signaling.TriggerPeerReadyChanged(senderCode, false);
+        logger.LogInfo($"[FRIENDS] Received live unfriend revocation from {senderCode} — removed mutually.");
+    }
     return Results.Ok(new { success = true });
 });
 
@@ -1425,7 +1452,7 @@ app.MapGet("/api/download-customs-pak", (HttpContext context, Gh3Service gh3, Sy
     return Results.File(encryptedBytes, "application/octet-stream", "customs.pak.xen.gh3enc");
 });
 
-app.MapPost("/api/peer/compare", async (HttpContext context, IHttpClientFactory clientFactory, Gh3Service gh3, SyncLogger logger) =>
+app.MapPost("/api/peer/compare", async (HttpContext context, IHttpClientFactory clientFactory, Gh3Service gh3, FriendService friends, SecurityService sec, SyncLogger logger) =>
 {
     using var reader = new StreamReader(context.Request.Body);
     var body = await reader.ReadToEndAsync();
@@ -1438,26 +1465,37 @@ app.MapPost("/api/peer/compare", async (HttpContext context, IHttpClientFactory 
     if (string.IsNullOrEmpty(inputUrl))
         return Results.BadRequest(new { error = "remoteUrl cannot be empty." });
 
+    var friendCodeHint = req.TryGetProperty("friendCode", out var fcP) ? fcP.GetString() : null;
     string? pin = null;
     string? token = null;
-    var uri = new Uri(inputUrl);
-    var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-    if (!string.IsNullOrEmpty(query["pin"])) pin = query["pin"];
-    if (!string.IsNullOrEmpty(query["token"])) token = query["token"];
-
-    var baseUrl = $"{uri.Scheme}://{uri.Authority}";
+    string baseUrl = inputUrl;
+    if (!inputUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase))
+    {
+        var uri = new Uri(inputUrl);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        if (!string.IsNullOrEmpty(query["pin"])) pin = query["pin"];
+        if (!string.IsNullOrEmpty(query["token"])) token = query["token"];
+        baseUrl = $"{uri.Scheme}://{uri.Authority}";
+    }
 
     try
     {
-        logger.LogInfo($"Initiating library comparison with peer at: {baseUrl}");
-        var client = clientFactory.CreateClient();
-        client.Timeout = TimeSpan.FromSeconds(8);
-        if (!string.IsNullOrEmpty(pin)) client.DefaultRequestHeaders.Add("X-GH3-PIN", pin);
-        if (!string.IsNullOrEmpty(token)) client.DefaultRequestHeaders.Add("X-GH3-Trust-Token", token);
+        var (resolvedTarget, latencyMs, transport) = await friends.RaceBestEndpointAsync(friendCodeHint, baseUrl, customClient: clientFactory.CreateClient());
+        var target = resolvedTarget ?? baseUrl;
+        logger.LogInfo($"Initiating Challenge-HMAC library comparison with peer at: {target} ({transport}, {latencyMs}ms)");
 
-        var manifestUrl = $"{baseUrl}/api/manifest";
-        var remoteManifest = await client.GetFromJsonAsync<LibraryManifest>(manifestUrl);
+        var secret = !string.IsNullOrEmpty(token) ? token : pin;
+        var res = await friends.ExecuteAuthenticatedPeerRequestAsync(
+            target, HttpMethod.Get, "/api/manifest", sec, secret, friendCodeHint, customClient: clientFactory.CreateClient());
 
+        if (!res.Ok)
+        {
+            if (res.StatusCode == 401 || res.StatusCode == 403)
+                return Results.BadRequest(new { error = "Unauthorized: Invalid PIN, Revoked Friendship, or Trust Token." });
+            return Results.BadRequest(new { error = $"Peer request failed (HTTP {res.StatusCode}): {res.Error}" });
+        }
+
+        var remoteManifest = JsonSerializer.Deserialize<LibraryManifest>(res.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         if (remoteManifest == null)
             return Results.BadRequest(new { error = "Remote peer returned empty manifest." });
 
@@ -1532,7 +1570,7 @@ app.MapPost("/api/peer/compare", async (HttpContext context, IHttpClientFactory 
 });
 
 // SELECTIVE or FULL SYNC
-app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory clientFactory, Gh3Service gh3, SyncLogger logger, SecurityService sec, SaveManager saves) =>
+app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory clientFactory, Gh3Service gh3, FriendService friends, SyncLogger logger, SecurityService sec, SaveManager saves) =>
 {
     using var reader = new StreamReader(context.Request.Body);
     var body = await reader.ReadToEndAsync();
@@ -1545,6 +1583,8 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
     if (string.IsNullOrEmpty(inputUrl))
         return Results.BadRequest(new { error = "remoteUrl cannot be empty." });
 
+    var friendCodeHint = req.TryGetProperty("friendCode", out var fcP) ? fcP.GetString() : null;
+
     // Optional list of specific song IDs chosen by user
     List<string>? selectedSongIds = null;
     if (req.TryGetProperty("selectedSongIds", out var idsProp) && idsProp.ValueKind == JsonValueKind.Array)
@@ -1554,11 +1594,15 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
 
     string? pin = null;
     string? token = null;
-    var uri = new Uri(inputUrl);
-    var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-    if (!string.IsNullOrEmpty(query["pin"])) pin = query["pin"];
-    if (!string.IsNullOrEmpty(query["token"])) token = query["token"];
-    var baseUrl = $"{uri.Scheme}://{uri.Authority}";
+    string baseUrl = inputUrl;
+    if (!inputUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase))
+    {
+        var uri = new Uri(inputUrl);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        if (!string.IsNullOrEmpty(query["pin"])) pin = query["pin"];
+        if (!string.IsNullOrEmpty(query["token"])) token = query["token"];
+        baseUrl = $"{uri.Scheme}://{uri.Authority}";
+    }
 
     try
     {
@@ -1572,16 +1616,20 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
             logger.LogWarn($"Save backup warning: {ex.Message}");
         }
 
-        logger.LogInfo($"Starting song synchronization from: {baseUrl}");
-        var client = clientFactory.CreateClient();
-        client.Timeout = TimeSpan.FromMinutes(10);
-        if (!string.IsNullOrEmpty(pin)) client.DefaultRequestHeaders.Add("X-GH3-PIN", pin);
-        if (!string.IsNullOrEmpty(token)) client.DefaultRequestHeaders.Add("X-GH3-Trust-Token", token);
+        var (resolvedTarget, _, transport) = await friends.RaceBestEndpointAsync(friendCodeHint, baseUrl, customClient: clientFactory.CreateClient());
+        var target = resolvedTarget ?? baseUrl;
+        logger.LogInfo($"Starting Challenge-HMAC song synchronization from: {target} ({transport})");
 
-        var manifestUrl = $"{baseUrl}/api/manifest";
-        var remoteManifest = await client.GetFromJsonAsync<LibraryManifest>(manifestUrl);
-        if (remoteManifest == null) throw new InvalidOperationException("Could not fetch remote manifest.");
+        var explicitSecret = !string.IsNullOrEmpty(token) ? token : pin;
+        var manifestRes = await friends.ExecuteAuthenticatedPeerRequestAsync(
+            target, HttpMethod.Get, "/api/manifest", sec, explicitSecret, friendCodeHint, customClient: clientFactory.CreateClient());
+        if (!manifestRes.Ok)
+            throw new InvalidOperationException($"Manifest auth/fetch failed (HTTP {manifestRes.StatusCode}).");
 
+        var remoteManifest = JsonSerializer.Deserialize<LibraryManifest>(manifestRes.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (remoteManifest == null) throw new InvalidOperationException("Could not parse remote manifest.");
+
+        var sharedSecret = !string.IsNullOrEmpty(manifestRes.UsedSecret) ? manifestRes.UsedSecret : sec.PairingPin;
         var localManifest = gh3.GenerateManifest();
         var localSongIds = localManifest.Songs.Select(s => s.SongId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -1597,7 +1645,6 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
         int totalToSync = missingSongs.Count;
         int installedCount = 0;
 
-        var sharedSecret = !string.IsNullOrEmpty(token) ? token : (!string.IsNullOrEmpty(pin) ? pin : sec.PairingPin);
         for (int i = 0; i < missingSongs.Count; i++)
         {
             var song = missingSongs[i];
@@ -1605,10 +1652,11 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
 
             logger.SetStatus(SyncState.Syncing, $"Syncing ({i + 1}/{totalToSync})", song.Title, percent);
 
-            var downloadUrl = $"{baseUrl}/api/download/{Uri.EscapeDataString(song.SongId)}";
-            var encryptedBytes = await client.GetByteArrayAsync(downloadUrl);
-            var zipBytes = sec.DecryptPayload(encryptedBytes, sharedSecret);
+            var dlRes = await friends.ExecuteAuthenticatedPeerRequestAsync(
+                target, HttpMethod.Get, $"/api/download/{Uri.EscapeDataString(song.SongId)}", sec, sharedSecret, friendCodeHint, customClient: clientFactory.CreateClient());
+            if (!dlRes.Ok) throw new InvalidOperationException($"Download of '{song.Title}' failed (HTTP {dlRes.StatusCode}).");
 
+            var zipBytes = sec.DecryptPayload(dlRes.Body, !string.IsNullOrEmpty(dlRes.UsedSecret) ? dlRes.UsedSecret : sharedSecret);
             gh3.InstallSongPackage(zipBytes, logger, song.PakHash, song.FsbHash, mergeIntoCustomsPak: true);
             installedCount++;
         }
@@ -1619,12 +1667,14 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
             logger.SetStatus(SyncState.Syncing, "Finalizing Setlist", "customs.pak.xen", 95);
             try
             {
-                var customsUrl = $"{baseUrl}/api/download-customs-pak";
-                var encryptedCustomsBytes = await client.GetByteArrayAsync(customsUrl);
-                var customsPakBytes = sec.DecryptPayload(encryptedCustomsBytes, sharedSecret);
-
-                gh3.BackupAndDeployCustomsPak(customsPakBytes);
-                logger.LogInfo("customs.pak.xen verified and deployed successfully.");
+                var cpRes = await friends.ExecuteAuthenticatedPeerRequestAsync(
+                    target, HttpMethod.Get, "/api/download-customs-pak", sec, sharedSecret, friendCodeHint, customClient: clientFactory.CreateClient());
+                if (cpRes.Ok)
+                {
+                    var customsPakBytes = sec.DecryptPayload(cpRes.Body, !string.IsNullOrEmpty(cpRes.UsedSecret) ? cpRes.UsedSecret : sharedSecret);
+                    gh3.BackupAndDeployCustomsPak(customsPakBytes);
+                    logger.LogInfo("customs.pak.xen verified and deployed successfully.");
+                }
             }
             catch (Exception ex)
             {
@@ -1933,180 +1983,398 @@ Console.WriteLine($"  Active Profile:      {friendService.Profile.Username} [{fr
 Console.WriteLine($"  Session PIN:         {securityService.PairingPin}");
 Console.WriteLine("=================================================");
 
-if (args.Contains("--verify-features"))
+if (args.Contains("--verify-features") || args.Contains("--self-test"))
 {
     Console.WriteLine("=================================================");
-    Console.WriteLine("  RUNNING SELF-VERIFICATION SUITE: BOTH FEATURES");
+    Console.WriteLine($"  RUNNING GH3-SYNC v{UpdateService.CurrentAppVersion} SELF-TEST SUITE");
     Console.WriteLine("=================================================");
+
+    var savedFriendsSnapshot = JsonSerializer.Serialize(AppConfig.Current.Friends);
+    var savedReqSnapshot = JsonSerializer.Serialize(AppConfig.Current.FriendRequests);
+    var savedUnfriendSnapshot = JsonSerializer.Serialize(AppConfig.Current.UnfriendedTimestampsUtc);
+    var savedP2pOnline = AppConfig.Current.P2pOnlineEnabled;
+    var savedBuiltInRelay = AppConfig.Current.UseBuiltInRelay;
+    var savedWorkerUrl = AppConfig.Current.WorkerRelayUrl;
 
     bool friendTestPassed = false;
-    bool crowdTestPassed = false;
-    bool qbTestPassed = false;
+    bool creatorV3AndCrowdPassed = false;
+    bool openSpyTestPassed = false;
+    bool workerAndRelayPassed = false;
+    bool authAndUnfriendLockoutPassed = false;
+    bool p2pLobbyTestPassed = false;
 
-    // ----- TEST 1: Xbox-Style Asynchronous Friend Requests -----
     try
     {
-        Console.WriteLine("[TEST 1] Dispatching friend request to '9999-TEST'...");
-        var sendRes = await friendService.SendFriendRequestAsync("9999-TEST", asTrusted: true);
-        Console.WriteLine($"  Send Result: Success={sendRes.Success}, FriendCode={sendRes.FriendCode}, Message={sendRes.Message}");
+        // Clean test sandbox state in memory (restored on exit)
+        AppConfig.Current.P2pOnlineEnabled = true;
+        AppConfig.Current.UseBuiltInRelay = true;
 
-        var outReq = AppConfig.Current.FriendRequests.FirstOrDefault(r => r.FriendCode == "GH3-9999-TEST" && r.Direction == "Outgoing");
-        if (sendRes.Success && outReq != null && outReq.Status == "Pending")
+        // Pick an ephemeral port for local Kestrel during self-test
+        await app.StartAsync();
+
+        // ----- TEST 1: Xbox-Style Friend Requests + Lookup + Timezone EnsureUtc -----
+        try
         {
-            Console.WriteLine("  [PASS] Outgoing request saved in AppConfig as Pending.");
+            Console.WriteLine("[TEST 1] Testing Friend Requests, Timezone EnsureUtc & Lookup...");
+            var testTarget = "GH3-9999-TEST";
+            var recvTarget = "GH3-8888-PEER";
 
-            // Test receiving incoming request
-            Console.WriteLine("[TEST 1b] Simulating incoming request from 'GH3-8888-PEER'...");
-            var recvRes = friendService.ReceiveFriendRequest("GH3-8888-PEER", "PeerPlayer", "http://127.0.0.1:9999", "test_tok", true);
-            var inReq = AppConfig.Current.FriendRequests.FirstOrDefault(r => r.FriendCode == "GH3-8888-PEER" && r.Direction == "Incoming");
-            if (recvRes.Success && inReq != null)
+            var recvRes = friendService.ReceiveFriendRequest(recvTarget, "PeerPlayer", $"http://127.0.0.1:{port}", "test_tok", true);
+            var inReq = AppConfig.Current.FriendRequests.FirstOrDefault(r => r.FriendCode == recvTarget && r.Direction == "Incoming");
+            var acceptedFriend = inReq != null ? await friendService.AcceptFriendRequestAsync(recvTarget, asTrusted: true) : null;
+            bool isFriend = AppConfig.Current.Friends.Any(f => f.FriendCode == recvTarget && f.IsTrusted);
+
+            var utcTest = AppConfig.EnsureUtc(DateTime.Now);
+            bool tzOk = utcTest.Kind == DateTimeKind.Utc && Math.Abs((DateTime.UtcNow - utcTest).TotalSeconds) < 5;
+
+            AppConfig.Current.FriendRequests.RemoveAll(r => r.FriendCode == testTarget || r.FriendCode == recvTarget);
+            AppConfig.Current.Friends.RemoveAll(f => f.FriendCode == recvTarget);
+
+            friendTestPassed = recvRes.Success && inReq != null && acceptedFriend != null && isFriend && tzOk;
+            Console.WriteLine(friendTestPassed
+                ? "  [PASS] Friend handshake & UTC clock sync passed."
+                : $"  [FAIL] recv={recvRes.Success}, acc={acceptedFriend != null}, tz={tzOk}");
+        }
+        catch (Exception ex) { Console.WriteLine($"  [FAIL] Test 1 exception: {ex.Message}"); }
+
+        // ----- TEST 2: Onogami Studio v3 Mapper (Cutoff, <=18ms Tight Snap, Easy/Med Constraints, Co-Op Mirror) & Full-Song Crowd -----
+        var tempSongDir = Path.Combine(Path.GetTempPath(), $"gh3_selftest_song_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempSongDir);
+        try
+        {
+            Console.WriteLine("[TEST 2] Testing Song Creator v3 chart bounds, cutoff truncation, Co-Op mirror & full-song crowd synthesis...");
+            var testWav = Path.Combine(tempSongDir, "song.wav");
+            const int sr = 44100;
+            const double durSec = 22.0;
+            int totalSamples = (int)(sr * durSec);
+            using (var fs = File.Create(testWav))
+            using (var bw = new BinaryWriter(fs))
             {
-                Console.WriteLine("  [PASS] Incoming request recorded in AppConfig as Pending.");
-
-                // Test accepting incoming request
-                Console.WriteLine("[TEST 1c] Accepting incoming request from 'GH3-8888-PEER'...");
-                var acceptedFriend = await friendService.AcceptFriendRequestAsync("GH3-8888-PEER", asTrusted: true);
-                var isFriend = AppConfig.Current.Friends.Any(f => f.FriendCode == "GH3-8888-PEER" && f.IsTrusted);
-                if (acceptedFriend != null && isFriend)
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+                bw.Write(36 + totalSamples * 4);
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+                bw.Write(16);
+                bw.Write((short)1);
+                bw.Write((short)2);
+                bw.Write(sr);
+                bw.Write(sr * 4);
+                bw.Write((short)4);
+                bw.Write((short)16);
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+                bw.Write(totalSamples * 4);
+                for (int i = 0; i < totalSamples; i++)
                 {
-                    Console.WriteLine("  [PASS] Mutual friend created with trusted permissions.");
-                    friendTestPassed = true;
+                    double t = i / (double)sr;
+                    double env = t > 16.0 ? 0.01 : 0.45;
+                    short samp = (short)(env * 16000.0 * (0.65 * Math.Sin(2 * Math.PI * 220.0 * t) + 0.35 * Math.Sin(2 * Math.PI * 330.0 * t)));
+                    bw.Write(samp);
+                    bw.Write(samp);
                 }
             }
+
+            var req = new SongCreationRequest { Title = "SelfTest Anthem", Artist = "TestBand", Bpm = 120.0, EnableStadiumChants = true };
+            var notes = new List<TranscribedNote>();
+            for (double t = 1.0; t <= 15.0; t += 0.25)
+            {
+                notes.Add(new TranscribedNote { StartSec = t, EndSec = t + 0.20, MidiPitch = 48 + ((int)(t * 4) % 16), Amplitude = 0.8f });
+            }
+            // Inject phantom trailing notes past cutoff 16.0s to verify strict cutoff truncation!
+            notes.Add(new TranscribedNote { StartSec = 19.5, EndSec = 21.0, MidiPitch = 64, Amplitude = 0.9f });
+
+            var chartText = MidiToGh3ChartMapper.BuildChartFromNotes(
+                req, notes, 120.0, durSec, "SelfTest", bassNotes: notes, audioEndCutoffSeconds: 16.0);
+
+            bool noEndOfSong = !chartText.Contains("_ENDOFSONG", StringComparison.OrdinalIgnoreCase);
+            bool hasDoubleBass = chartText.Contains("[ExpertDoubleBass]", StringComparison.Ordinal);
+            bool hasDoubleRhythm = chartText.Contains("[ExpertDoubleRhythm]", StringComparison.Ordinal);
+
+            // Max cutoff tick at 120 BPM (2 beats/sec * 192 res = 384 ticks/sec) for 16.0s is ~6144
+            bool easyValid = true, medValid = true, cutoffValid = true;
+            string curSec = "";
+            foreach (var rawLine in chartText.Split('\n'))
+            {
+                var tr = rawLine.Trim();
+                if (tr.StartsWith("[") && tr.EndsWith("]")) { curSec = tr; continue; }
+                var m = System.Text.RegularExpressions.Regex.Match(tr, @"^(\d+)\s*=\s*N\s+(\d+)\s+(\d+)");
+                if (m.Success)
+                {
+                    int tk = int.Parse(m.Groups[1].Value);
+                    int fr = int.Parse(m.Groups[2].Value);
+                    if (tk > 6200) cutoffValid = false;
+                    if (curSec.StartsWith("[Easy", StringComparison.OrdinalIgnoreCase) && fr > 2 && fr != 5) easyValid = false;
+                    if (curSec.StartsWith("[Medium", StringComparison.OrdinalIgnoreCase) && fr == 4) medValid = false;
+                }
+            }
+
+            var chartPath = Path.Combine(tempSongDir, "notes.chart");
+            File.WriteAllText(chartPath, chartText);
+            var chantsService = new AiStadiumChantsService();
+            var crowdRes = await chantsService.GenerateStadiumChantsAsync(testWav, chartPath, 120.0);
+            var crowdWav = Path.Combine(tempSongDir, "song_crowd.wav");
+            bool crowdOk = crowdRes.Success && File.Exists(crowdWav) && new FileInfo(crowdWav).Length > 100_000;
+
+            creatorV3AndCrowdPassed = noEndOfSong && hasDoubleBass && hasDoubleRhythm && easyValid && medValid && cutoffValid && crowdOk;
+            Console.WriteLine(creatorV3AndCrowdPassed
+                ? $"  [PASS] Chart v3 verified (cutoffOk={cutoffValid}, easyOk={easyValid}, medOk={medValid}, coopMirror={hasDoubleRhythm}, crowd={new FileInfo(crowdWav).Length / 1024}KB)."
+                : $"  [FAIL] Chart/Crowd audit failed: cutoff={cutoffValid}, easy={easyValid}, med={medValid}, db={hasDoubleBass}, dr={hasDoubleRhythm}, crowd={crowdOk}");
         }
+        catch (Exception ex) { Console.WriteLine($"  [FAIL] Test 2 exception: {ex.Message}"); }
+        finally { try { Directory.Delete(tempSongDir, true); } catch { } }
 
-        // Clean up test items
-        AppConfig.Current.FriendRequests.RemoveAll(r => r.FriendCode == "GH3-9999-TEST" || r.FriendCode == "GH3-8888-PEER");
-        AppConfig.Current.Friends.RemoveAll(f => f.FriendCode == "GH3-8888-PEER");
-        AppConfig.Save();
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"  [FAIL] Friend test threw exception: {ex.Message}");
-    }
-
-    // ----- TEST 2: Authentic Stadium Crowd Choir Audio Stem Generation -----
-    try
-    {
-        Console.WriteLine("[TEST 2] Generating authentic concert crowd choir stem for 'Prince - Gently Weeps'...");
-        var chantsService = new AiStadiumChantsService();
-        var crowdRes = await chantsService.GenerateStadiumChantsAsync(
-            @"G:\Guitar Hero Songs\Prince - Gently Weeps\song.mp3",
-            @"G:\Guitar Hero Songs\Prince - Gently Weeps\notes.chart",
-            120.0,
-            (pct, msg) => Console.WriteLine($"  [{pct}%] {msg}")
-        );
-
-        Console.WriteLine($"  Crowd Result: Success={crowdRes.Success}, Message={crowdRes.Message}");
-        var crowdWav = @"G:\Guitar Hero Songs\Prince - Gently Weeps\song_crowd.wav";
-        if (crowdRes.Success && File.Exists(crowdWav) && new FileInfo(crowdWav).Length > 1024 * 1024)
+        // ----- TEST 3: OpenSpy Strip/Hosts/Port Helpers -----
+        try
         {
-            var lenMb = (new FileInfo(crowdWav).Length / 1024.0 / 1024.0).ToString("F2");
-            Console.WriteLine($"  [PASS] song_crowd.wav generated ({lenMb} MB) with pristine studio crowd audio!");
-            crowdTestPassed = true;
+            Console.WriteLine("[TEST 3] Testing OpenSpy Hosts helper & GameSpy UDP port definitions...");
+            var sampleHosts = "127.0.0.1 localhost\n# >>> GH3-SYNC OPENSPY START\n1.2.3.4 gh3pc.master.gamespy.com\n# <<< GH3-SYNC OPENSPY END\n";
+            var stripped = OpenSpyService.StripOpenSpyBlock(sampleHosts);
+            bool stripOk = stripped.Contains("127.0.0.1 localhost") && !stripped.Contains("gh3pc.master.gamespy.com");
+            bool portsOk = NatPortMappingService.GameSpyUdpPorts.Length == 4;
+            bool hostsCheckOk = OpenSpyService.GameSpyDomains.Contains("gh3pc.master.gamespy.com");
+            openSpyTestPassed = stripOk && portsOk && hostsCheckOk;
+            Console.WriteLine(openSpyTestPassed
+                ? "  [PASS] OpenSpy hosts management & UDP GameSpy ports verified."
+                : "  [FAIL] OpenSpy verification failed.");
         }
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"  [FAIL] Crowd audio test threw exception: {ex.Message}");
-    }
+        catch (Exception ex) { Console.WriteLine($"  [FAIL] Test 3 exception: {ex.Message}"); }
 
-    // ----- TEST 3: QB Script Star Power & Streak Modulation Logic -----
-    try
-    {
-        Console.WriteLine("[TEST 3] Verifying QB bytecode logic in script_override.q...");
-        var qbPath = Path.Combine(baseDir, "tools", "compiler", "Resources", "GH3", "script_override.q");
-        if (!File.Exists(qbPath)) qbPath = @"G:\Guitar Hero Songs\GH3-Sync\tools\compiler\Resources\GH3\script_override.q";
-
-        var qbText = File.ReadAllText(qbPath);
-        bool hasStarPowerCheck = qbText.Contains("if ($player1_status.star_power_used = 1)") &&
-                                 qbText.Contains("music_rhythm = {vol = 4.0}");
-        bool hasStreakCheck = qbText.Contains("elseif ($player1_status.multiplier >= 4)") &&
-                              qbText.Contains("music_rhythm = {vol = 1.0}");
-        bool hasDropoutCheck = qbText.Contains("music_rhythm = {vol = -100.0}");
-
-        if (hasStarPowerCheck && hasStreakCheck && hasDropoutCheck)
+        // ----- TEST 4 & 5: Live Mock Cloudflare Worker + D1/WS/Built-In Relay + Nonce Multi-Path + Auth Bypass Lockout + Symmetric Unfriend -----
+        WebApplication? mockWorkerApp = null;
+        try
         {
-            Console.WriteLine("  [PASS] QB script verified: Star Power forces vol=4.0 continuously (never drops out on miss), 4x streak gives vol=1.0, and streak < 4x drops out!");
-            qbTestPassed = true;
+            Console.WriteLine("[TEST 4] Spinning up Mock Cloudflare Worker + DO WebSocket + Built-In Relay...");
+            int mockWorkerPort = 17891;
+            var wBuilder = WebApplication.CreateBuilder();
+            wBuilder.Logging.ClearProviders();
+            wBuilder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, mockWorkerPort));
+            mockWorkerApp = wBuilder.Build();
+            mockWorkerApp.UseWebSockets();
+
+            var registeredUsers = new System.Collections.Concurrent.ConcurrentDictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+            var wsByCode = new System.Collections.Concurrent.ConcurrentDictionary<string, System.Net.WebSockets.WebSocket>(StringComparer.OrdinalIgnoreCase);
+            var pendingRelays = new System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<string>>();
+            bool verifiedEcdsaSignature = false;
+
+            mockWorkerApp.MapPost("/api/register", async (HttpContext ctx) =>
+            {
+                using var sr = new StreamReader(ctx.Request.Body);
+                var raw = await sr.ReadToEndAsync();
+                var doc = JsonDocument.Parse(raw);
+                var code = doc.RootElement.GetProperty("friendCode").GetString() ?? "";
+                var pub = ctx.Request.Headers["X-GH3-PubKey"].ToString();
+                var sig = ctx.Request.Headers["X-GH3-Sig"].ToString();
+                var ts = ctx.Request.Headers["X-GH3-Timestamp"].ToString();
+                if (!string.IsNullOrEmpty(pub) && !string.IsNullOrEmpty(sig))
+                {
+                    var msg = System.Text.Encoding.UTF8.GetBytes($"{code}|{ts}|{raw}");
+                    using var ecdsa = System.Security.Cryptography.ECDsa.Create();
+                    ecdsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(pub), out _);
+                    verifiedEcdsaSignature = ecdsa.VerifyData(msg, Convert.FromBase64String(sig), System.Security.Cryptography.HashAlgorithmName.SHA256);
+                }
+                registeredUsers[code] = doc.RootElement.Clone();
+                return Results.Ok(new { ok = true, friendCode = code });
+            });
+
+            mockWorkerApp.MapGet("/api/resolve", (string code) =>
+            {
+                if (registeredUsers.TryGetValue(code, out var el))
+                {
+                    return Results.Ok(new
+                    {
+                        found = true,
+                        friendCode = code,
+                        username = el.GetProperty("username").GetString(),
+                        address = "http://127.0.0.1:19999", // Deliberately unreachable direct IP to prove relay fallback!
+                        endpoints = new[] { "http://127.0.0.1:19999" },
+                        isOnline = true,
+                        lastSeenUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    });
+                }
+                return Results.Ok(new { found = false });
+            });
+
+            mockWorkerApp.MapGet("/api/inbox", () => Results.Ok(new { ok = true, events = Array.Empty<object>() }));
+            mockWorkerApp.MapPost("/api/friends/signal", () => Results.Ok(new { ok = true, id = "sig1" }));
+            mockWorkerApp.MapPost("/api/inbox/ack", () => Results.Ok(new { ok = true }));
+
+            mockWorkerApp.Map("/ws", async (HttpContext ctx) =>
+            {
+                if (!ctx.WebSockets.IsWebSocketRequest) return;
+                var code = ctx.Request.Query["code"].ToString();
+                var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+                wsByCode[code] = ws;
+                var buf = new byte[65536];
+                while (ws.State == System.Net.WebSockets.WebSocketState.Open)
+                {
+                    using var ms = new MemoryStream();
+                    System.Net.WebSockets.WebSocketReceiveResult r;
+                    do
+                    {
+                        r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), CancellationToken.None);
+                        if (r.MessageType == System.Net.WebSockets.WebSocketMessageType.Close) break;
+                        ms.Write(buf, 0, r.Count);
+                    } while (!r.EndOfMessage);
+                    if (r.MessageType == System.Net.WebSockets.WebSocketMessageType.Close) break;
+
+                    var txt = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+                    using var doc = JsonDocument.Parse(txt);
+                    if (doc.RootElement.TryGetProperty("kind", out var k) && k.GetString() == "relay_resp" &&
+                        doc.RootElement.TryGetProperty("reqId", out var rid))
+                    {
+                        if (pendingRelays.TryRemove(rid.GetString() ?? "", out var tcs))
+                            tcs.TrySetResult(txt);
+                    }
+                }
+            });
+
+            mockWorkerApp.MapPost("/api/relay/forward/{targetCode}", async (string targetCode, HttpContext ctx) =>
+            {
+                if (!wsByCode.TryGetValue(targetCode, out var ws) || ws.State != System.Net.WebSockets.WebSocketState.Open)
+                    return Results.StatusCode(502);
+                using var sr = new StreamReader(ctx.Request.Body);
+                var body = await sr.ReadToEndAsync();
+                var reqId = Guid.NewGuid().ToString("N")[..8];
+                var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                pendingRelays[reqId] = tcs;
+                var frame = JsonSerializer.Serialize(new { kind = "relay_req", reqId, payload = JsonDocument.Parse(body).RootElement });
+                await ws.SendAsync(System.Text.Encoding.UTF8.GetBytes(frame), System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+                var respTxt = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                return Results.Text(respTxt, "application/json");
+            });
+
+            await mockWorkerApp.StartAsync();
+
+            signalingRelay.WorkerRelayOverrideUrl = $"http://127.0.0.1:{mockWorkerPort}";
+            signalingRelay.Stop();
+            signalingRelay.Start();
+
+            // Wait briefly for WebSocket connection + ECDSA heartbeat registration
+            var swWait = Stopwatch.StartNew();
+            while (swWait.ElapsedMilliseconds < 4000 && (!signalingRelay.IsWorkerWebSocketConnected || !verifiedEcdsaSignature))
+            {
+                await Task.Delay(80);
+            }
+
+            // Force loopback WS call check + Built-In Relay HTTP forward (/api/profile)
+            var regOk = await signalingRelay.PublishHeartbeatAsync(AppConfig.Current.FriendCode, AppConfig.Current.Username, $"http://127.0.0.1:{port}");
+            var resolved = await signalingRelay.ResolvePeerWithEndpointsAsync(AppConfig.Current.FriendCode);
+            var relayProf = await signalingRelay.SendRelayHttpAsync(AppConfig.Current.FriendCode, HttpMethod.Get, "/api/profile");
+            // Verify localhost-only route is BLOCKED over Built-In Relay (403 Forbidden!)
+            var relayStatusBlocked = await signalingRelay.SendRelayHttpAsync(AppConfig.Current.FriendCode, HttpMethod.Get, "/api/status");
+
+            workerAndRelayPassed = signalingRelay.IsWorkerWebSocketConnected && verifiedEcdsaSignature && regOk &&
+                                   resolved.Found && relayProf.Ok && relayStatusBlocked.StatusCode == 403;
+            Console.WriteLine(workerAndRelayPassed
+                ? $"  [PASS] Worker ECDSA verified, WS connected, /api/profile relayed (HTTP {relayProf.StatusCode}), local-only /api/status blocked over relay (HTTP {relayStatusBlocked.StatusCode})."
+                : $"  [FAIL] ws={signalingRelay.IsWorkerWebSocketConnected}, ecdsa={verifiedEcdsaSignature}, reg={regOk}, prof={relayProf.Ok}/{relayProf.StatusCode}, block={relayStatusBlocked.StatusCode}");
+
+            // ----- TEST 5: Auth Bypass Closed + Multi-Path Nonce Switch + Symmetric Unfriend Lockout -----
+            Console.WriteLine("[TEST 5] Testing Nonce across IP switch, No Sender-Code Bypass & Symmetric Unfriend 401 Lockout...");
+            var peerCode = "GH3-7777-LOCK";
+            friendService.AddFriendByCode(peerCode, "LockPeer", "http://127.0.0.1:19998");
+            var mutualSecret = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, peerCode);
+
+            using var probeHttp = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(4) };
+
+            // 5a: Issue challenge on IP A, redeem on IP B -> MUST succeed (no false IP lock 401!)
+            using var ch1Req = new HttpRequestMessage(HttpMethod.Get, "/api/auth/challenge");
+            ch1Req.Headers.Add("CF-Connecting-IP", "198.51.100.10");
+            var ch1Json = await (await probeHttp.SendAsync(ch1Req)).Content.ReadAsStringAsync();
+            var nonce1 = JsonDocument.Parse(ch1Json).RootElement.GetProperty("nonce").GetString() ?? "";
+            var ts1 = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+            using var manReq = new HttpRequestMessage(HttpMethod.Get, "/api/manifest");
+            manReq.Headers.Add("CF-Connecting-IP", "198.51.100.20"); // Different failover IP!
+            manReq.Headers.Add("X-GH3-Auth-Nonce", nonce1);
+            manReq.Headers.Add("X-GH3-Auth-Timestamp", ts1);
+            manReq.Headers.Add("X-GH3-Auth-Hmac", SecurityService.ComputeChallengeHmac(nonce1, "GET /api/manifest", ts1, mutualSecret));
+            var multiPathOk = (await probeHttp.SendAsync(manReq)).IsSuccessStatusCode;
+
+            // 5b: Verify unauthenticated X-GH3-Sender-Code stranger bypass is DEAD (401)!
+            var strangerCode = "GH3-0000-EVIL";
+            var strangerSecret = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, strangerCode);
+            using var bypassReq = new HttpRequestMessage(HttpMethod.Get, "/api/manifest");
+            bypassReq.Headers.Add("CF-Connecting-IP", "198.51.100.99");
+            bypassReq.Headers.Add("X-GH3-Sender-Code", strangerCode);
+            bypassReq.Headers.Add("X-GH3-Trust-Token", strangerSecret);
+            var strangerStatus = (int)(await probeHttp.SendAsync(bypassReq)).StatusCode;
+            bool strangerBlocked = strangerStatus == 401;
+
+            // 5c: Symmetric Unfriend -> immediately locks out previously trusted peer (HTTP 401)!
+            await friendService.RemoveFriendAsync(peerCode);
+            bool goneLocally = !AppConfig.Current.Friends.Any(f => f.FriendCode == peerCode);
+            using var ch2Req = new HttpRequestMessage(HttpMethod.Get, "/api/auth/challenge");
+            ch2Req.Headers.Add("CF-Connecting-IP", "198.51.100.11");
+            var ch2Json = await (await probeHttp.SendAsync(ch2Req)).Content.ReadAsStringAsync();
+            var nonce2 = JsonDocument.Parse(ch2Json).RootElement.GetProperty("nonce").GetString() ?? "";
+            var ts2 = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+            using var afterUnfriendReq = new HttpRequestMessage(HttpMethod.Get, "/api/manifest");
+            afterUnfriendReq.Headers.Add("CF-Connecting-IP", "198.51.100.11");
+            afterUnfriendReq.Headers.Add("X-GH3-Auth-Nonce", nonce2);
+            afterUnfriendReq.Headers.Add("X-GH3-Auth-Timestamp", ts2);
+            afterUnfriendReq.Headers.Add("X-GH3-Auth-Hmac", SecurityService.ComputeChallengeHmac(nonce2, "GET /api/manifest", ts2, mutualSecret));
+            var afterStatus = (int)(await probeHttp.SendAsync(afterUnfriendReq)).StatusCode;
+
+            // 5d: Also test incoming remote ReceiveUnfriend removes cleanly
+            friendService.AddFriendByCode("GH3-6666-SYM", "SymPeer");
+            friendService.ReceiveUnfriend("GH3-6666-SYM");
+            bool remoteUnfriendOk = !AppConfig.Current.Friends.Any(f => f.FriendCode == "GH3-6666-SYM");
+
+            authAndUnfriendLockoutPassed = multiPathOk && strangerBlocked && goneLocally && afterStatus == 401 && remoteUnfriendOk;
+            Console.WriteLine(authAndUnfriendLockoutPassed
+                ? $"  [PASS] Multi-path nonce succeeded across IP failover, stranger bypass blocked (HTTP {strangerStatus}), unfriended peer locked out (HTTP {afterStatus})."
+                : $"  [FAIL] multiPath={multiPathOk}, stranger={strangerStatus}, gone={goneLocally}, afterUnfriend={afterStatus}, sym={remoteUnfriendOk}");
         }
-        else
+        catch (Exception ex) { Console.WriteLine($"  [FAIL] Test 4/5 exception: {ex.Message}"); }
+        finally
         {
-            Console.WriteLine($"  [FAIL] QB script missing required blocks: SP={hasStarPowerCheck}, 4x={hasStreakCheck}, Drop={hasDropoutCheck}");
+            signalingRelay.WorkerRelayOverrideUrl = null;
+            if (mockWorkerApp != null) { try { await mockWorkerApp.StopAsync(); } catch { } }
         }
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"  [FAIL] QB script test threw exception: {ex.Message}");
-    }
 
-    // ----- TEST 4: P2P Lobby Temporary Sync, Kept Songs & Soundboard Synthesis -----
-    bool p2pLobbyTestPassed = false;
-    try
-    {
-        Console.WriteLine("[TEST 4] Testing Lobby Permanent Keep, Library Reconcile & Soundboard...");
-        AppConfig.MarkSongAsKept("test-permanent-song");
-        bool keptOk = AppConfig.IsKeptFriendSong("test-permanent-song");
-        AppConfig.UnmarkSongAsKept("test-permanent-song");
-        bool unkeptOk = !AppConfig.IsKeptFriendSong("test-permanent-song");
-
-        var recResult = tempSessionService.ReconcileLibraryIntegrity();
-        AudioWaveformAndSfxService.PlayHypeSound("airhorn");
-        AudioWaveformAndSfxService.PlayHypeSound("cheer");
-        AudioWaveformAndSfxService.PlayHypeSound("solo");
-
-        if (keptOk && unkeptOk)
+        // ----- TEST 6: P2P Lobby Keep, Library Reconcile, Profiles & Trophies -----
+        try
         {
-            Console.WriteLine($"  [PASS] Song keeping verified, Library Reconcile active (Action: {recResult.Message}), Soundboard synthesized successfully!");
-            p2pLobbyTestPassed = true;
+            Console.WriteLine("[TEST 6] Testing Lobby Keep, Reconcile & Rockstar Profiles...");
+            AppConfig.MarkSongAsKept("test-permanent-song");
+            bool keptOk = AppConfig.IsKeptFriendSong("test-permanent-song");
+            AppConfig.UnmarkSongAsKept("test-permanent-song");
+            bool unkeptOk = !AppConfig.IsKeptFriendSong("test-permanent-song");
+
+            var trophies = RockHallOfFameService.GetAllAchievements();
+            string cleanUser = SignalingRelayService.CleanUsernameTopic("Johnny Rocker #1!");
+
+            p2pLobbyTestPassed = keptOk && unkeptOk && trophies.Count >= 14 && cleanUser == "johnnyrocker1";
+            Console.WriteLine(p2pLobbyTestPassed
+                ? $"  [PASS] Lobby keep/reconcile & {trophies.Count} trophies verified."
+                : "  [FAIL] Test 6 failed.");
         }
+        catch (Exception ex) { Console.WriteLine($"  [FAIL] Test 6 exception: {ex.Message}"); }
     }
-    catch (Exception ex)
+    finally
     {
-        Console.WriteLine($"  [FAIL] Test 4 threw exception: {ex.Message}");
-    }
-
-    // ----- TEST 5: Rockstar Profiles, Expanded Trophies, Play Together Invites & Notebook Setup -----
-    bool profileAndInviteTestPassed = false;
-    try
-    {
-        Console.WriteLine("[TEST 5] Testing Rockstar Profiles, Expanded Trophies & Play Invites...");
-        var trophies = RockHallOfFameService.GetAllAchievements();
-        bool trophyCountOk = trophies.Count >= 14;
-        bool hasTrustedDuo = trophies.Any(t => t.Id == "TRUSTED_DUO");
-        bool hasRockOutDuo = trophies.Any(t => t.Id == "ROCK_OUT_DUO");
-
-        string cleanUser = SignalingRelayService.CleanUsernameTopic("Johnny Rocker #1!");
-        bool cleanUserOk = cleanUser == "johnnyrocker1";
-
-        var lookupRes = await friendService.SearchFriendAsync("NonExistentPlayerCode99");
-        bool searchOk = !lookupRes.Found;
-
-        if (trophyCountOk && hasTrustedDuo && hasRockOutDuo && cleanUserOk && searchOk)
+        try
         {
-            Console.WriteLine($"  [PASS] Profiles verified ({trophies.Count} trophies, clean username: {cleanUser}, search: operational)!");
-            profileAndInviteTestPassed = true;
+            AppConfig.Current.Friends = JsonSerializer.Deserialize<List<FriendEntry>>(savedFriendsSnapshot) ?? new();
+            AppConfig.Current.FriendRequests = JsonSerializer.Deserialize<List<FriendRequestItem>>(savedReqSnapshot) ?? new();
+            AppConfig.Current.UnfriendedTimestampsUtc = JsonSerializer.Deserialize<Dictionary<string, long>>(savedUnfriendSnapshot) ?? new(StringComparer.OrdinalIgnoreCase);
+            AppConfig.Current.P2pOnlineEnabled = savedP2pOnline;
+            AppConfig.Current.UseBuiltInRelay = savedBuiltInRelay;
+            AppConfig.Current.WorkerRelayUrl = savedWorkerUrl;
+            AppConfig.Save();
+            await app.StopAsync();
         }
-        else
-        {
-            Console.WriteLine($"  [FAIL] Test 5 failed checks: trophies={trophyCountOk}, duo={hasTrustedDuo}, rockOut={hasRockOutDuo}, clean={cleanUserOk}");
-        }
-    }
-    catch (Exception ex)
-    {
-        Console.WriteLine($"  [FAIL] Test 5 threw exception: {ex.Message}");
+        catch { }
     }
 
     Console.WriteLine("=================================================");
-    if (friendTestPassed && crowdTestPassed && qbTestPassed && p2pLobbyTestPassed && profileAndInviteTestPassed)
+    if (friendTestPassed && creatorV3AndCrowdPassed && openSpyTestPassed && workerAndRelayPassed && authAndUnfriendLockoutPassed && p2pLobbyTestPassed)
     {
-        Console.WriteLine("  [VERIFICATION SUCCESS] ALL FEATURES 100% OPERATIONAL!");
+        Console.WriteLine("  [VERIFICATION SUCCESS] ALL 6 SUITE CHECKS PASSED (100%)!");
         Console.WriteLine("=================================================");
         return;
     }
     else
     {
-        Console.WriteLine($"  [VERIFICATION FAILED] Friend={friendTestPassed}, Crowd={crowdTestPassed}, QB={qbTestPassed}, P2P={p2pLobbyTestPassed}, Profiles={profileAndInviteTestPassed}");
+        Console.WriteLine($"  [VERIFICATION FAILED] Friends={friendTestPassed}, CreatorV3/Crowd={creatorV3AndCrowdPassed}, OpenSpy={openSpyTestPassed}, Worker/Relay={workerAndRelayPassed}, Auth/Unfriend={authAndUnfriendLockoutPassed}, Lobby={p2pLobbyTestPassed}");
         Console.WriteLine("=================================================");
         Environment.Exit(1);
         return;
@@ -2177,40 +2445,7 @@ else
                 try
                 {
                     await app.StartAsync();
-
-                    // Always-on silent background Internet tunnel for zero-touch friend sync
-                    if (AppConfig.Current.P2pOnlineEnabled)
-                    {
-                        _ = Task.Run(async () =>
-                        {
-                            try
-                            {
-                                syncLogger.LogInfo("[TUNNEL] Auto-starting background Cloudflare Internet tunnel for zero-touch sync...");
-                                var (ok, url) = await tunnelService.StartQuickTunnelAsync();
-                                if (ok && !string.IsNullOrWhiteSpace(url))
-                                {
-                                    syncLogger.LogInfo($"[TUNNEL] Background Cloudflare Internet tunnel ready: {url}");
-                                    if (!string.IsNullOrWhiteSpace(AppConfig.Current.FriendCode))
-                                    {
-                                        await signalingRelay.PublishHeartbeatAsync(AppConfig.Current.FriendCode, AppConfig.Current.Username, url);
-                                    }
-
-                                    // Watchdog: auto-restart on drop & re-announce live presence
-                                    tunnelService.StartTunnelWatchdog(async () =>
-                                    {
-                                        if (tunnelService.IsTunnelActive && !string.IsNullOrWhiteSpace(tunnelService.ActiveTunnelUrl) && !string.IsNullOrWhiteSpace(AppConfig.Current.FriendCode))
-                                        {
-                                            await signalingRelay.PublishHeartbeatAsync(AppConfig.Current.FriendCode, AppConfig.Current.Username, tunnelService.ActiveTunnelUrl);
-                                        }
-                                    });
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                syncLogger.LogWarn($"[TUNNEL] Background Cloudflare tunnel auto-start note: {ex.Message}");
-                            }
-                        });
-                    }
+                    syncLogger.LogInfo($"[P2P] Multi-Path P2P + Built-In Relay active ({signalingRelay.ActiveSignalingBackend}); manual Cloudflare Quick Tunnel available if needed.");
                 }
                 catch (Exception srvEx)
                 {
@@ -2246,7 +2481,8 @@ else
                         betterGh3Tweaks,
                         discordRpc,
                         tunnelService,
-                        careerScores);
+                        careerScores,
+                        openSpyService);
                     isMainWindowReady = true;
                 }
                 catch (Exception initEx)

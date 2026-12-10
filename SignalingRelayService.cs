@@ -1,21 +1,26 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace GH3_Sync;
 
+public record RelayHttpResponse(bool Ok, int StatusCode, byte[] Body, Dictionary<string, string> Headers, string? Error = null);
+
 /// <summary>
-/// High-speed zero-config P2P Signaling & Rendezvous Relay.
-/// Allows players to connect using just their Friend Code (e.g. 5126-A893)
-/// across the Internet (different houses, Wi-Fi, CGNAT, strict routers)
-/// with real-time address auto-discovery and live friend updates.
+/// Dual-Mode P2P Signaling, Persistent Directory & Built-In CGNAT Relay Client:
+/// 1) Primary (when WorkerRelayUrl configured): Cloudflare Workers + D1 SQLite + Durable Object WebSocket Hub
+///    with ECDSA P-256 request signatures and Built-In HTTP-over-WebSocket relay for symmetric CGNAT peers.
+/// 2) Fallback: Resilient direct rendezvous signaling when no custom Worker URL is configured.
 /// </summary>
 public class SignalingRelayService
 {
@@ -75,25 +80,65 @@ public class SignalingRelayService
     }
 
     private static readonly HttpClient _http = new(CreateFastIPv4Handler()) { Timeout = TimeSpan.FromSeconds(8.0) };
+    private static readonly HttpClient _relayLocalHttp = new() { Timeout = TimeSpan.FromSeconds(25.0) };
+
     private readonly FriendService _friends;
     private readonly SyncLogger? _logger;
     private CancellationTokenSource? _loopCts;
     private Task? _backgroundTask;
+    private Task? _wsTask;
+    private ClientWebSocket? _activeWs;
+    private readonly SemaphoreSlim _wsSendLock = new(1, 1);
     private readonly HashSet<string> _processedMessageIds = new();
+    private readonly object _dedupLock = new();
 
     public static Func<string>? ActivityStatusProvider { get; set; }
+    public static Func<List<string>>? BestEndpointsProvider { get; set; }
+    public static SecurityService? SecurityServiceInstance { get; set; }
+    public static int LocalServerPort { get; set; } = 7373;
+
+    /// <summary>
+    /// Optional runtime override (primarily used by integration self-tests or custom deployments).
+    /// When null/empty, uses AppConfig.Current.WorkerRelayUrl.
+    /// </summary>
+    public string? WorkerRelayOverrideUrl { get; set; }
+    public bool IsWorkerWebSocketConnected { get; private set; }
+
+    public string ActiveSignalingBackend =>
+        IsWorkerConfigured()
+            ? (IsWorkerWebSocketConnected ? "Cloudflare D1 + DO WebSocket" : "Cloudflare D1 HTTPS")
+            : "Rendezvous Signaling + Direct P2P";
+
     public event Action<string, bool>? OnPeerReadyChanged;
     public event Action<string, int, List<string>>? OnPeerRouletteRoll;
     public event Action<string, string, string>? OnPeerActivityUpdated;
     public event Action<string, string>? OnPeerHypeSfx;
     public event Action<string, string, string>? OnPeerPlayInvite; // (senderCode, senderUsername, senderAddress)
-    public event Action<string, string, string>? OnPeerLobbyJoin; // (senderCode, senderUsername, senderAddress)
+    public event Action<string, string, string>? OnPeerLobbyJoin;  // (senderCode, senderUsername, senderAddress)
+    public event Action<string>? OnPeerUnfriended;               // (senderCode)
 
     public SignalingRelayService(FriendService friends, SyncLogger? logger = null)
     {
         _friends = friends;
         _logger = logger;
     }
+
+    public string GetWorkerBaseUrl()
+    {
+        var raw = !string.IsNullOrWhiteSpace(WorkerRelayOverrideUrl)
+            ? WorkerRelayOverrideUrl
+            : AppConfig.Current.WorkerRelayUrl;
+        raw = (raw ?? "").Trim().TrimEnd('/');
+        if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)))
+        {
+            return raw;
+        }
+        return "";
+    }
+
+    public bool IsWorkerConfigured() => !string.IsNullOrEmpty(GetWorkerBaseUrl());
 
     public static bool IsLikelyFriendCode(string? raw)
     {
@@ -132,10 +177,10 @@ public class SignalingRelayService
     {
         var s = (raw ?? "").Trim().ToUpperInvariant();
         if (s.StartsWith("GH3-")) s = s.Substring(4);
-        s = s.Replace("-", "");
-        if (s.Length == 8)
+        var noDash = s.Replace("-", "");
+        if (noDash.Length == 8)
         {
-            return $"GH3-{s.Substring(0, 4)}-{s.Substring(4, 4)}";
+            return $"GH3-{noDash.Substring(0, 4)}-{noDash.Substring(4, 4)}";
         }
         return $"GH3-{s}";
     }
@@ -145,18 +190,23 @@ public class SignalingRelayService
         if (_backgroundTask != null) return;
         _loopCts = new CancellationTokenSource();
         _backgroundTask = Task.Run(() => RunSignalingLoopAsync(_loopCts.Token));
-        _logger?.LogInfo("[SIGNALING] Global P2P Rendezvous Relay started.");
+        _wsTask = Task.Run(() => RunWorkerWebSocketLoopAsync(_loopCts.Token));
+        _logger?.LogInfo($"[SIGNALING] P2P Signaling & Relay started ({ActiveSignalingBackend}).");
     }
 
     public void Stop()
     {
+        IsWorkerWebSocketConnected = false;
         try
         {
             _loopCts?.Cancel();
             _loopCts?.Dispose();
         }
         catch { }
+        try { _activeWs?.Abort(); _activeWs?.Dispose(); } catch { }
+        _activeWs = null;
         _backgroundTask = null;
+        _wsTask = null;
     }
 
     private static string ExtractField(string text, string key)
@@ -169,58 +219,116 @@ public class SignalingRelayService
         catch { return ""; }
     }
 
-    public async Task<bool> PublishHeartbeatAsync(string friendCode, string username, string address)
+    private HttpRequestMessage BuildSignedWorkerPost(string path, string jsonBody, string signerCode)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}{path}")
+        {
+            Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+        };
+        if (SecurityServiceInstance != null && !string.IsNullOrWhiteSpace(signerCode))
+        {
+            var (ts, sigB64, pubB64) = SecurityServiceInstance.SignWorkerRequest(NormalizeCode(signerCode), jsonBody);
+            req.Headers.Add("X-GH3-Timestamp", ts);
+            req.Headers.Add("X-GH3-Sig", sigB64);
+            req.Headers.Add("X-GH3-PubKey", pubB64);
+        }
+        return req;
+    }
+
+    private static List<string> CollectNormalizedEndpoints(string? primaryAddress, IEnumerable<string>? extra = null)
+    {
+        var list = new List<string>();
+        void AddClean(string? raw)
+        {
+            var u = (raw ?? "").Trim().TrimEnd('/');
+            if (string.IsNullOrWhiteSpace(u) || u.Contains("169.254.") || u.Contains("://127.0.0.1")) return;
+            if (!list.Contains(u, StringComparer.OrdinalIgnoreCase)) list.Add(u);
+        }
+
+        AddClean(primaryAddress);
+        if (extra != null)
+        {
+            foreach (var e in extra) AddClean(e);
+        }
+        if (BestEndpointsProvider != null)
+        {
+            foreach (var e in BestEndpointsProvider.Invoke()) AddClean(e);
+        }
+        return list.Take(8).ToList();
+    }
+
+    public async Task<bool> PublishHeartbeatAsync(string friendCode, string username, string address, IEnumerable<string>? endpointsOverride = null)
     {
         var topicKey = CleanTopicCode(friendCode);
         if (string.IsNullOrWhiteSpace(topicKey)) return false;
 
-        var cleanAddr = (address ?? "").Trim();
-        if (cleanAddr.Contains("169.254.") || cleanAddr.Contains("127.0.0.1"))
-            cleanAddr = "";
+        var normCode = NormalizeCode(friendCode);
+        var cleanEndpoints = CollectNormalizedEndpoints(address, endpointsOverride);
+        var primaryAddr = cleanEndpoints.FirstOrDefault() ?? "";
+        var activity = ActivityStatusProvider?.Invoke() ?? "Online";
+        var showcase = AppConfig.Current.ShowcaseSongTitle ?? "";
+        var songCount = AppConfig.Current.CreatedSongDirectories?.Count ?? 0;
+
+        bool workerOk = false;
+        if (IsWorkerConfigured())
+        {
+            try
+            {
+                var bodyJson = JsonSerializer.Serialize(new
+                {
+                    friendCode = normCode,
+                    username = username ?? "Player",
+                    pubkeySpki = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
+                    endpoints = cleanEndpoints,
+                    activityStatus = activity,
+                    songCount,
+                    showcaseSong = showcase,
+                    appVersion = UpdateService.CurrentAppVersion
+                });
+                using var req = BuildSignedWorkerPost("/api/register", bodyJson, normCode);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
+                using var resp = await _http.SendAsync(req, cts.Token);
+                workerOk = resp.IsSuccessStatusCode;
+                if (!workerOk && (int)resp.StatusCode == 409)
+                {
+                    _logger?.LogWarn($"[WORKER] Stage Name '{username}' is already claimed by another peer.");
+                }
+            }
+            catch { }
+        }
+
+        // Only publish to public ntfy rendezvous fallback when custom Worker is not configured or unreachable
+        if (workerOk) return true;
 
         try
         {
-            var activity = ActivityStatusProvider?.Invoke() ?? "Online";
-            var showcase = AppConfig.Current.ShowcaseSongTitle ?? "";
-
             var innerJson = JsonSerializer.Serialize(new
             {
-                code = NormalizeCode(friendCode),
+                code = normCode,
                 username = username ?? "Player",
-                address = cleanAddr.TrimEnd('/'),
+                address = primaryAddr,
+                endpoints = cleanEndpoints,
                 activity = activity,
                 showcase = showcase,
                 timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
             });
 
-            var ntfyPayload = new
-            {
-                topic = $"gh3sync-sig-{topicKey}",
-                message = innerJson
-            };
-
             bool sigOk = false;
             try
             {
                 using var cts1 = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-                var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts1.Token);
+                var resp = await _http.PostAsJsonAsync("https://ntfy.sh", new { topic = $"gh3sync-sig-{topicKey}", message = innerJson }, cts1.Token);
                 sigOk = resp.IsSuccessStatusCode;
             }
             catch { }
 
-            // Also publish claim to username index topic for fast search and uniqueness protection
             var userTopic = CleanUsernameTopic(username);
             if (!string.IsNullOrWhiteSpace(userTopic))
             {
                 try
                 {
                     using var cts2 = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-                    var userPayload = new
-                    {
-                        topic = $"gh3sync-usr-{userTopic}",
-                        message = innerJson
-                    };
-                    await _http.PostAsJsonAsync("https://ntfy.sh", userPayload, cts2.Token);
+                    await _http.PostAsJsonAsync("https://ntfy.sh", new { topic = $"gh3sync-usr-{userTopic}", message = innerJson }, cts2.Token);
                 }
                 catch { }
             }
@@ -235,10 +343,41 @@ public class SignalingRelayService
 
     public async Task<(bool IsTaken, string ClaimedByCode, string ClaimedByName)> CheckUsernameTakenAsync(string desiredUsername, string myFriendCode)
     {
+        var myNorm = NormalizeCode(myFriendCode);
+        if (string.IsNullOrWhiteSpace(desiredUsername)) return (false, "", "");
+
+        if (IsWorkerConfigured())
+        {
+            try
+            {
+                var url = $"{GetWorkerBaseUrl()}/api/search?q={Uri.EscapeDataString(desiredUsername.Trim())}&requester={Uri.EscapeDataString(myNorm)}";
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4.5));
+                using var resp = await _http.GetAsync(url, cts.Token);
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+                    if (doc.RootElement.TryGetProperty("matches", out var matches) && matches.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var m in matches.EnumerateArray())
+                        {
+                            var fc = m.TryGetProperty("friendCode", out var fcp) ? fcp.GetString() ?? "" : "";
+                            var un = m.TryGetProperty("username", out var unp) ? unp.GetString() ?? "" : "";
+                            if (un.Equals(desiredUsername.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                                !fc.Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return (true, fc, un);
+                            }
+                        }
+                    }
+                    return (false, "", "");
+                }
+            }
+            catch { }
+        }
+
         var userTopic = CleanUsernameTopic(desiredUsername);
         if (string.IsNullOrWhiteSpace(userTopic)) return (false, "", "");
 
-        var myNorm = NormalizeCode(myFriendCode);
         try
         {
             var url = $"https://ntfy.sh/gh3sync-usr-{userTopic}/json?poll=1&since=24h";
@@ -255,8 +394,7 @@ public class SignalingRelayService
                 var line = lines[i].Trim();
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 using var doc = JsonDocument.Parse(line);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
+                if (doc.RootElement.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
                 {
                     var msgText = msgProp.GetString() ?? "";
                     if (msgText.StartsWith("{") && msgText.EndsWith("}"))
@@ -277,8 +415,72 @@ public class SignalingRelayService
         return (false, "", "");
     }
 
+    public async Task<List<FriendLookupResult>> SearchDirectoryAsync(string query)
+    {
+        var results = new List<FriendLookupResult>();
+        if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(query) || query.Trim().Length < 2)
+            return results;
+
+        try
+        {
+            var url = $"{GetWorkerBaseUrl()}/api/search?q={Uri.EscapeDataString(query.Trim())}&requester={Uri.EscapeDataString(NormalizeCode(AppConfig.Current.FriendCode))}";
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
+            using var resp = await _http.GetAsync(url, cts.Token);
+            if (!resp.IsSuccessStatusCode) return results;
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            if (doc.RootElement.TryGetProperty("matches", out var matches) && matches.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in matches.EnumerateArray())
+                {
+                    var eps = new List<string>();
+                    if (m.TryGetProperty("endpoints", out var epArr) && epArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var e in epArr.EnumerateArray())
+                        {
+                            var es = e.GetString();
+                            if (!string.IsNullOrWhiteSpace(es)) eps.Add(es);
+                        }
+                    }
+                    var addr = m.TryGetProperty("address", out var ap) ? ap.GetString() ?? "" : (eps.FirstOrDefault() ?? "");
+                    var fc = m.TryGetProperty("friendCode", out var fcp) ? fcp.GetString() ?? "" : "";
+                    var un = m.TryGetProperty("username", out var unp) ? unp.GetString() ?? "" : "";
+                    var isOn = m.TryGetProperty("isOnline", out var op) && op.GetBoolean();
+                    var ts = m.TryGetProperty("lastSeenUtc", out var tsp) && tsp.TryGetInt64(out var tVal) ? tVal : 0;
+
+                    if (!string.IsNullOrWhiteSpace(fc))
+                    {
+                        results.Add(new FriendLookupResult
+                        {
+                            Found = true,
+                            FriendCode = NormalizeCode(fc),
+                            Username = string.IsNullOrWhiteSpace(un) ? fc : un,
+                            Address = addr,
+                            Endpoints = eps,
+                            IsOnline = isOn,
+                            LastSeenUtc = ts > 0 ? DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime : DateTime.MinValue,
+                            Source = "CloudflareD1"
+                        });
+                    }
+                }
+            }
+        }
+        catch { }
+        return results;
+    }
+
     public async Task<FriendLookupResult> LookupPeerByUsernameAsync(string username)
     {
+        if (IsWorkerConfigured())
+        {
+            var d1Matches = await SearchDirectoryAsync(username);
+            if (d1Matches.Count > 0)
+            {
+                var exact = d1Matches.FirstOrDefault(m => m.Username.Equals(username.Trim(), StringComparison.OrdinalIgnoreCase)) ?? d1Matches[0];
+                return exact;
+            }
+        }
+
         var userTopic = CleanUsernameTopic(username);
         if (string.IsNullOrWhiteSpace(userTopic))
             return new FriendLookupResult { Found = false, Error = "Stage Name cannot be empty." };
@@ -289,11 +491,11 @@ public class SignalingRelayService
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
             var resp = await _http.GetAsync(url, cts.Token);
             if (!resp.IsSuccessStatusCode)
-                return new FriendLookupResult { Found = false, Error = $"No online player found with Stage Name '{username}'." };
+                return new FriendLookupResult { Found = false, Error = $"No player found with Stage Name '{username}'." };
 
             var rawJson = await resp.Content.ReadAsStringAsync(cts.Token);
             if (string.IsNullOrWhiteSpace(rawJson))
-                return new FriendLookupResult { Found = false, Error = $"No online player found with Stage Name '{username}'." };
+                return new FriendLookupResult { Found = false, Error = $"No player found with Stage Name '{username}'." };
 
             var lines = rawJson.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             for (int i = lines.Length - 1; i >= 0; i--)
@@ -301,27 +503,26 @@ public class SignalingRelayService
                 var line = lines[i].Trim();
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 using var doc = JsonDocument.Parse(line);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
+                if (doc.RootElement.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
                 {
                     var msgText = msgProp.GetString() ?? "";
                     if (msgText.StartsWith("{") && msgText.EndsWith("}"))
                     {
                         using var innerDoc = JsonDocument.Parse(msgText);
                         var r = innerDoc.RootElement;
-                        var c = r.TryGetProperty("code", out var cp) ? cp.GetString() ?? "" : "";
-                        var u = r.TryGetProperty("username", out var up) ? up.GetString() ?? username : username;
-                        var a = r.TryGetProperty("address", out var ap) ? ap.GetString() ?? "" : "";
-                        if (string.IsNullOrWhiteSpace(c)) c = ExtractField(msgText, "code");
-                        if (string.IsNullOrWhiteSpace(u)) u = ExtractField(msgText, "username");
-                        if (string.IsNullOrWhiteSpace(a)) a = ExtractField(msgText, "address");
-
-                        long ts = r.TryGetProperty("timestamp", out var tp) ? tp.GetInt64() : 0;
-                        if (ts == 0)
+                        var c = r.TryGetProperty("code", out var cp) ? cp.GetString() ?? "" : ExtractField(msgText, "code");
+                        var u = r.TryGetProperty("username", out var up) ? up.GetString() ?? username : ExtractField(msgText, "username");
+                        var a = r.TryGetProperty("address", out var ap) ? ap.GetString() ?? "" : ExtractField(msgText, "address");
+                        var eps = new List<string>();
+                        if (r.TryGetProperty("endpoints", out var epArr) && epArr.ValueKind == JsonValueKind.Array)
                         {
-                            var tsStr = ExtractField(msgText, "timestamp");
-                            long.TryParse(tsStr, out ts);
+                            foreach (var e in epArr.EnumerateArray())
+                                if (!string.IsNullOrWhiteSpace(e.GetString())) eps.Add(e.GetString()!);
                         }
+                        if (!string.IsNullOrWhiteSpace(a) && !eps.Contains(a, StringComparer.OrdinalIgnoreCase)) eps.Insert(0, a);
+
+                        long ts = r.TryGetProperty("timestamp", out var tp) && tp.TryGetInt64(out var parsedTs) ? parsedTs : 0;
+                        if (ts == 0) long.TryParse(ExtractField(msgText, "timestamp"), out ts);
                         bool isOnline = ts > 0 && (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts) < 240;
 
                         if (!string.IsNullOrWhiteSpace(c))
@@ -332,7 +533,9 @@ public class SignalingRelayService
                                 FriendCode = NormalizeCode(c),
                                 Username = string.IsNullOrWhiteSpace(u) ? username : u,
                                 Address = a,
+                                Endpoints = eps,
                                 IsOnline = isOnline,
+                                LastSeenUtc = ts > 0 ? DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime : DateTime.MinValue,
                                 Source = "SignalingIndex"
                             };
                         }
@@ -348,34 +551,98 @@ public class SignalingRelayService
         return new FriendLookupResult { Found = false, Error = $"Player '{username}' was not found on the network." };
     }
 
-    public async Task<(bool Found, string Username, string Address, string NormalizedCode)> ResolvePeerAsync(string rawCode)
+    public async Task<(bool Found, string Username, string Address, string NormalizedCode, List<string> Endpoints, bool IsOnline)> ResolvePeerWithEndpointsAsync(string rawCode)
     {
         var normCode = NormalizeCode(rawCode);
-        var topicKey = CleanTopicCode(normCode);
-        if (string.IsNullOrWhiteSpace(topicKey)) return (false, "", "", normCode);
+        if (IsWorkerConfigured())
+        {
+            try
+            {
+                var url = $"{GetWorkerBaseUrl()}/api/resolve?code={Uri.EscapeDataString(normCode)}";
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
+                using var resp = await _http.GetAsync(url, cts.Token);
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("found", out var fp) && fp.GetBoolean())
+                    {
+                        var un = root.TryGetProperty("username", out var up) ? up.GetString() ?? "Player" : "Player";
+                        var addr = root.TryGetProperty("address", out var ap) ? ap.GetString() ?? "" : "";
+                        var act = root.TryGetProperty("activityStatus", out var acp) ? acp.GetString() ?? "Online" : "Online";
+                        var sc = root.TryGetProperty("showcaseSong", out var shp) ? shp.GetString() ?? "" : "";
+                        var isOn = root.TryGetProperty("isOnline", out var op) && op.GetBoolean();
+                        long ts = root.TryGetProperty("lastSeenUtc", out var tsp) && tsp.TryGetInt64(out var tVal) ? tVal : 0;
 
-        // 1. Fast query: past 10 minutes (typical response ~300ms)
+                        var eps = new List<string>();
+                        if (root.TryGetProperty("endpoints", out var epArr) && epArr.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var e in epArr.EnumerateArray())
+                                if (!string.IsNullOrWhiteSpace(e.GetString())) eps.Add(e.GetString()!);
+                        }
+                        if (!string.IsNullOrWhiteSpace(addr) && !eps.Contains(addr, StringComparer.OrdinalIgnoreCase))
+                            eps.Insert(0, addr);
+
+                        UpdateFriendFromResolvedTelemetry(normCode, addr, eps, act, sc, ts, isOn);
+                        return (true, un, addr, normCode, eps, isOn);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        var topicKey = CleanTopicCode(normCode);
+        if (string.IsNullOrWhiteSpace(topicKey))
+            return (false, "", "", normCode, new List<string>(), false);
+
         var res = await QueryPeerFromNtfyAsync(normCode, topicKey, "10m");
         if (res.Found) return res;
 
-        // 2. Fallback query: past 2 hours
         res = await QueryPeerFromNtfyAsync(normCode, topicKey, "2h");
         if (res.Found) return res;
 
-        return (false, "", "", normCode);
+        return (false, "", "", normCode, new List<string>(), false);
     }
 
-    private async Task<(bool Found, string Username, string Address, string NormalizedCode)> QueryPeerFromNtfyAsync(string normCode, string topicKey, string since)
+    public async Task<(bool Found, string Username, string Address, string NormalizedCode)> ResolvePeerAsync(string rawCode)
+    {
+        var full = await ResolvePeerWithEndpointsAsync(rawCode);
+        return (full.Found, full.Username, full.Address, full.NormalizedCode);
+    }
+
+    private void UpdateFriendFromResolvedTelemetry(
+        string peerCode, string peerAddr, List<string> endpoints, string peerActivity, string peerShowcase, long lastSeenUnix, bool isOnline)
+    {
+        var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(peerCode, StringComparison.OrdinalIgnoreCase));
+        if (existingFriend != null)
+        {
+            if (lastSeenUnix > 0)
+                existingFriend.LastSeenUtc = DateTimeOffset.FromUnixTimeSeconds(lastSeenUnix).UtcDateTime;
+            else if (isOnline)
+                existingFriend.LastSeenUtc = DateTime.UtcNow;
+
+            existingFriend.ActivityStatus = isOnline ? (string.IsNullOrWhiteSpace(peerActivity) ? "Online" : peerActivity) : "Offline";
+            if (!string.IsNullOrWhiteSpace(peerAddr) && !peerAddr.Contains("169.254."))
+                existingFriend.LastAddress = peerAddr;
+            if (endpoints.Count > 0)
+                existingFriend.Endpoints = endpoints;
+            if (!string.IsNullOrWhiteSpace(peerShowcase))
+                existingFriend.ShowcaseSong = peerShowcase;
+        }
+        OnPeerActivityUpdated?.Invoke(peerCode, isOnline ? peerActivity : "Offline", peerShowcase);
+    }
+
+    private async Task<(bool Found, string Username, string Address, string NormalizedCode, List<string> Endpoints, bool IsOnline)> QueryPeerFromNtfyAsync(string normCode, string topicKey, string since)
     {
         try
         {
             var url = $"https://ntfy.sh/gh3sync-sig-{topicKey}/json?poll=1&since={since}";
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6.0));
             var resp = await _http.GetAsync(url, cts.Token);
-            if (!resp.IsSuccessStatusCode) return (false, "", "", normCode);
+            if (!resp.IsSuccessStatusCode) return (false, "", "", normCode, new List<string>(), false);
 
             var rawJson = await resp.Content.ReadAsStringAsync(cts.Token);
-            if (string.IsNullOrWhiteSpace(rawJson)) return (false, "", "", normCode);
+            if (string.IsNullOrWhiteSpace(rawJson)) return (false, "", "", normCode, new List<string>(), false);
 
             var lines = rawJson.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             for (int i = lines.Length - 1; i >= 0; i--)
@@ -384,8 +651,7 @@ public class SignalingRelayService
                 if (string.IsNullOrWhiteSpace(line)) continue;
 
                 using var doc = JsonDocument.Parse(line);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
+                if (doc.RootElement.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
                 {
                     var msgText = msgProp.GetString() ?? "";
                     if (msgText.StartsWith("{") && msgText.EndsWith("}"))
@@ -395,6 +661,8 @@ public class SignalingRelayService
                         string peerCode = normCode;
                         string peerActivity = "Online";
                         string peerShowcase = "";
+                        long ts = 0;
+                        var eps = new List<string>();
 
                         try
                         {
@@ -405,6 +673,12 @@ public class SignalingRelayService
                             peerCode = mr.TryGetProperty("code", out var c) ? c.GetString() ?? normCode : normCode;
                             if (mr.TryGetProperty("activity", out var ac)) peerActivity = ac.GetString() ?? "Online";
                             if (mr.TryGetProperty("showcase", out var sh)) peerShowcase = sh.GetString() ?? "";
+                            if (mr.TryGetProperty("timestamp", out var tp) && tp.TryGetInt64(out var tVal)) ts = tVal;
+                            if (mr.TryGetProperty("endpoints", out var epArr) && epArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var e in epArr.EnumerateArray())
+                                    if (!string.IsNullOrWhiteSpace(e.GetString())) eps.Add(e.GetString()!);
+                            }
                         }
                         catch
                         {
@@ -414,318 +688,633 @@ public class SignalingRelayService
                             peerActivity = ExtractField(msgText, "activity");
                             if (string.IsNullOrWhiteSpace(peerActivity)) peerActivity = "Online";
                             peerShowcase = ExtractField(msgText, "showcase");
+                            long.TryParse(ExtractField(msgText, "timestamp"), out ts);
                         }
 
-                        var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(peerCode, StringComparison.OrdinalIgnoreCase));
-                        if (existingFriend != null)
-                        {
-                            existingFriend.LastSeenUtc = DateTime.UtcNow;
-                            existingFriend.ActivityStatus = peerActivity;
-                            if (!string.IsNullOrWhiteSpace(peerAddr) && !peerAddr.Contains("169.254."))
-                            {
-                                existingFriend.LastAddress = peerAddr;
-                            }
-                            if (!string.IsNullOrWhiteSpace(peerShowcase)) existingFriend.ShowcaseSong = peerShowcase;
-                        }
-                        OnPeerActivityUpdated?.Invoke(peerCode, peerActivity, peerShowcase);
+                        if (!string.IsNullOrWhiteSpace(peerAddr) && !eps.Contains(peerAddr, StringComparer.OrdinalIgnoreCase))
+                            eps.Insert(0, peerAddr);
+                        bool isOnline = ts > 0 && (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts) < 240;
 
-                        return (true, string.IsNullOrWhiteSpace(peerName) ? "Player" : peerName, peerAddr, string.IsNullOrWhiteSpace(peerCode) ? normCode : peerCode);
+                        UpdateFriendFromResolvedTelemetry(peerCode, peerAddr, eps, peerActivity, peerShowcase, ts, isOnline);
+
+                        return (true, string.IsNullOrWhiteSpace(peerName) ? "Player" : peerName, peerAddr, string.IsNullOrWhiteSpace(peerCode) ? normCode : peerCode, eps, isOnline);
                     }
                 }
             }
         }
         catch { }
 
-        return (false, "", "", normCode);
+        return (false, "", "", normCode, new List<string>(), false);
     }
 
-    public async Task<bool> SendFriendRequestPacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress, string senderToken, bool isTrusted = true)
+    private async Task<bool> DispatchSignalAsync(string targetCode, string signerCode, string ntfyChannelPrefix, object payloadObj)
     {
         var targetTopic = CleanTopicCode(targetCode);
         if (string.IsNullOrWhiteSpace(targetTopic)) return false;
 
-        try
+        var innerJson = JsonSerializer.Serialize(payloadObj);
+
+        if (IsWorkerConfigured())
         {
-            var innerJson = JsonSerializer.Serialize(new
+            try
             {
-                type = "FRIEND_REQUEST",
-                senderCode = NormalizeCode(senderCode),
-                senderUsername = senderUsername ?? "Player",
-                senderAddress = (senderAddress ?? "").TrimEnd('/'),
-                senderToken = senderToken ?? "",
-                isTrusted = isTrusted,
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            });
-
-            var ntfyPayload = new
-            {
-                topic = $"gh3sync-req-{targetTopic}",
-                message = innerJson
-            };
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
+                using var req = BuildSignedWorkerPost("/api/friends/signal", innerJson, signerCode);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
+                using var resp = await _http.SendAsync(req, cts.Token);
+                if (resp.IsSuccessStatusCode) return true;
+            }
+            catch { }
         }
-        catch
-        {
-            return false;
-        }
-    }
-
-    public async Task<bool> SendTrustUpgradePacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress, string senderToken)
-    {
-        var targetTopic = CleanTopicCode(targetCode);
-        if (string.IsNullOrWhiteSpace(targetTopic)) return false;
 
         try
         {
-            var innerJson = JsonSerializer.Serialize(new
-            {
-                type = "TRUST_UPGRADE_REQUEST",
-                senderCode = NormalizeCode(senderCode),
-                senderUsername = senderUsername ?? "Player",
-                senderAddress = (senderAddress ?? "").TrimEnd('/'),
-                senderToken = senderToken ?? "",
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            });
-
-            var ntfyPayload = new
-            {
-                topic = $"gh3sync-req-{targetTopic}",
-                message = innerJson
-            };
-
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    public async Task<bool> SendTrustUpgradeAcceptPacketAsync(string targetCode, string myCode, string myUsername, string myAddress, string myToken)
-    {
-        var targetTopic = CleanTopicCode(targetCode);
-        if (string.IsNullOrWhiteSpace(targetTopic)) return false;
-
-        try
-        {
-            var innerJson = JsonSerializer.Serialize(new
-            {
-                type = "TRUST_UPGRADE_ACCEPT",
-                targetCode = NormalizeCode(myCode),
-                targetUsername = myUsername ?? "Player",
-                targetAddress = (myAddress ?? "").TrimEnd('/'),
-                targetToken = myToken ?? "",
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            });
-
-            var ntfyPayload = new
-            {
-                topic = $"gh3sync-ack-{targetTopic}",
-                message = innerJson
-            };
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    public async Task<bool> SendLobbyReadyPacketAsync(string targetCode, string myCode, bool isReady)
-    {
-        var targetTopic = CleanTopicCode(targetCode);
-        if (string.IsNullOrWhiteSpace(targetTopic)) return false;
-
-        try
-        {
-            var innerJson = JsonSerializer.Serialize(new
-            {
-                type = "LOBBY_READY_STATE",
-                senderCode = NormalizeCode(myCode),
-                isReady = isReady,
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            });
-
-            var ntfyPayload = new
-            {
-                topic = $"gh3sync-req-{targetTopic}",
-                message = innerJson
-            };
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
+            var ntfyPayload = new { topic = $"{ntfyChannelPrefix}-{targetTopic}", message = innerJson };
             var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
             return resp.IsSuccessStatusCode;
         }
         catch { return false; }
     }
 
-    public async Task<bool> SendRouletteRollPacketAsync(string targetCode, string myCode, int seed, List<string> songIds)
+    public Task<bool> SendFriendRequestPacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress, string senderToken, bool isTrusted = true)
     {
-        var targetTopic = CleanTopicCode(targetCode);
-        if (string.IsNullOrWhiteSpace(targetTopic)) return false;
-
-        try
+        var normSender = NormalizeCode(senderCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normSender, "gh3sync-req", new
         {
-            var innerJson = JsonSerializer.Serialize(new
+            type = "FRIEND_REQUEST",
+            senderCode = normSender,
+            toCode = normTarget,
+            senderUsername = senderUsername ?? "Player",
+            senderAddress = (senderAddress ?? "").TrimEnd('/'),
+            senderEndpoints = CollectNormalizedEndpoints(senderAddress),
+            senderToken = senderToken ?? "",
+            isTrusted,
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
+
+    public Task<bool> SendTrustUpgradePacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress, string senderToken)
+    {
+        var normSender = NormalizeCode(senderCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normSender, "gh3sync-req", new
+        {
+            type = "TRUST_UPGRADE_REQUEST",
+            senderCode = normSender,
+            toCode = normTarget,
+            senderUsername = senderUsername ?? "Player",
+            senderAddress = (senderAddress ?? "").TrimEnd('/'),
+            senderEndpoints = CollectNormalizedEndpoints(senderAddress),
+            senderToken = senderToken ?? "",
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
+
+    public Task<bool> SendTrustUpgradeAcceptPacketAsync(string targetCode, string myCode, string myUsername, string myAddress, string myToken)
+    {
+        var normMe = NormalizeCode(myCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normMe, "gh3sync-ack", new
+        {
+            type = "TRUST_UPGRADE_ACCEPT",
+            senderCode = normMe,
+            toCode = normTarget,
+            targetCode = normMe,
+            targetUsername = myUsername ?? "Player",
+            targetAddress = (myAddress ?? "").TrimEnd('/'),
+            targetEndpoints = CollectNormalizedEndpoints(myAddress),
+            targetToken = myToken ?? "",
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
+
+    public Task<bool> SendFriendAcceptPacketAsync(string senderCode, string myCode, string myUsername, string myAddress, string myToken)
+    {
+        var normMe = NormalizeCode(myCode);
+        var normTarget = NormalizeCode(senderCode);
+        return DispatchSignalAsync(normTarget, normMe, "gh3sync-ack", new
+        {
+            type = "FRIEND_ACCEPT",
+            senderCode = normMe,
+            toCode = normTarget,
+            targetCode = normMe,
+            targetUsername = myUsername ?? "Player",
+            targetAddress = (myAddress ?? "").TrimEnd('/'),
+            targetEndpoints = CollectNormalizedEndpoints(myAddress),
+            targetToken = myToken ?? "",
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
+
+    public async Task<bool> SendUnfriendPacketAsync(string targetCode, string myCode, string myUsername)
+    {
+        var normMe = NormalizeCode(myCode);
+        var normTarget = NormalizeCode(targetCode);
+        var okReq = await DispatchSignalAsync(normTarget, normMe, "gh3sync-req", new
+        {
+            type = "UNFRIEND",
+            senderCode = normMe,
+            toCode = normTarget,
+            senderUsername = myUsername ?? "Player",
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+        // If not using Cloudflare Worker (ntfy fallback), also emit to ack topic in case peer is polling ack
+        if (!IsWorkerConfigured())
+        {
+            await DispatchSignalAsync(normTarget, normMe, "gh3sync-ack", new
             {
-                type = "LOBBY_ROULETTE_ROLL",
-                senderCode = NormalizeCode(myCode),
-                seed = seed,
-                songIds = songIds ?? new List<string>(),
+                type = "UNFRIEND",
+                senderCode = normMe,
+                toCode = normTarget,
+                senderUsername = myUsername ?? "Player",
                 timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
             });
-
-            var ntfyPayload = new
-            {
-                topic = $"gh3sync-req-{targetTopic}",
-                message = innerJson
-            };
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
         }
-        catch { return false; }
+        return okReq;
+    }
+
+    public Task<bool> SendLobbyReadyPacketAsync(string targetCode, string myCode, bool isReady)
+    {
+        var normMe = NormalizeCode(myCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normMe, "gh3sync-req", new
+        {
+            type = "LOBBY_READY_STATE",
+            senderCode = normMe,
+            toCode = normTarget,
+            isReady,
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
+
+    public Task<bool> SendRouletteRollPacketAsync(string targetCode, string myCode, int seed, List<string> songIds)
+    {
+        var normMe = NormalizeCode(myCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normMe, "gh3sync-req", new
+        {
+            type = "LOBBY_ROULETTE_ROLL",
+            senderCode = normMe,
+            toCode = normTarget,
+            seed,
+            songIds = songIds ?? new List<string>(),
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
     }
 
     public void TriggerPeerReadyChanged(string code, bool isReady) => OnPeerReadyChanged?.Invoke(code, isReady);
     public void TriggerPeerRouletteRoll(string code, int seed, List<string> songIds) => OnPeerRouletteRoll?.Invoke(code, seed, songIds);
     public void TriggerPlayInvite(string code, string username, string address) => OnPeerPlayInvite?.Invoke(code, username, address);
 
-    public async Task<bool> SendFriendAcceptPacketAsync(string senderCode, string myCode, string myUsername, string myAddress, string myToken)
+    public Task<bool> SendLobbyHypeSfxPacketAsync(string targetCode, string senderCode, string sfxType)
     {
-        var senderTopic = CleanTopicCode(senderCode);
-        if (string.IsNullOrWhiteSpace(senderTopic)) return false;
+        var normMe = NormalizeCode(senderCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normMe, "gh3sync-req", new
+        {
+            type = "LOBBY_HYPE_SFX",
+            senderCode = normMe,
+            toCode = normTarget,
+            sfxType = sfxType ?? "airhorn",
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
 
+    public Task<bool> SendLobbyPlayInvitePacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress)
+    {
+        var normMe = NormalizeCode(senderCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normMe, "gh3sync-req", new
+        {
+            type = "LOBBY_PLAY_INVITE",
+            senderCode = normMe,
+            toCode = normTarget,
+            senderUsername = senderUsername ?? "Player",
+            senderAddress = (senderAddress ?? "").TrimEnd('/'),
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
+
+    public Task<bool> SendLobbySessionJoinPacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress)
+    {
+        var normMe = NormalizeCode(senderCode);
+        var normTarget = NormalizeCode(targetCode);
+        return DispatchSignalAsync(normTarget, normMe, "gh3sync-req", new
+        {
+            type = "LOBBY_SESSION_JOIN",
+            senderCode = normMe,
+            toCode = normTarget,
+            senderUsername = senderUsername ?? "Player",
+            senderAddress = (senderAddress ?? "").TrimEnd('/'),
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+    }
+
+    /// <summary>
+    /// Forwards an HTTP request to a peer behind CGNAT through the Worker Durable Object HTTP-over-WS relay.
+    /// </summary>
+    public async Task<RelayHttpResponse> SendRelayHttpAsync(
+        string targetCode,
+        HttpMethod method,
+        string pathAndQuery,
+        IDictionary<string, string>? headers = null,
+        byte[]? bodyBytes = null,
+        string? contentType = null,
+        CancellationToken ct = default)
+    {
+        if (!IsWorkerConfigured())
+            return new RelayHttpResponse(false, 502, Array.Empty<byte>(), new(), "Worker relay URL is not configured.");
+
+        var normTarget = NormalizeCode(targetCode);
         try
         {
-            var innerJson = JsonSerializer.Serialize(new
+            var relayBody = JsonSerializer.Serialize(new
             {
-                type = "FRIEND_ACCEPT",
-                targetCode = NormalizeCode(myCode),
-                targetUsername = myUsername ?? "Player",
-                targetAddress = (myAddress ?? "").TrimEnd('/'),
-                targetToken = myToken ?? "",
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                method = method.Method,
+                path = pathAndQuery.StartsWith("/") ? pathAndQuery : "/" + pathAndQuery,
+                headers = headers ?? new Dictionary<string, string>(),
+                contentType = contentType ?? "",
+                bodyBase64 = bodyBytes != null && bodyBytes.Length > 0 ? Convert.ToBase64String(bodyBytes) : ""
             });
 
-            var ntfyPayload = new
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/relay/forward/{Uri.EscapeDataString(normTarget)}")
             {
-                topic = $"gh3sync-ack-{senderTopic}",
-                message = innerJson
+                Content = new StringContent(relayBody, Encoding.UTF8, "application/json")
             };
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linked.CancelAfter(TimeSpan.FromSeconds(28));
+            using var resp = await _http.SendAsync(req, linked.Token);
+            var rawText = await resp.Content.ReadAsStringAsync(linked.Token);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
+            try
+            {
+                using var doc = JsonDocument.Parse(rawText);
+                var root = doc.RootElement;
+                int innerStatus = root.TryGetProperty("status", out var st) && st.TryGetInt32(out var sInt) ? sInt : (int)resp.StatusCode;
+                string b64 = root.TryGetProperty("bodyBase64", out var bP) ? bP.GetString() ?? "" : "";
+                byte[] outBytes = !string.IsNullOrEmpty(b64) ? Convert.FromBase64String(b64) : Encoding.UTF8.GetBytes(rawText);
+                var respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (root.TryGetProperty("headers", out var hdrObj) && hdrObj.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var p in hdrObj.EnumerateObject())
+                        respHeaders[p.Name] = p.Value.GetString() ?? "";
+                }
+                bool ok = innerStatus >= 200 && innerStatus < 300;
+                return new RelayHttpResponse(ok, innerStatus, outBytes, respHeaders, ok ? null : $"HTTP {innerStatus}");
+            }
+            catch
+            {
+                return new RelayHttpResponse(resp.IsSuccessStatusCode, (int)resp.StatusCode, Encoding.UTF8.GetBytes(rawText), new(), resp.IsSuccessStatusCode ? null : rawText);
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            return false;
+            return new RelayHttpResponse(false, 502, Array.Empty<byte>(), new(), ex.Message);
         }
     }
 
-    public async Task<bool> SendLobbyHypeSfxPacketAsync(string targetCode, string senderCode, string sfxType)
+    private static bool IsAllowedRelayPath(string pathAndQuery)
     {
-        var cleanTarget = CleanTopicCode(targetCode);
-        if (string.IsNullOrWhiteSpace(cleanTarget)) return false;
+        var path = (pathAndQuery ?? "").Split('?')[0].Trim();
+        if (path.Equals("/api/auth/challenge", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/manifest", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/download-customs-pak", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.StartsWith("/api/download/", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/profile", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/friends/request", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/friends/accept", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/friends/decline", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/friends/unfriend", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/friends/check-status", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/friends/trust-upgrade", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/friends/trust-upgrade-accept", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/lobby/ready", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/lobby/roulette-roll", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/lobby/hype-sfx", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/lobby/play-invite", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private async Task HandleIncomingRelayRequestAsync(ClientWebSocket ws, string reqId, JsonElement payload, CancellationToken ct)
+    {
+        int status = 403;
+        string bodyB64 = "";
+        var respHeaders = new Dictionary<string, string>();
+        try
+        {
+            var methodStr = payload.TryGetProperty("method", out var mp) ? (mp.GetString() ?? "GET").ToUpperInvariant() : "GET";
+            var path = payload.TryGetProperty("path", out var pp) ? pp.GetString() ?? "/" : "/";
+            var contentType = payload.TryGetProperty("contentType", out var ctp) ? ctp.GetString() ?? "application/json" : "application/json";
+            var inB64 = payload.TryGetProperty("bodyBase64", out var bp) ? bp.GetString() ?? "" : "";
+
+            if (IsAllowedRelayPath(path))
+            {
+                var targetUrl = $"http://127.0.0.1:{LocalServerPort}{path}";
+                using var localReq = new HttpRequestMessage(methodStr == "POST" ? HttpMethod.Post : HttpMethod.Get, targetUrl);
+                localReq.Headers.TryAddWithoutValidation("X-GH3-Via-Relay", "1");
+
+                if (payload.TryGetProperty("headers", out var hdrs) && hdrs.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var h in hdrs.EnumerateObject())
+                    {
+                        var val = h.Value.GetString();
+                        if (!string.IsNullOrEmpty(val) && !h.Name.Equals("Host", StringComparison.OrdinalIgnoreCase))
+                            localReq.Headers.TryAddWithoutValidation(h.Name, val);
+                    }
+                }
+
+                if (methodStr == "POST" && !string.IsNullOrEmpty(inB64))
+                {
+                    var rawBytes = Convert.FromBase64String(inB64);
+                    localReq.Content = new ByteArrayContent(rawBytes);
+                    if (!string.IsNullOrWhiteSpace(contentType))
+                        localReq.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+                }
+
+                using var localResp = await _relayLocalHttp.SendAsync(localReq, ct);
+                status = (int)localResp.StatusCode;
+                var respBytes = await localResp.Content.ReadAsByteArrayAsync(ct);
+                bodyB64 = Convert.ToBase64String(respBytes);
+                foreach (var h in localResp.Headers)
+                    respHeaders[h.Key] = string.Join(",", h.Value);
+            }
+            else
+            {
+                status = 403;
+                bodyB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"error\":\"Forbidden over P2P relay\"}"));
+            }
+        }
+        catch (Exception ex)
+        {
+            status = 502;
+            bodyB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { error = ex.Message })));
+        }
 
         try
         {
-            var innerJson = JsonSerializer.Serialize(new
+            var respJson = JsonSerializer.Serialize(new
             {
-                type = "LOBBY_HYPE_SFX",
-                senderCode = NormalizeCode(senderCode),
-                sfxType = sfxType ?? "airhorn",
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                kind = "relay_resp",
+                reqId,
+                status,
+                headers = respHeaders,
+                bodyBase64 = bodyB64
             });
-
-            var ntfyPayload = new
+            await _wsSendLock.WaitAsync(ct);
+            try
             {
-                topic = $"gh3sync-req-{cleanTarget}",
-                message = innerJson
-            };
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
+                if (ws.State == WebSocketState.Open)
+                    await ws.SendAsync(Encoding.UTF8.GetBytes(respJson), WebSocketMessageType.Text, true, ct);
+            }
+            finally { _wsSendLock.Release(); }
         }
-        catch
+        catch { }
+    }
+
+    private async Task RunWorkerWebSocketLoopAsync(CancellationToken ct)
+    {
+        int backoffMs = 1500;
+        while (!ct.IsCancellationRequested)
         {
-            return false;
+            if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(AppConfig.Current.FriendCode))
+            {
+                IsWorkerWebSocketConnected = false;
+                try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { break; }
+                continue;
+            }
+
+            try
+            {
+                var baseUrl = GetWorkerBaseUrl();
+                var wsBase = baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    ? "wss://" + baseUrl.Substring(8)
+                    : "ws://" + baseUrl.Substring(7);
+                var wsUri = new Uri($"{wsBase}/ws?code={Uri.EscapeDataString(NormalizeCode(AppConfig.Current.FriendCode))}");
+
+                using var ws = new ClientWebSocket();
+                ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+                _activeWs = ws;
+
+                using var connCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                connCts.CancelAfter(TimeSpan.FromSeconds(10));
+                await ws.ConnectAsync(wsUri, connCts.Token);
+
+                IsWorkerWebSocketConnected = true;
+                backoffMs = 1500;
+                _logger?.LogInfo($"[WORKER WS] Connected real-time signaling & built-in relay hub ({wsUri.Host}).");
+
+                // Drain any pending Worker D1 inbox events immediately upon connect
+                await PollWorkerInboxAsync(ct);
+
+                var buf = new byte[65536];
+                while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+                {
+                    using var ms = new MemoryStream();
+                    WebSocketReceiveResult res;
+                    do
+                    {
+                        res = await ws.ReceiveAsync(new ArraySegment<byte>(buf), ct);
+                        if (res.MessageType == WebSocketMessageType.Close) break;
+                        ms.Write(buf, 0, res.Count);
+                    } while (!res.EndOfMessage);
+
+                    if (res.MessageType == WebSocketMessageType.Close) break;
+                    var text = Encoding.UTF8.GetString(ms.ToArray());
+                    if (string.IsNullOrWhiteSpace(text)) continue;
+
+                    using var doc = JsonDocument.Parse(text);
+                    var root = doc.RootElement;
+                    var kind = root.TryGetProperty("kind", out var kp) ? kp.GetString() ?? "" : "";
+                    if (kind == "signal" && root.TryGetProperty("payload", out var sigPayload))
+                    {
+                        var evId = root.TryGetProperty("id", out var idp) ? idp.GetString() ?? "" : "";
+                        HandleSignalJson(sigPayload.GetRawText(), evId);
+                        if (!string.IsNullOrEmpty(evId))
+                            _ = AckWorkerInboxAsync(new[] { evId }, ct);
+                    }
+                    else if (kind == "relay_req" && root.TryGetProperty("reqId", out var ridp) && root.TryGetProperty("payload", out var rpay))
+                    {
+                        var rId = ridp.GetString() ?? "";
+                        var rPayClone = rpay.Clone();
+                        _ = Task.Run(() => HandleIncomingRelayRequestAsync(ws, rId, rPayClone, ct), ct);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { break; }
+            catch { }
+            finally
+            {
+                IsWorkerWebSocketConnected = false;
+                _activeWs = null;
+            }
+
+            try
+            {
+                await Task.Delay(backoffMs, ct);
+                backoffMs = Math.Min(30_000, backoffMs * 2);
+            }
+            catch (OperationCanceledException) { break; }
         }
     }
 
-    public async Task<bool> SendLobbyPlayInvitePacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress)
+    private async Task PollWorkerInboxAsync(CancellationToken ct)
     {
-        var cleanTarget = CleanTopicCode(targetCode);
-        if (string.IsNullOrWhiteSpace(cleanTarget)) return false;
-
+        if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(AppConfig.Current.FriendCode)) return;
         try
         {
-            var innerJson = JsonSerializer.Serialize(new
-            {
-                type = "LOBBY_PLAY_INVITE",
-                senderCode = NormalizeCode(senderCode),
-                senderUsername = senderUsername ?? "Player",
-                senderAddress = (senderAddress ?? "").TrimEnd('/'),
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            });
+            var myNorm = NormalizeCode(AppConfig.Current.FriendCode);
+            var url = $"{GetWorkerBaseUrl()}/api/inbox?code={Uri.EscapeDataString(myNorm)}";
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(5.0));
+            using var resp = await _http.GetAsync(url, cts.Token);
+            if (!resp.IsSuccessStatusCode) return;
 
-            var ntfyPayload = new
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            if (doc.RootElement.TryGetProperty("events", out var events) && events.ValueKind == JsonValueKind.Array)
             {
-                topic = $"gh3sync-req-{cleanTarget}",
-                message = innerJson
-            };
-
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
+                var ackIds = new List<string>();
+                foreach (var ev in events.EnumerateArray())
+                {
+                    var id = ev.TryGetProperty("id", out var idp) ? idp.GetString() ?? "" : "";
+                    if (ev.TryGetProperty("payload", out var pay))
+                    {
+                        HandleSignalJson(pay.GetRawText(), id);
+                        if (!string.IsNullOrEmpty(id)) ackIds.Add(id);
+                    }
+                }
+                if (ackIds.Count > 0)
+                    await AckWorkerInboxAsync(ackIds, ct);
+            }
         }
-        catch
-        {
-            return false;
-        }
+        catch { }
     }
 
-    public async Task<bool> SendLobbySessionJoinPacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress)
+    private async Task AckWorkerInboxAsync(IEnumerable<string> ids, CancellationToken ct)
     {
-        var cleanTarget = CleanTopicCode(targetCode);
-        if (string.IsNullOrWhiteSpace(cleanTarget)) return false;
+        var idList = ids.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+        if (idList.Count == 0 || !IsWorkerConfigured()) return;
+        try
+        {
+            var myNorm = NormalizeCode(AppConfig.Current.FriendCode);
+            var body = JsonSerializer.Serialize(new { code = myNorm, ids = idList });
+            using var req = BuildSignedWorkerPost("/api/inbox/ack", body, myNorm);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(5.0));
+            await _http.SendAsync(req, cts.Token);
+        }
+        catch { }
+    }
+
+    private bool WasUnfriendedSince(string senderCode, long msgTimestamp)
+    {
+        if (string.IsNullOrWhiteSpace(senderCode) || AppConfig.Current.UnfriendedTimestampsUtc == null) return false;
+        var norm = NormalizeCode(senderCode);
+        if (AppConfig.Current.UnfriendedTimestampsUtc.TryGetValue(norm, out var ufTs))
+        {
+            // Ignore stale friend-request / acceptance replays older than or equal to the unfriend moment
+            if (msgTimestamp <= 0 || msgTimestamp <= ufTs) return true;
+        }
+        return false;
+    }
+
+    private void HandleSignalJson(string msgText, string msgId = "")
+    {
+        if (string.IsNullOrWhiteSpace(msgText) || !msgText.TrimStart().StartsWith("{")) return;
+        if (!string.IsNullOrEmpty(msgId))
+        {
+            lock (_dedupLock)
+            {
+                if (_processedMessageIds.Contains(msgId)) return;
+                _processedMessageIds.Add(msgId);
+                if (_processedMessageIds.Count > 1000) _processedMessageIds.Clear();
+            }
+        }
 
         try
         {
-            var innerJson = JsonSerializer.Serialize(new
-            {
-                type = "LOBBY_SESSION_JOIN",
-                senderCode = NormalizeCode(senderCode),
-                senderUsername = senderUsername ?? "Player",
-                senderAddress = (senderAddress ?? "").TrimEnd('/'),
-                timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            });
+            using var msgDoc = JsonDocument.Parse(msgText);
+            var mr = msgDoc.RootElement;
+            string type = mr.TryGetProperty("type", out var tp) ? tp.GetString() ?? "" : "";
+            string sCode = mr.TryGetProperty("senderCode", out var sc) ? sc.GetString() ?? "" : "";
+            string sName = mr.TryGetProperty("senderUsername", out var sn) ? sn.GetString() ?? "Friend" : "Friend";
+            string sAddr = mr.TryGetProperty("senderAddress", out var sa) ? sa.GetString() ?? "" : "";
+            string sTok = mr.TryGetProperty("senderToken", out var st) ? st.GetString() ?? "" : "";
+            bool isTrusted = !mr.TryGetProperty("isTrusted", out var it) || it.GetBoolean();
+            long msgTs = mr.TryGetProperty("timestamp", out var tsP) && tsP.TryGetInt64(out var pTs) ? pTs : 0;
 
-            var ntfyPayload = new
-            {
-                topic = $"gh3sync-req-{cleanTarget}",
-                message = innerJson
-            };
+            string tCode = mr.TryGetProperty("targetCode", out var tc) ? tc.GetString() ?? "" : sCode;
+            string tName = mr.TryGetProperty("targetUsername", out var tn) ? tn.GetString() ?? "Friend" : sName;
+            string tAddr = mr.TryGetProperty("targetAddress", out var ta) ? ta.GetString() ?? "" : sAddr;
+            string tTok = mr.TryGetProperty("targetToken", out var tt) ? tt.GetString() ?? "" : sTok;
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
-            var resp = await _http.PostAsJsonAsync("https://ntfy.sh", ntfyPayload, cts.Token);
-            return resp.IsSuccessStatusCode;
+            var myNorm = NormalizeCode(AppConfig.Current.FriendCode);
+
+            if (type == "UNFRIEND" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                _friends.ReceiveUnfriend(sCode);
+                OnPeerUnfriended?.Invoke(NormalizeCode(sCode));
+                _logger?.LogInfo($"[SIGNALING] Peer {sCode} unfriended mutually — removed locally.");
+                return;
+            }
+
+            if (type == "FRIEND_REQUEST" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                if (WasUnfriendedSince(sCode, msgTs)) return;
+                _friends.ReceiveIncomingRequest(sCode, sName, sAddr, sTok, isTrusted);
+                _logger?.LogInfo($"[SIGNALING] Received friend request from {sName} ({sCode}) at {sAddr} [Trusted: {isTrusted}]");
+            }
+            else if (type == "TRUST_UPGRADE_REQUEST" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                if (WasUnfriendedSince(sCode, msgTs)) return;
+                _friends.ReceiveTrustUpgradeRequest(sCode, sName, sAddr, sTok);
+                _logger?.LogInfo($"[SIGNALING] Received trust upgrade request from {sName} ({sCode})");
+            }
+            else if (type == "FRIEND_ACCEPT" && !string.IsNullOrWhiteSpace(tCode) && !NormalizeCode(tCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                if (WasUnfriendedSince(tCode, msgTs)) return;
+                _friends.HandleRemoteAcceptance(tCode, tName, tAddr, tTok);
+                _logger?.LogInfo($"[SIGNALING] Remote friend {tName} ({tCode}) accepted friend request!");
+            }
+            else if (type == "TRUST_UPGRADE_ACCEPT" && !string.IsNullOrWhiteSpace(tCode) && !NormalizeCode(tCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                if (WasUnfriendedSince(tCode, msgTs)) return;
+                _friends.ProcessTrustUpgradeAccepted(tCode, tName, tAddr, tTok);
+                _logger?.LogInfo($"[SIGNALING] Remote friend {tName} ({tCode}) accepted trust upgrade!");
+            }
+            else if (type == "LOBBY_READY_STATE" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                bool isReady = mr.TryGetProperty("isReady", out var rp) && rp.GetBoolean();
+                var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(NormalizeCode(sCode), StringComparison.OrdinalIgnoreCase));
+                if (existingFriend != null) existingFriend.IsLobbyReady = isReady;
+                OnPeerReadyChanged?.Invoke(sCode, isReady);
+            }
+            else if (type == "LOBBY_ROULETTE_ROLL" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                int seed = mr.TryGetProperty("seed", out var sp) ? sp.GetInt32() : 0;
+                var songIds = new List<string>();
+                if (mr.TryGetProperty("songIds", out var sArr) && sArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in sArr.EnumerateArray())
+                        if (!string.IsNullOrWhiteSpace(item.GetString())) songIds.Add(item.GetString()!);
+                }
+                OnPeerRouletteRoll?.Invoke(sCode, seed, songIds);
+            }
+            else if (type == "LOBBY_HYPE_SFX" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                string sfxType = mr.TryGetProperty("sfxType", out var sfp) ? sfp.GetString() ?? "airhorn" : "airhorn";
+                OnPeerHypeSfx?.Invoke(sCode, sfxType);
+            }
+            else if (type == "LOBBY_PLAY_INVITE" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                OnPeerPlayInvite?.Invoke(sCode, sName, sAddr);
+            }
+            else if (type == "LOBBY_SESSION_JOIN" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                OnPeerLobbyJoin?.Invoke(sCode, sName, sAddr);
+            }
         }
-        catch
-        {
-            return false;
-        }
+        catch { }
     }
 
     private async Task RunSignalingLoopAsync(CancellationToken ct)
@@ -739,34 +1328,45 @@ public class SignalingRelayService
                 var myCode = AppConfig.Current.FriendCode;
                 var myCleanTopic = CleanTopicCode(myCode);
                 var myBestAddress = FriendService.BestAddressProvider?.Invoke() ?? "";
+                var myEndpoints = BestEndpointsProvider?.Invoke();
 
-                // 1. Publish our live heartbeat
+                // 1. Publish our live heartbeat + multi-path endpoints
                 if (!string.IsNullOrWhiteSpace(myCleanTopic))
                 {
-                    await PublishHeartbeatAsync(myCode, AppConfig.Current.Username, myBestAddress);
+                    await PublishHeartbeatAsync(myCode, AppConfig.Current.Username, myBestAddress, myEndpoints);
                 }
 
-                // 2. Poll for incoming friend requests and acceptances
+                // 2. Poll Worker inbox OR legacy ntfy signaling channels
                 if (!string.IsNullOrWhiteSpace(myCleanTopic))
                 {
-                    await PollRequestsTopicAsync(myCleanTopic, ct);
-                    await PollAcceptTopicAsync(myCleanTopic, ct);
-                }
-
-                // 3. Guaranteed background delivery for Outgoing Pending Requests (Xbox-style offline-tolerant sync)
-                var outgoingPending = AppConfig.Current.FriendRequests
-                    .Where(r => r.Direction.Equals("Outgoing", StringComparison.OrdinalIgnoreCase) && r.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                foreach (var pending in outgoingPending)
-                {
-                    var targetClean = CleanTopicCode(pending.FriendCode);
-                    if (!string.IsNullOrWhiteSpace(targetClean))
+                    if (IsWorkerConfigured())
                     {
-                        await SendFriendRequestPacketAsync(pending.FriendCode, myCode, AppConfig.Current.Username, myBestAddress, pending.ProposedTrustToken, pending.IsTrustedRequest);
+                        await PollWorkerInboxAsync(ct);
+                    }
+                    else
+                    {
+                        await PollRequestsTopicAsync(myCleanTopic, ct);
+                        await PollAcceptTopicAsync(myCleanTopic, ct);
                     }
                 }
 
-                // 4. Staggered address update for existing friends (every 2nd cycle to stay well within rate limits)
+                // 3. Offline-tolerant retry ONLY when Worker is not configured (Worker already stores D1 inbox)
+                if (!IsWorkerConfigured())
+                {
+                    var outgoingPending = AppConfig.Current.FriendRequests
+                        .Where(r => r.Direction.Equals("Outgoing", StringComparison.OrdinalIgnoreCase) && r.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    foreach (var pending in outgoingPending)
+                    {
+                        var targetClean = CleanTopicCode(pending.FriendCode);
+                        if (!string.IsNullOrWhiteSpace(targetClean))
+                        {
+                            await SendFriendRequestPacketAsync(pending.FriendCode, myCode, AppConfig.Current.Username, myBestAddress, pending.ProposedTrustToken, pending.IsTrustedRequest);
+                        }
+                    }
+                }
+
+                // 4. Staggered address & multi-endpoint refresh for existing friends
                 if (cycleIndex % 2 == 0)
                 {
                     var friends = AppConfig.Current.Friends.ToList();
@@ -775,12 +1375,21 @@ public class SignalingRelayService
                         var fTopic = CleanTopicCode(friend.FriendCode);
                         if (string.IsNullOrWhiteSpace(fTopic)) continue;
 
-                        var (found, _, liveAddr, _) = await ResolvePeerAsync(friend.FriendCode);
-                        if (found && !string.IsNullOrWhiteSpace(liveAddr) && friend.LastAddress != liveAddr)
+                        var (found, _, liveAddr, _, eps, _) = await ResolvePeerWithEndpointsAsync(friend.FriendCode);
+                        if (found)
                         {
-                            friend.LastAddress = liveAddr;
-                            AppConfig.Save();
-                            _logger?.LogInfo($"[SIGNALING] Auto-updated live address for {friend.Username} to: {liveAddr}");
+                            bool changed = false;
+                            if (!string.IsNullOrWhiteSpace(liveAddr) && friend.LastAddress != liveAddr)
+                            {
+                                friend.LastAddress = liveAddr;
+                                changed = true;
+                            }
+                            if (eps.Count > 0 && !eps.SequenceEqual(friend.Endpoints ?? new List<string>()))
+                            {
+                                friend.Endpoints = eps;
+                                changed = true;
+                            }
+                            if (changed) AppConfig.Save();
                         }
                     }
                 }
@@ -812,128 +1421,15 @@ public class SignalingRelayService
             var rawJson = await resp.Content.ReadAsStringAsync(cts.Token);
             if (string.IsNullOrWhiteSpace(rawJson)) return;
 
-            var lines = rawJson.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            foreach (var line in lines)
+            foreach (var line in rawJson.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;
-
                 var id = root.TryGetProperty("id", out var ip) ? ip.GetString() ?? "" : "";
-                if (!string.IsNullOrEmpty(id) && _processedMessageIds.Contains(id)) continue;
-                if (!string.IsNullOrEmpty(id)) _processedMessageIds.Add(id);
-
                 if (root.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
                 {
-                    var msgText = msgProp.GetString() ?? "";
-                    if (msgText.StartsWith("{") && msgText.EndsWith("}"))
-                    {
-                        string type = "";
-                        string sCode = "";
-                        string sName = "Friend";
-                        string sAddr = "";
-                        string sTok = "";
-
-                        bool isTrusted = true;
-                        try
-                        {
-                            using var msgDoc = JsonDocument.Parse(msgText);
-                            var mr = msgDoc.RootElement;
-                            type = mr.TryGetProperty("type", out var tp) ? tp.GetString() ?? "" : "";
-                            sCode = mr.TryGetProperty("senderCode", out var sc) ? sc.GetString() ?? "" : "";
-                            sName = mr.TryGetProperty("senderUsername", out var sn) ? sn.GetString() ?? "Friend" : "Friend";
-                            sAddr = mr.TryGetProperty("senderAddress", out var sa) ? sa.GetString() ?? "" : "";
-                            sTok = mr.TryGetProperty("senderToken", out var st) ? st.GetString() ?? "" : "";
-                            if (mr.TryGetProperty("isTrusted", out var it)) isTrusted = it.GetBoolean();
-                        }
-                        catch
-                        {
-                            type = ExtractField(msgText, "type");
-                            sCode = ExtractField(msgText, "senderCode");
-                            sName = ExtractField(msgText, "senderUsername");
-                            sAddr = ExtractField(msgText, "senderAddress");
-                            sTok = ExtractField(msgText, "senderToken");
-                            var trField = ExtractField(msgText, "isTrusted");
-                            if (bool.TryParse(trField, out var parsedTr)) isTrusted = parsedTr;
-                        }
-
-                        if (type == "FRIEND_REQUEST" && !string.IsNullOrWhiteSpace(sCode) && !sCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _friends.ReceiveIncomingRequest(sCode, sName, sAddr, sTok, isTrusted);
-                            _logger?.LogInfo($"[SIGNALING] Received friend request from {sName} ({sCode}) at {sAddr} [Trusted: {isTrusted}]");
-                        }
-                        else if (type == "TRUST_UPGRADE_REQUEST" && !string.IsNullOrWhiteSpace(sCode) && !sCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _friends.ReceiveTrustUpgradeRequest(sCode, sName, sAddr, sTok);
-                            _logger?.LogInfo($"[SIGNALING] Received trust upgrade request from {sName} ({sCode}) at {sAddr}");
-                        }
-                        else if (type == "LOBBY_READY_STATE" && !string.IsNullOrWhiteSpace(sCode) && !sCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            bool isReady = false;
-                            try
-                            {
-                                using var msgDoc = JsonDocument.Parse(msgText);
-                                if (msgDoc.RootElement.TryGetProperty("isReady", out var rp))
-                                    isReady = rp.GetBoolean();
-                            }
-                            catch { }
-
-                            var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(sCode, StringComparison.OrdinalIgnoreCase));
-                            if (existingFriend != null)
-                            {
-                                existingFriend.IsLobbyReady = isReady;
-                            }
-                            OnPeerReadyChanged?.Invoke(sCode, isReady);
-                            _logger?.LogInfo($"[SIGNALING] Received lobby ready state from {sCode}: {isReady}");
-                        }
-                        else if (type == "LOBBY_ROULETTE_ROLL" && !string.IsNullOrWhiteSpace(sCode) && !sCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            int seed = 0;
-                            var songIds = new List<string>();
-                            try
-                            {
-                                using var msgDoc = JsonDocument.Parse(msgText);
-                                var mr = msgDoc.RootElement;
-                                if (mr.TryGetProperty("seed", out var sp)) seed = sp.GetInt32();
-                                if (mr.TryGetProperty("songIds", out var sa) && sa.ValueKind == JsonValueKind.Array)
-                                {
-                                    foreach (var item in sa.EnumerateArray())
-                                    {
-                                        var sId = item.GetString();
-                                        if (!string.IsNullOrWhiteSpace(sId)) songIds.Add(sId);
-                                    }
-                                }
-                            }
-                            catch { }
-
-                            OnPeerRouletteRoll?.Invoke(sCode, seed, songIds);
-                            _logger?.LogInfo($"[SIGNALING] Received party roulette roll from {sCode} with {songIds.Count} songs (seed {seed})");
-                        }
-                        else if (type == "LOBBY_HYPE_SFX" && !string.IsNullOrWhiteSpace(sCode) && !sCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            string sfxType = "airhorn";
-                            try
-                            {
-                                using var msgDoc = JsonDocument.Parse(msgText);
-                                var mr = msgDoc.RootElement;
-                                if (mr.TryGetProperty("sfxType", out var st)) sfxType = st.GetString() ?? "airhorn";
-                            }
-                            catch { }
-
-                            OnPeerHypeSfx?.Invoke(sCode, sfxType);
-                            _logger?.LogInfo($"[SIGNALING] Received lobby hype sound effect '{sfxType}' from {sCode}");
-                        }
-                        else if (type == "LOBBY_PLAY_INVITE" && !string.IsNullOrWhiteSpace(sCode) && !sCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            OnPeerPlayInvite?.Invoke(sCode, sName, sAddr);
-                            _logger?.LogInfo($"[SIGNALING] Received 'ROCK OUT' play invite from {sName} ({sCode}) at {sAddr}");
-                        }
-                        else if (type == "LOBBY_SESSION_JOIN" && !string.IsNullOrWhiteSpace(sCode) && !sCode.Equals(AppConfig.Current.FriendCode, StringComparison.OrdinalIgnoreCase))
-                        {
-                            OnPeerLobbyJoin?.Invoke(sCode, sName, sAddr);
-                            _logger?.LogInfo($"[SIGNALING] Received multiplayer lobby session sync from {sName} ({sCode}) at {sAddr}");
-                        }
-                    }
+                    HandleSignalJson(msgProp.GetString() ?? "", id);
                 }
             }
         }
@@ -954,58 +1450,15 @@ public class SignalingRelayService
             var rawJson = await resp.Content.ReadAsStringAsync(cts.Token);
             if (string.IsNullOrWhiteSpace(rawJson)) return;
 
-            var lines = rawJson.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            foreach (var line in lines)
+            foreach (var line in rawJson.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;
-
                 var id = root.TryGetProperty("id", out var ip) ? ip.GetString() ?? "" : "";
-                if (!string.IsNullOrEmpty(id) && _processedMessageIds.Contains(id)) continue;
-                if (!string.IsNullOrEmpty(id)) _processedMessageIds.Add(id);
-
                 if (root.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
                 {
-                    var msgText = msgProp.GetString() ?? "";
-                    if (msgText.StartsWith("{") && msgText.EndsWith("}"))
-                    {
-                        string type = "";
-                        string tCode = "";
-                        string tName = "Friend";
-                        string tAddr = "";
-                        string tTok = "";
-
-                        try
-                        {
-                            using var msgDoc = JsonDocument.Parse(msgText);
-                            var mr = msgDoc.RootElement;
-                            type = mr.TryGetProperty("type", out var tp) ? tp.GetString() ?? "" : "";
-                            tCode = mr.TryGetProperty("targetCode", out var tc) ? tc.GetString() ?? "" : "";
-                            tName = mr.TryGetProperty("targetUsername", out var tn) ? tn.GetString() ?? "Friend" : "Friend";
-                            tAddr = mr.TryGetProperty("targetAddress", out var ta) ? ta.GetString() ?? "" : "";
-                            tTok = mr.TryGetProperty("targetToken", out var tt) ? tt.GetString() ?? "" : "";
-                        }
-                        catch
-                        {
-                            type = ExtractField(msgText, "type");
-                            tCode = ExtractField(msgText, "targetCode");
-                            tName = ExtractField(msgText, "targetUsername");
-                            tAddr = ExtractField(msgText, "targetAddress");
-                            tTok = ExtractField(msgText, "targetToken");
-                        }
-
-                        if (type == "FRIEND_ACCEPT" && !string.IsNullOrWhiteSpace(tCode))
-                        {
-                            _friends.HandleRemoteAcceptance(tCode, tName, tAddr, tTok);
-                            _logger?.LogInfo($"[SIGNALING] Remote friend {tName} ({tCode}) accepted friend request!");
-                        }
-                        else if (type == "TRUST_UPGRADE_ACCEPT" && !string.IsNullOrWhiteSpace(tCode))
-                        {
-                            _friends.ProcessTrustUpgradeAccepted(tCode, tName, tAddr, tTok);
-                            _logger?.LogInfo($"[SIGNALING] Remote friend {tName} ({tCode}) accepted trust upgrade!");
-                        }
-                    }
+                    HandleSignalJson(msgProp.GetString() ?? "", id);
                 }
             }
         }

@@ -4,6 +4,21 @@ Created by **Mad Scientist** ([tbailey639](https://github.com/tbailey639)). Nota
 
 ---
 
+## [v1.6.0] - 2026-12-10 — Onogami Studio v3, Full-Song Stadium Chants, Multi-Path P2P Relay & OpenSpy Edition
+
+### 🎸 Onogami Song Creator v3 & Full-Song Stadium Chants
+* **Full-Song Per-Song Stadium Choir (Zero Claps, Zero Bleed):** Removed the old static crowd bed and built per-song full-song crowd synthesis (`-12 st` chest unison + 16-voice stereo arena choir + continuous key-tuned sustain bed across Intro, Verses, Solos, and Choruses). Blended directly into Backing Stream 2 via FFmpeg mastering (`-13.5 LUFS, -1.0 dBTP @ 48 kHz`) so it is clearly audible in all game modes.
+* **30.0s Menu Previews & Stale Cleanup:** Auto-generates crisp 30.0s menu preview slices (`1.5s` fade-in, `2.5s` fade-out) for both Studio Master and Multi-Stem songs, and removes stale `song_crowd.wav` / `.gh3sig` artifacts when disabled.
+* **Tighter Charting & Hard Audio End Cutoff:** Upgraded Basic Pitch + Librosa analysis (`hop=128`, dual-band `1.1–6.8 kHz` pick flux + overtone suppression), `<= 18 ms` tight snap quantization (zero off-beat riff pulls), `65–240 BPM` half/double octave scoring, hard truncation at musical ending cutoff across all difficulties (zero trailing phantom notes past applause/fadeout), mirrored `DoubleBass == DoubleRhythm` Co-Op tracks, and post-compile PAK/FSB verification.
+
+### 🌐 Multi-Path P2P Relay, Hardened Auth, Symmetric Unfriend & OpenSpy
+* **Cloudflare Workers + D1 + Durable Objects WebSocket & Built-In Relay:** Added full client & worker stack for persistent ECDSA-verified online/offline search, `<100ms` WebSocket signaling, inbox ACKs, and Built-In HTTP-over-WS CGNAT relay (eliminating forced `cloudflared` quick-tunnel spawns on startup).
+* **Multi-Endpoint Racing & No IP-Locked Nonces:** Peers advertise and concurrently race LAN, Tailscale/ZeroTier Mesh, UPnP Public IP, DDNS, and Built-In Relay paths; Challenge-HMAC nonces no longer break across multi-path failovers.
+* **Zero-Trust Unfriend & Token Hardening:** Removed unauthenticated `X-GH3-Sender-Code` header bypasses, unified mutual trust secrets, and implemented symmetric unfriend across HTTP, WebSocket/Signaling, and D1 (revoking access immediately with HTTP `401/403` and clearing both peers cleanly).
+* **OpenSpy & Pre-Launch Lobby Readiness:** Added 1-click OpenSpy (`openspy.net`) Windows hosts redirection/restore, UPnP GameSpy UDP forwarding (`6500, 13139, 27900, 29900`), and live slot/parity readiness badges in the P2P Lobby.
+
+---
+
 ## [v1.5.9] - 2026-11-23 — Definitive Startup Crash Fix & Single-File Assembly Resource Packaging
 
 * **Fixed TypeConverterMarkupExtension Startup Crash:** Resolved the `System.Windows.Baml2006.TypeConverterMarkupExtension` / `ArgumentNullException: Value cannot be null. (Parameter 'path1')` exception at `MainWindow.InitializeComponent()` by updating all WPF Pack URIs to explicit assembly component paths (`pack://application:,,,/GH3-Sync;component/Assets/...`). This eliminates `ContentFilePart.GetStreamCore()` looking for loose content files via null `ResourceAssemblyLocation` in single-file published packages.

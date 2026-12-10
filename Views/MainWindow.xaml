@@ -71,7 +71,7 @@
                             <TextBlock Text="GH3" FontSize="21" FontWeight="Black" Foreground="{DynamicResource TextPrimary}"/>
                             <TextBlock Text="-SYNC" FontSize="21" FontWeight="Black" Foreground="{DynamicResource FlameGradient}"/>
                             <Border Background="{DynamicResource VersionBadgeBg}" BorderBrush="{DynamicResource VersionBadgeBorder}" BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.5.9" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.6.0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
                             </Border>
                         </StackPanel>
                         <TextBlock Text="Guitar Hero III Companion  •  Studio Edition  •  by Mad Scientist" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
@@ -154,8 +154,8 @@
                     <TextBlock Text="WHAT'S NEW" FontSize="10.5" FontWeight="Black" Foreground="#000000"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.5.9: Fixed TypeConverter Single-File Crash &amp; Authentic GH3 Stage" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
-                    <TextBlock x:Name="WhatsNewSubtitleText" Text="• Fixed TypeConverterMarkupExtension crash on startup • Authentic GH3 Concert Highway Stage • Fully Signed Single-File Executable" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.6.0: Onogami Studio v3, Full-Song Chants &amp; OpenSpy Multi-Path P2P" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
+                    <TextBlock x:Name="WhatsNewSubtitleText" Text="• Full-Song Stereo Stadium Chants • 65–240 BPM &amp; Cutoff Charting • Multi-Path P2P + Built-In Relay + Symmetric Unfriend + OpenSpy" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
                 </StackPanel>
                 <Button Grid.Column="2" Content="✕" Style="{StaticResource OutlineButton}" Padding="10,4" VerticalAlignment="Center" Click="DismissWhatsNewBanner_Click" ToolTip="Dismiss What's New"/>
             </Grid>
@@ -1207,6 +1207,40 @@
                             </Grid>
                         </Border>
 
+                        <!-- OpenSpy, Multi-Path P2P & Pre-Launch Parity Readiness Card -->
+                        <Border x:Name="LobbyOpenSpyCard" Style="{StaticResource GhCard}" BorderBrush="#38BDF8" Margin="0,0,0,12" Padding="12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <TextBlock Text="🌐 Online Multiplayer &amp; OpenSpy Readiness" FontSize="14.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,0,6,0">
+                                            <TextBlock x:Name="OpenSpyStatusBadgeText" Text="Checking OpenSpy..." FontSize="11" FontWeight="Bold" Foreground="#E2E8F0"/>
+                                        </Border>
+                                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,0,6,0">
+                                            <TextBlock x:Name="MeshVpnBadgeText" Text="Mesh: Scanning..." FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                                        </Border>
+                                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,0,6,0">
+                                            <TextBlock x:Name="WorkerRelayBadgeText" Text="Relay: Ready" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                                        </Border>
+                                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2">
+                                            <TextBlock x:Name="LobbySlotParityBadgeText" Text="Customs Slots: Local Only" FontSize="11" FontWeight="Bold" Foreground="#FBBF24"/>
+                                        </Border>
+                                    </WrapPanel>
+                                    <CheckBox x:Name="LobbyOpenSpyLaunchChk" Content="Run OpenSpy + UPnP UDP GameSpy (6500/13139/27900/29900) pre-flight check before launching GH3"
+                                              FontSize="11.5" Checked="LobbyOpenSpyLaunchChk_Changed" Unchecked="LobbyOpenSpyLaunchChk_Changed"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="SetupOpenSpyBtn" Content="🌐 Setup OpenSpy" Style="{StaticResource BlueButton}" Padding="11,6" Margin="0,0,6,0" Click="SetupOpenSpyBtn_Click" ToolTip="Redirect legacy GameSpy hosts to live openspy.net in Windows hosts file"/>
+                                    <Button x:Name="RestoreOpenSpyBtn" Content="Restore Hosts" Style="{StaticResource OutlineButton}" Padding="9,6" Margin="0,0,6,0" Click="RestoreOpenSpyBtn_Click" ToolTip="Remove GH3-Sync OpenSpy entries from Windows hosts file"/>
+                                    <Button Content="↻ Check" Style="{StaticResource OutlineButton}" Padding="9,6" Click="RefreshOpenSpyBtn_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
                         <!-- 1-Click Friends in Lobby Card (Option B - HERO ELEMENT) -->
                         <Border Style="{StaticResource GhCard}" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource AccentFlame}" BorderThickness="1.5" Margin="0,0,0,12">
                             <StackPanel>
@@ -1579,8 +1613,11 @@
                                     <CheckBox x:Name="SettingsDirectInstallChk" Content="Install imported and synced songs directly into Guitar Hero III" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsMinLaunchChk" Content="Minimize GH3-Sync to system tray when launching GH3.exe" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsP2pOnlineChk" Content="Online P2P Sharing Enabled (uncheck for Offline Mode — blocks external peers &amp; closes UPnP port 7373)" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="SettingsUseBuiltInRelayChk" Content="Enable Built-In Cloudflare Worker Relay fallback when direct P2P / UPnP is blocked by CGNAT" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Cloudflare Worker Signaling &amp; Relay URL (Leave blank for local/rendezvous P2P)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="SettingsWorkerRelayUrlBox" Margin="0,0,0,10" FontFamily="Consolas" ToolTip="Example: https://gh3-sync-signaling.yourname.workers.dev"/>
                                     <CheckBox x:Name="SettingsDiscordRpcChk" Content="Enable Discord Rich Presence (show live Guitar Hero III / GH3-Sync status on Discord)" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsNormalizeDefaultChk" Content="Auto-Normalize created song volume to -14 LUFS by default (matches official GH3 loudness)" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="SettingsNormalizeDefaultChk" Content="Auto-Normalize created song volume via two-pass linear mastering (-13.5 LUFS @ 48 kHz)" Margin="0,0,0,10"/>
 
                                     <!-- Language & Internationalization -->
                                     <TextBlock Text="Language &amp; Internationalization (8 Supported Languages)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,6"/>
@@ -1995,10 +2032,10 @@
                                         • Click "🗑️ Clear Form" at any time to instantly reset all metadata fields, audio paths, trim points, and album art previews in one click.
                                     </TextBlock>
 
-                                    <TextBlock Text="2. Live Concert Crowd Sing-Along &amp; Chants (4x Streak &amp; Star Power)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
+                                    <TextBlock Text="2. Live Concert Crowd Sing-Along &amp; Chants (Full-Song Backing Mix)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
                                     <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
-                                        • GH3-Sync features a physical stadium choir synthesizer that isolates melodic formants and generates authentic concert audience sing-alongs ("Whoa-oh-oh", stadium antiphony, and cheering) with 20,000-seat arena acoustic reverberation.&#x0a;
-                                        • In-Game Dynamic Modulation: The concert crowd sing-along is compiled directly into the official 4th soundbank stream (Stream 3). When you hit your note streak and reach a 4x multiplier (green rock lightbar), the crowd un-mutes and sings the song along with you. When you tilt for Star Power, the audience screams and chants at maximum concert volume!
+                                        • GH3-Sync synthesizes a dedicated per-song stadium crowd track from that track's own vocal and melodic stems (zero foreign song bleed, zero chorus claps), layering a -12 st chest unison, 16-voice stereo arena choir, and continuous key-tuned sustain bed across Intro, Verses, Solos, and Choruses.&#x0a;
+                                        • Full-Song Playback: The concert crowd track is cleanly mastered directly into Backing Stream 2 alongside the studio mix, so you hear the stadium crowd continuously in every single-player and multiplayer mode without needing Star Power to un-mute it.
                                     </TextBlock>
 
                                     <TextBlock Text="3. Managing My Customs, 3-Dot [⋮] Menu &amp; Batch Operations" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
@@ -2040,7 +2077,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock x:Name="CreditsVersionTitle" Text="GH3-Sync v1.5.9 — Created by Mad Scientist" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                        <TextBlock x:Name="CreditsVersionTitle" Text="GH3-Sync v1.6.0 — Created by Mad Scientist" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
                                             <TextBlock Text="GitHub: " FontSize="12.5" Foreground="{DynamicResource TextMuted}"/>
                                             <TextBlock FontSize="12.5">
@@ -2051,7 +2088,7 @@
                                                 <Hyperlink NavigateUri="https://github.com/tbailey639/GH3-Sync" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource CardInfoTitle}">GH3-Sync Repository</Hyperlink>
                                             </TextBlock>
                                         </StackPanel>
-                                        <TextBlock x:Name="AboutUpdateStatus" Text="Version 1.5.9 (Fixed TypeConverter Startup Crash &amp; Authentic GH3 Highway)" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock x:Name="AboutUpdateStatus" Text="Version 1.6.0 (Onogami Studio v3, Full-Song Crowd, Multi-Path P2P Relay &amp; OpenSpy)" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="Check for Updates" Style="{StaticResource FlameButton}" VerticalAlignment="Center" Click="CheckUpdatesBtn_Click"/>
                                 </Grid>

@@ -53,6 +53,7 @@ public class DemucsSeparationResult
     public List<double> MeasureEnergies { get; set; } = new();
     public List<DetectedMusicalSection> DetectedSections { get; set; } = new();
     public double PreciseBpm { get; set; }
+    public double AudioEndCutoffSeconds { get; set; }
     public bool IsStudioConstantTempo { get; set; } = true;
     public bool IsGuitarDominant { get; set; } = true;
     public string ResolvedLeadFocus { get; set; } = "Guitar";
@@ -504,6 +505,7 @@ focus_arg = (sys.argv[3] if len(sys.argv) > 3 else 'auto').strip().lower()
 out_json = sys.argv[4]
 
 SR = 22050
+HOP = 128
 
 def load_mono(path):
     if not path or not os.path.exists(path):
@@ -522,7 +524,63 @@ def stem_stats(y):
     active_ratio = float(np.mean(rms > 0.015))
     return mean_rms, active_ratio
 
-def run_bp(wav_path, onset_th=0.42, frame_th=0.28, min_len=50.0, min_freq=75.0, max_freq=1400.0):
+def compute_audio_end_cutoff(mix_y, ys, duration):
+    if mix_y is None or len(mix_y) < SR * 6:
+        return duration
+    win = int(SR * 0.10)
+    n_win = len(mix_y) // win
+    if n_win < 20:
+        return duration
+
+    # Measure combined melodic + mix RMS per 100ms frame
+    melodic_list = [ys.get(k) for k in ('guitar', 'other', 'piano', 'vocals', 'bass') if ys.get(k) is not None]
+    mix_sq = np.array([float(np.sqrt(np.mean(mix_y[i*win:(i+1)*win]**2))) for i in range(n_win)], dtype=np.float32)
+    mel_sq = np.zeros(n_win, dtype=np.float32)
+    for m in melodic_list:
+        lim = min(n_win, len(m) // win)
+        for i in range(lim):
+            v = float(np.sqrt(np.mean(m[i*win:(i+1)*win]**2)))
+            if v > mel_sq[i]:
+                mel_sq[i] = v
+
+    core_mix = mix_sq[int(n_win * 0.10):int(n_win * 0.72)]
+    core_pos = core_mix[core_mix > 0.005]
+    mix_med = float(np.median(core_pos)) if len(core_pos) > 5 else 0.05
+    mix_floor = max(0.006, mix_med * 0.075)
+
+    core_mel = mel_sq[int(n_win * 0.10):int(n_win * 0.72)]
+    mel_pos = core_mel[core_mel > 0.003]
+    mel_med = float(np.median(mel_pos)) if len(mel_pos) > 5 else 0.03
+    mel_floor = max(0.004, mel_med * 0.075)
+
+    idx = n_win - 1
+    min_idx = int(n_win * 0.55)
+    while idx > min_idx:
+        if mix_sq[idx] >= mix_floor and mel_sq[idx] >= mel_floor:
+            break
+        idx -= 1
+
+    cutoff = min(duration, (idx + 1) * 0.10 + 0.15)
+    return max(min(5.0, duration), float(cutoff))
+
+def compute_pick_flux(y):
+    if y is None or len(y) < 1024:
+        return None
+    S = np.abs(librosa.stft(y, n_fft=1024, hop_length=HOP))
+    freqs = librosa.fft_frequencies(sr=SR, n_fft=1024)
+    pick_mask = (freqs >= 1100.0) & (freqs <= 6800.0)
+    full_mask = (freqs >= 90.0) & (freqs <= 6800.0)
+    log_s = np.log1p(10.0 * S)
+    pos_diff = np.maximum(0.0, np.diff(log_s, axis=1, prepend=log_s[:, :1]))
+    full_flux = np.mean(pos_diff[full_mask], axis=0)
+    pick_flux = np.mean(pos_diff[pick_mask], axis=0)
+    comb = 0.52 * full_flux + 0.48 * pick_flux
+    mx = float(np.max(comb)) if len(comb) > 0 else 1.0
+    if mx > 1e-6:
+        comb = comb / mx
+    return comb
+
+def run_bp(wav_path, onset_th=0.40, frame_th=0.27, min_len=38.0, min_freq=75.0, max_freq=1450.0):
     if not wav_path or not os.path.exists(wav_path):
         return []
     _, _, note_events = predict(
@@ -535,7 +593,7 @@ def run_bp(wav_path, onset_th=0.42, frame_th=0.28, min_len=50.0, min_freq=75.0, 
     )
     out = []
     for start_t, end_t, pitch, amp, _ in note_events:
-        if end_t > start_t + 0.03:
+        if end_t > start_t + 0.028:
             out.append({
                 'StartSec': float(start_t),
                 'EndSec': float(end_t),
@@ -545,33 +603,72 @@ def run_bp(wav_path, onset_th=0.42, frame_th=0.28, min_len=50.0, min_freq=75.0, 
     out.sort(key=lambda x: x['StartSec'])
     return out
 
-def align_to_onsets(notes, y):
+def align_and_refine_notes(notes, y, cutoff_sec=9999.0):
+    if not notes:
+        return []
+    clipped = []
+    for n in notes:
+        st = float(n['StartSec'])
+        en = min(float(n['EndSec']), cutoff_sec)
+        if st <= cutoff_sec - 0.14 and en > st + 0.028:
+            clipped.append({
+                'StartSec': st,
+                'EndSec': en,
+                'MidiPitch': int(n['MidiPitch']),
+                'Amplitude': float(n['Amplitude'])
+            })
+    notes = clipped
     if not notes or y is None or len(y) < SR:
         return notes
     try:
-        onset_env = librosa.onset.onset_strength(y=y, sr=SR)
-        onsets = librosa.onset.onset_detect(onset_envelope=onset_env, sr=SR, units='time', backtrack=True)
-        if len(onsets) == 0:
+        comb_flux = compute_pick_flux(y)
+        if comb_flux is None or len(comb_flux) < 16:
             return notes
+        onset_frames = librosa.onset.onset_detect(onset_envelope=comb_flux, sr=SR, hop_length=HOP, units='frames', backtrack=True, delta=0.06, wait=2)
+        onsets = librosa.frames_to_time(onset_frames, sr=SR, hop_length=HOP)
+        med_flux = float(np.median(comb_flux)) + 1e-6
+
         aligned = []
+        active_sustains = []
         for n in notes:
             st = n['StartSec']
-            idx = int(np.searchsorted(onsets, st))
+            # Suppress faint overtone hallucinations during strong lower-pitch sustained notes unless pick flux spikes
+            f_idx = min(len(comb_flux) - 1, max(0, int(round(st * SR / HOP))))
+            local_spike = float(np.max(comb_flux[max(0, f_idx - 2):min(len(comb_flux), f_idx + 3)]))
+            is_overtone_ghost = False
+            if n['Amplitude'] < 0.34 and local_spike < med_flux * 1.65:
+                for p in active_sustains[-6:]:
+                    if p['StartSec'] + 0.05 <= st <= p['EndSec'] - 0.04 and p['Amplitude'] >= 0.48:
+                        diff_p = n['MidiPitch'] - p['MidiPitch']
+                        if diff_p in (7, 12, 19, 24):
+                            is_overtone_ghost = True
+                            break
+            if is_overtone_ghost:
+                continue
+
             best = st
-            best_dist = 0.038
-            for cand_idx in (idx - 1, idx):
-                if 0 <= cand_idx < len(onsets):
-                    d = abs(float(onsets[cand_idx]) - st)
-                    if d < best_dist:
-                        best_dist = d
-                        best = float(onsets[cand_idx])
+            if len(onsets) > 0:
+                idx = int(np.searchsorted(onsets, st))
+                best_dist = 0.022
+                for cand_idx in (idx - 1, idx):
+                    if 0 <= cand_idx < len(onsets):
+                        d = abs(float(onsets[cand_idx]) - st)
+                        if d < best_dist:
+                            best_dist = d
+                            best = float(onsets[cand_idx])
+
             dur = max(0.045, n['EndSec'] - st)
-            aligned.append({
-                'StartSec': best,
-                'EndSec': max(best + 0.045, best + dur),
-                'MidiPitch': n['MidiPitch'],
-                'Amplitude': n['Amplitude']
-            })
+            en = min(cutoff_sec, max(best + 0.045, best + dur))
+            if best <= cutoff_sec - 0.14 and en > best + 0.03:
+                rec = {
+                    'StartSec': best,
+                    'EndSec': en,
+                    'MidiPitch': n['MidiPitch'],
+                    'Amplitude': n['Amplitude']
+                }
+                aligned.append(rec)
+                active_sustains.append(rec)
+
         aligned.sort(key=lambda x: x['StartSec'])
         return aligned
     except Exception:
@@ -615,6 +712,7 @@ try:
                 mix_y = v
                 break
     duration = float(len(mix_y) / SR) if mix_y is not None else 180.0
+    cutoff_sec = compute_audio_end_cutoff(mix_y, ys, duration)
 
     # 1. Per-stem RMS energy & active ratio
     stats = {k: stem_stats(v) for k, v in ys.items()}
@@ -624,18 +722,18 @@ try:
     bass_share = stats['bass'][0] / melodic_total
     vocals_share = stats['vocals'][0] / melodic_total
 
-    is_guitar_dominant = (guitar_share >= 0.32 and stats['guitar'][1] >= 0.30) and (stats['guitar'][0] >= (stats['piano'][0] + stats['other'][0]) * 0.90)
+    is_guitar_dominant = (guitar_share >= 0.34 and stats['guitar'][1] >= 0.32) and (stats['guitar'][0] >= (stats['piano'][0] + stats['other'][0]) * 0.95)
 
     summary = f'Guitar {int(round(guitar_share*100))}% | Keys/Sax/Synth {int(round(keys_other_share*100))}% | Bass {int(round(bass_share*100))}% | Vocals {int(round(vocals_share*100))}%'
-    print(f'STEP:Stem balance: {summary}', flush=True)
+    print(f'STEP:Stem balance: {summary} | Music Cutoff: {cutoff_sec:.1f}s/{duration:.1f}s', flush=True)
 
-    # 2. Librosa precision beat tracking on drums (fallback to full mix)
+    # 2. Librosa precision beat tracking on drums (fallback to full mix) with 65-240 BPM range
     beat_y = ys['drums'] if (ys['drums'] is not None and stats['drums'][0] > 0.012) else mix_y
-    tempo_raw, beat_frames = librosa.beat.beat_track(y=beat_y, sr=SR, units='frames', tightness=120)
-    beat_times = librosa.frames_to_time(beat_frames, sr=SR).tolist() if len(beat_frames) > 0 else []
+    tempo_raw, beat_frames = librosa.beat.beat_track(y=beat_y, sr=SR, hop_length=HOP, units='frames', tightness=120)
+    beat_times = [t for t in (librosa.frames_to_time(beat_frames, sr=SR, hop_length=HOP).tolist() if len(beat_frames) > 0 else []) if t <= cutoff_sec]
     raw_bpm = float(np.atleast_1d(tempo_raw)[0]) if tempo_raw is not None else 120.0
     if raw_bpm < 65.0: raw_bpm *= 2.0
-    if raw_bpm > 210.0: raw_bpm /= 2.0
+    if raw_bpm > 240.0: raw_bpm /= 2.0
 
     is_studio_constant = True
     precise_bpm = raw_bpm
@@ -648,10 +746,10 @@ try:
             iqr_ratio = float((p75 - p25) / max(1e-6, float(np.median(valid))))
             precise_bpm = float(60.0 / float(np.median(valid)))
             if precise_bpm < 65.0: precise_bpm *= 2.0
-            if precise_bpm > 210.0: precise_bpm /= 2.0
+            if precise_bpm > 240.0: precise_bpm /= 2.0
             is_studio_constant = (iqr_ratio < 0.036)
 
-    tempo_label = 'Studio Constant Grid' if is_studio_constant else 'Live Dynamic Tempo'
+    tempo_label = 'Studio Constant Grid' if is_studio_constant else '4-Bar Tracked Tempo'
     print(f'STEP:Precision tempo: {precise_bpm:.1f} BPM ({tempo_label})', flush=True)
 
     # 3. Compute per-measure energy curve from full mix (every 4 beats)
@@ -685,65 +783,66 @@ try:
 
     mode = norm_focus(focus_arg)
 
-    if mode == 'guitar' or (mode == 'auto' and is_guitar_dominant):
+    if mode == 'guitar' or (mode == 'auto' and is_guitar_dominant and guitar_share >= 0.42):
         resolved_focus = 'Guitar'
-        print('STEP:Transcribing isolated Guitar stem with Basic Pitch + onset alignment...', flush=True)
-        lead_notes = run_bp(paths['guitar'], 0.42, 0.28, 50.0, 75.0, 1400.0)
-        lead_notes = align_to_onsets(lead_notes, ys['guitar'])
+        print('STEP:Transcribing isolated Guitar stem with hop=128 pick flux + Basic Pitch...', flush=True)
+        lead_notes = run_bp(paths['guitar'], 0.39, 0.26, 38.0, 75.0, 1450.0)
+        lead_notes = align_and_refine_notes(lead_notes, ys['guitar'], cutoff_sec)
 
     elif mode == 'keys_synth':
         resolved_focus = 'Keys / Synth / Sax'
         print('STEP:Transcribing combined Piano + Synth/Sax stems with Basic Pitch...', flush=True)
         mix_wav = write_mix_wav([paths['piano'], paths['other']], os.path.join(stems_dir, '_keys_other_lead.wav'))
         mix_ko_y = load_mono(mix_wav)
-        lead_notes = run_bp(mix_wav, 0.40, 0.27, 50.0, 65.0, 2000.0)
-        lead_notes = align_to_onsets(lead_notes, mix_ko_y)
+        lead_notes = run_bp(mix_wav, 0.40, 0.27, 45.0, 65.0, 2000.0)
+        lead_notes = align_and_refine_notes(lead_notes, mix_ko_y, cutoff_sec)
 
     elif mode == 'bass':
         resolved_focus = 'Bass Groove'
         print('STEP:Transcribing isolated Bass stem with Basic Pitch (low-end tuned)...', flush=True)
-        lead_notes = run_bp(paths['bass'], 0.38, 0.28, 55.0, 35.0, 420.0)
-        lead_notes = align_to_onsets(lead_notes, ys['bass'])
+        lead_notes = run_bp(paths['bass'], 0.38, 0.28, 50.0, 35.0, 420.0)
+        lead_notes = align_and_refine_notes(lead_notes, ys['bass'], cutoff_sec)
 
     elif mode == 'vocals':
         resolved_focus = 'Vocals'
         print('STEP:Transcribing isolated Vocals stem with Basic Pitch...', flush=True)
-        lead_notes = run_bp(paths['vocals'], 0.44, 0.30, 65.0, 85.0, 1200.0)
-        lead_notes = align_to_onsets(lead_notes, ys['vocals'])
+        lead_notes = run_bp(paths['vocals'], 0.44, 0.30, 60.0, 85.0, 1200.0)
+        lead_notes = align_and_refine_notes(lead_notes, ys['vocals'], cutoff_sec)
 
     else:
-        # AUTO SMART MULTI-LEAD ('Play the Hook') for non-guitar / mixed-instrument tracks like Tadow!
+        # AUTO SMART MULTI-LEAD ('Play the Hook') across Guitar, Other (Synth/Horns), Piano, Vocals
         resolved_focus = 'Smart Multi-Lead'
-        print('STEP:Non-guitar/multi-lead song detected — transcribing melodic stems (Guitar, Keys, Sax/Synth)...', flush=True)
+        print('STEP:Dynamic multi-stem lead ownership — scanning melodic stems (Guitar, Synth/Horns, Keys, Vocals)...', flush=True)
         candidates = []
-        if stats['guitar'][0] > 0.008: candidates.append(('Guitar', paths['guitar'], ys['guitar'], (0.42, 0.28, 50.0, 75.0, 1400.0)))
-        if stats['other'][0]  > 0.008: candidates.append(('Sax / Synth', paths['other'], ys['other'], (0.40, 0.27, 50.0, 65.0, 2000.0)))
-        if stats['piano'][0]  > 0.008: candidates.append(('Keys', paths['piano'], ys['piano'], (0.40, 0.27, 50.0, 65.0, 2000.0)))
-        if not candidates and stats['vocals'][0] > 0.008:
-            candidates.append(('Vocals', paths['vocals'], ys['vocals'], (0.44, 0.30, 65.0, 85.0, 1200.0)))
+        if stats['guitar'][0] > 0.008: candidates.append(('Guitar', paths['guitar'], ys['guitar'], (0.39, 0.26, 38.0, 75.0, 1450.0)))
+        if stats['other'][0]  > 0.008: candidates.append(('Sax / Synth', paths['other'], ys['other'], (0.40, 0.27, 45.0, 65.0, 2000.0)))
+        if stats['piano'][0]  > 0.008: candidates.append(('Keys', paths['piano'], ys['piano'], (0.40, 0.27, 45.0, 65.0, 2000.0)))
+        if stats['vocals'][0] > 0.015: candidates.append(('Vocals', paths['vocals'], ys['vocals'], (0.44, 0.30, 60.0, 85.0, 1200.0)))
         if not candidates:
-            candidates.append(('Guitar', paths['guitar'], ys['guitar'], (0.42, 0.28, 50.0, 75.0, 1400.0)))
+            candidates.append(('Guitar', paths['guitar'], ys['guitar'], (0.39, 0.26, 38.0, 75.0, 1450.0)))
 
         cand_notes = {}
         for label, pth, cy, cfg in candidates:
             ns = run_bp(pth, *cfg)
-            ns = align_to_onsets(ns, cy)
+            ns = align_and_refine_notes(ns, cy, cutoff_sec)
             cand_notes[label] = ns
 
-        # Build 4-bar phrase windows from beat_times (or 7.5s windows)
+        # Build 4-bar phrase windows from beat_times (or 7.5s windows), clamped cleanly to cutoff_sec
         phrase_bounds = []
         if len(beat_times) >= 16:
             for bi in range(0, len(beat_times), 16):
                 t0 = float(beat_times[bi])
-                t1 = float(beat_times[min(bi + 16, len(beat_times) - 1)]) if bi + 16 < len(beat_times) else duration
-                if t1 > t0 + 1.0:
+                if t0 >= cutoff_sec - 0.5: break
+                t1 = float(beat_times[min(bi + 16, len(beat_times) - 1)]) if bi + 16 < len(beat_times) else cutoff_sec
+                t1 = min(t1, cutoff_sec)
+                if t1 > t0 + 0.8:
                     phrase_bounds.append((t0, t1))
             if phrase_bounds and phrase_bounds[0][0] > 0.2:
                 phrase_bounds.insert(0, (0.0, phrase_bounds[0][0]))
         else:
             t = 0.0
-            while t < duration:
-                phrase_bounds.append((t, min(duration, t + 7.5)))
+            while t < cutoff_sec:
+                phrase_bounds.append((t, min(cutoff_sec, t + 7.5)))
                 t += 7.5
 
         prev_winner = None
@@ -758,7 +857,8 @@ try:
                 seg = cy[s0:s1] if (cy is not None and s1 > s0) else np.zeros(1)
                 p_rms = float(np.sqrt(np.mean(seg * seg)))
                 score = p_rms * (1.0 + 0.05 * min(len(p_notes), 32))
-                if label == 'Guitar': score *= 1.12
+                if label == 'Guitar': score *= 1.15
+                if label == 'Vocals': score *= 0.82
                 if label == prev_winner: score *= 1.18
                 if len(p_notes) == 0: score *= 0.1
                 if score > best_score:
@@ -780,8 +880,8 @@ try:
     bass_notes = []
     if mode != 'bass' and stats['bass'][0] > 0.012:
         print('STEP:Transcribing Co-Op Bass track with Basic Pitch...', flush=True)
-        bass_notes = run_bp(paths['bass'], 0.40, 0.30, 60.0, 35.0, 400.0)
-        bass_notes = align_to_onsets(bass_notes, ys['bass'])
+        bass_notes = run_bp(paths['bass'], 0.40, 0.30, 55.0, 35.0, 400.0)
+        bass_notes = align_and_refine_notes(bass_notes, ys['bass'], cutoff_sec)
 
     # 6. Build authentic bar-aligned sections from energy transitions if not already populated
     if len(sections) < 3 and len(beat_times) >= 24 and len(measure_energies) >= 6:
@@ -821,6 +921,7 @@ try:
         'MeasureEnergies': measure_energies,
         'Sections': sections,
         'PreciseBpm': round(float(precise_bpm), 2),
+        'AudioEndCutoffSeconds': round(float(cutoff_sec), 3),
         'IsStudioConstantTempo': bool(is_studio_constant),
         'IsGuitarDominant': bool(is_guitar_dominant),
         'ResolvedLeadFocus': resolved_focus,
@@ -869,6 +970,8 @@ except Exception as e:
                             result.DetectedSections = JsonSerializer.Deserialize<List<DetectedMusicalSection>>(sc.GetRawText()) ?? new();
                         if (root.TryGetProperty("PreciseBpm", out var bpmP) && bpmP.TryGetDouble(out var pBpm))
                             result.PreciseBpm = pBpm;
+                        if (root.TryGetProperty("AudioEndCutoffSeconds", out var cutP) && cutP.TryGetDouble(out var pCut))
+                            result.AudioEndCutoffSeconds = pCut;
                         if (root.TryGetProperty("IsStudioConstantTempo", out var scP))
                             result.IsStudioConstantTempo = scP.GetBoolean();
                         if (root.TryGetProperty("IsGuitarDominant", out var gdP))
