@@ -120,7 +120,8 @@
 
                     <Button x:Name="StreamerPrivacyBtn" Content="👁 Privacy" Style="{StaticResource OutlineButton}" Padding="10,7" Margin="0,0,6,0" Click="StreamerPrivacyBtn_Click" ToolTip="Streamer Privacy Mode — instantly hides IPs, PINs, Friend Codes &amp; Tunnel URLs on screen"/>
                     <Button x:Name="QuickPaletteBtn" Content="⚡ Ctrl+K" Style="{StaticResource OutlineButton}" Padding="10,7" Margin="0,0,6,0" Click="QuickPaletteBtn_Click" ToolTip="Open Spotlight Quick-Command Palette (Ctrl+K)"/>
-                    <Button x:Name="HeaderSignInBtn" Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="11,7" Margin="0,0,6,0" Visibility="Collapsed" Click="OpenAccountRecoverBtn_Click" ToolTip="Sign in with your Stage Name &amp; Password or Recovery Code"/>
+                    <Button x:Name="HeaderSignUpBtn" Content="✨ Sign Up" Style="{StaticResource FlameButton}" Padding="11,7" Margin="0,0,6,0" Visibility="Collapsed" Click="OpenAccountSignUpBtn_Click"/>
+                    <Button x:Name="HeaderSignInBtn" Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="11,7" Margin="0,0,6,0" Visibility="Collapsed" Click="OpenAccountSignInBtn_Click"/>
                     <Button Content="▶ Launch GH3" Style="{StaticResource GreenButton}" Padding="13,7" Margin="0,0,8,0" Click="LaunchGh3Btn_Click"/>
                     <Button x:Name="HeaderUpdateBtn" Content="Check Updates" Style="{StaticResource OutlineButton}" Click="CheckUpdatesBtn_Click"/>
                 </StackPanel>
@@ -229,36 +230,41 @@
             <Border Grid.Column="0" Panel.ZIndex="1" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource HeaderSeamBrush}" BorderThickness="0,0,1.5,0">
                 <DockPanel>
                     <Border DockPanel.Dock="Bottom" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            CornerRadius="10" Margin="10" Padding="12" Cursor="Hand" MouseLeftButtonUp="SidebarProfileCard_Click"
-                            ToolTip="Click to open Account, Profile Photo &amp; Security Settings">
+                            CornerRadius="10" Margin="10" Padding="11" Cursor="Hand" MouseLeftButtonUp="SidebarProfileCard_Click"
+                            ToolTip="Account &amp; Profile Settings">
                         <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Grid Grid.Column="0" Width="34" Height="34" Margin="0,0,9,0" VerticalAlignment="Center">
+                            <Grid Grid.Row="0" Grid.Column="0" Width="32" Height="32" Margin="0,0,8,0" VerticalAlignment="Center">
                                 <Ellipse Stroke="{DynamicResource AccentFlame}" StrokeThickness="1.5" Fill="#1E2538"/>
-                                <Ellipse x:Name="SidebarAvatarEllipse" Width="31" Height="31" Visibility="Collapsed">
+                                <Ellipse x:Name="SidebarAvatarEllipse" Width="29" Height="29" Visibility="Collapsed">
                                     <Ellipse.Fill>
                                         <ImageBrush x:Name="SidebarAvatarBrush" Stretch="UniformToFill"/>
                                     </Ellipse.Fill>
                                 </Ellipse>
-                                <TextBlock x:Name="SidebarAvatarFallback" Text="🎸" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="SidebarAvatarFallback" Text="🎸" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="SidebarProfileName" Text="Player" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock x:Name="SidebarFriendCode" Text="GH3-XXXX-XXXX" FontSize="11" Foreground="{DynamicResource AccentFlameText}" FontFamily="Consolas" Margin="0,1,0,3"/>
-                                <TextBlock x:Name="SidebarLobbySummary" Text="Lobby Auto-Sync: 0 / 10" FontSize="10.5" Foreground="{DynamicResource TextMuted}"/>
-                                <TextBlock x:Name="SidebarP2pModeText" Text="P2P Sharing: Online" FontSize="10.5" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,1,0,0"/>
+                            <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" MinWidth="0">
+                                <TextBlock x:Name="SidebarProfileName" Text="Not Signed In" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="SidebarFriendCode" Text="Sign in to connect" FontSize="11" Foreground="{DynamicResource AccentFlameText}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
                             </StackPanel>
-                            <!-- Iconic GH3 Streak Multiplier Ring -->
-                            <Border x:Name="SidebarMultiplierRing" Grid.Column="2" Width="36" Height="36" CornerRadius="18"
+                            <Border x:Name="SidebarMultiplierRing" Grid.Row="0" Grid.Column="2" Width="30" Height="30" CornerRadius="15"
                                     Background="#182235" BorderBrush="#38BDF8" BorderThickness="2" VerticalAlignment="Center" Margin="6,0,0,0"
-                                    ToolTip="GH3 Streak Multiplier — climbs as you install customs, ready BetterGH3 &amp; go online!">
-                                <TextBlock x:Name="SidebarMultiplierText" Text="4x" FontSize="12" FontWeight="Black" Foreground="#7DD3FC"
+                                    ToolTip="GH3 Streak Multiplier">
+                                <TextBlock x:Name="SidebarMultiplierText" Text="4x" FontSize="11" FontWeight="Black" Foreground="#7DD3FC"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
+                            <StackPanel x:Name="SidebarStatusPanel" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,7,0,0">
+                                <TextBlock x:Name="SidebarLobbySummary" Text="Lobby Auto-Sync: 0 / 10" FontSize="10.5" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="SidebarP2pModeText" Text="P2P Sharing: Online" FontSize="10.5" Foreground="{DynamicResource CardSuccessTitle}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                            </StackPanel>
                         </Grid>
                     </Border>
 
@@ -461,7 +467,7 @@
                             </Grid>
                         </Border>
 
-                        <TextBlock Text="Tip: Drag and drop any .gh3song, .gh3pack, Clone Hero .sng/.zip/folder, or audio file directly onto this window."
+                        <TextBlock Text="Tip: Drop .gh3song, .gh3pack, Clone Hero folders/.zip, or audio files here to import."
                                    FontSize="11.5" Foreground="{DynamicResource TextSectionHeader}" Margin="2,-4,0,10"/>
 
                         <!-- Dedicated Multi-Select & Batch Operations Bar (Revealed when songs are selected) -->
@@ -594,9 +600,7 @@
                     <!-- ==================== PAGE 2: SONG CREATOR ==================== -->
                     <StackPanel x:Name="PageCreator" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageCreator_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
-                        <TextBlock Text="ONOGAMI Song Creator" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                        <TextBlock Text="Create custom songs with dynamic beat tracking, pitch-mapped charting, stem separation, and batch compilation."
-                                   FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,14"/>
+                        <TextBlock Text="ONOGAMI Song Creator" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
 
                         <!-- Compiler & Auto-Install Bar -->
                         <Border Style="{StaticResource GhCard}" Background="{DynamicResource CardSuccessBg}" BorderBrush="{DynamicResource CardSuccessBorder}" Padding="14">
@@ -612,11 +616,11 @@
                                             <TextBlock x:Name="CreatorCompilerBadge" Text="Checking..." FontSize="11" FontWeight="Bold" Foreground="#6EE7B7"/>
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock x:Name="CreatorCompilerMsg" Text="Compiles .pak.xen chart and .fsb.xen audio soundbanks directly into Guitar Hero III."
+                                    <TextBlock x:Name="CreatorCompilerMsg" Text="Ready to build songs directly into GH3."
                                                FontSize="12" Foreground="{DynamicResource CardSuccessFg}" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <CheckBox x:Name="CrAutoCompileChk" Grid.Column="1" IsChecked="True" VerticalAlignment="Center"
-                                          Content="Auto-Compile &amp; Install into Game" Foreground="{DynamicResource CardSuccessTitle}" FontWeight="Bold"/>
+                                          Content="Auto-Install into Game" Foreground="{DynamicResource CardSuccessTitle}" FontWeight="Bold"/>
                             </Grid>
                         </Border>
 
@@ -629,12 +633,12 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="Multi-Track Stem Separation (Demucs 6-Stem + Basic Pitch)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource CardInfoTitle}"/>
+                                        <TextBlock Text="6-Stem Separation" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource CardInfoTitle}"/>
                                         <Border x:Name="CreatorAiBadgeBorder" Background="#1E3A8A" CornerRadius="5" Padding="7,2" Margin="8,0,0,0">
                                             <TextBlock x:Name="CreatorAiBadge" Text="Checking..." FontSize="11" FontWeight="Bold" Foreground="#BFDBFE"/>
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock x:Name="CreatorAiMsg" Text="Isolates Guitar, Bass, Drums, Vocals &amp; Piano for mute-on-miss gameplay and cleaner note transcription."
+                                    <TextBlock x:Name="CreatorAiMsg" Text="Splits guitar, bass, drums, vocals &amp; keys for mute-on-miss audio."
                                                FontSize="12" Foreground="{DynamicResource CardInfoFg}" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -995,8 +999,7 @@
                     <!-- ==================== PAGE 3: TOOLS & STEMS ==================== -->
                     <StackPanel x:Name="PageAiTools" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageAiTools_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
-                        <TextBlock Text="Tools &amp; Stem Separation" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                        <TextBlock Text="Manage the song compiler and optional 6-stem separation package." FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,16"/>
+                        <TextBlock Text="Tools &amp; Stem Separation" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14"/>
 
                         <Border Style="{StaticResource GhCard}">
                             <Grid>
@@ -1022,8 +1025,8 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock Text="Demucs 6-Stem (htdemucs_6s) + Basic Pitch" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource CardInfoTitle}"/>
-                                        <TextBlock Text="Separates songs into isolated Guitar, Bass, Drums, Vocals &amp; Piano stems and transcribes guitar MIDI notes. Installs automatically to AppData and is preserved across app updates."
+                                        <TextBlock Text="Demucs 6-Stem + Basic Pitch" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource CardInfoTitle}"/>
+                                        <TextBlock Text="Required for stem separation and audio-to-chart pitch detection."
                                                    FontSize="12.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                     <Border x:Name="AiStatusPill" Grid.Column="1" Background="#3B2F0C" CornerRadius="6" Padding="10,5" VerticalAlignment="Center">
@@ -1071,7 +1074,7 @@
                                             <TextBlock x:Name="YtDlpStatusText" Text="Not Installed" FontSize="11" FontWeight="Bold" Foreground="#FDE047"/>
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock Text="Optional standalone tool (~15 MB) stored in AppData. Lets you paste song or live-performance URLs directly into ONOGAMI Song Creator with automatic cover art &amp; title parsing."
+                                    <TextBlock Text="Download audio directly from song URLs inside Song Creator (~15 MB)."
                                                FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1085,24 +1088,36 @@
                     <!-- ==================== PAGE 4: FRIENDS & TRUST ==================== -->
                     <StackPanel x:Name="PageFriends" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageFriends_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
+
+                        <!-- Signed-Out Gate (Shown until signed in) -->
+                        <Border x:Name="FriendsSignedOutGate" Visibility="Collapsed" Style="{StaticResource GhCard}" Padding="28" Margin="0,12,0,0">
+                            <StackPanel HorizontalAlignment="Center" MaxWidth="420">
+                                <TextBlock Text="👥" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                                <TextBlock Text="Sign in to use Friends" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Create a Stage Name or sign in to add friends and view profiles."
+                                           FontSize="12.5" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,16"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Button x:Name="FriendsGateSignUpBtn" Content="✨ Sign Up" Style="{StaticResource FlameButton}" Padding="16,8" Margin="0,0,10,0" Click="OpenAccountSignUpBtn_Click"/>
+                                    <Button x:Name="FriendsGateSignInBtn" Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="16,8" Click="OpenAccountSignInBtn_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel x:Name="FriendsAuthedContent">
                         <Grid Margin="0,0,0,14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="Friends" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <TextBlock Text="Search friends by Stage Name or Friend Code, view profiles, and 1-click sync custom songs."
-                                           FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,0"/>
-                            </StackPanel>
+                            <TextBlock Text="Friends" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="AccountClaimMenuBtn" Content="🔑 Account &amp; Recovery" Style="{StaticResource BlueButton}" Padding="12,6" Margin="0,0,8,0" Click="OpenAccountClaimBtn_Click" ToolTip="Claim a permanent Stage Name with a Recovery Key or sign in on a new PC"/>
-                                <Button x:Name="ViewMyProfileBtn" Content="👤 My Profile" Style="{StaticResource OutlineButton}" Padding="12,6" Margin="0,0,8,0" Click="ViewMyProfileBtn_Click" ToolTip="View your full Rockstar Profile, Achievements, and Showcase Track"/>
-                                <Button x:Name="NotificationsBtn" Content="🔔 Notifications (0)" Style="{StaticResource OutlineButton}" Padding="12,6" Click="NotificationsBtn_Click" ToolTip="Friend requests, play-together invites, and unlocked achievements"/>
+                                <Button x:Name="AccountClaimMenuBtn" Content="🔑 Account" Style="{StaticResource BlueButton}" Padding="12,6" Margin="0,0,8,0" Click="OpenAccountTabBtn_Click"/>
+                                <Button x:Name="ViewMyProfileBtn" Content="👤 Profile" Style="{StaticResource OutlineButton}" Padding="12,6" Margin="0,0,8,0" Click="ViewMyProfileBtn_Click"/>
+                                <Button x:Name="NotificationsBtn" Content="🔔 Notifications (0)" Style="{StaticResource OutlineButton}" Padding="12,6" Click="NotificationsBtn_Click"/>
                             </StackPanel>
                         </Grid>
 
-                        <!-- Finish Account Setup Banner (Shown until Password & Backup Codes are saved) -->
+                        <!-- Legacy Upgrade Banner (Shown ONLY when upgrading from older versions without a Password) -->
                         <Border x:Name="ClaimAccountBanner" Visibility="Collapsed" Style="{StaticResource GhCard}"
                                 Background="#C8131926" BorderBrush="#38BDF8" BorderThickness="1.5" Margin="0,0,0,12" Padding="14">
                             <Grid>
@@ -1111,13 +1126,13 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="🎸 Finish Your Account Setup (Keep Your Existing Friend Code &amp; Name)" FontSize="14.5" FontWeight="Bold" Foreground="#7DD3FC"/>
-                                    <TextBlock Text="Set a Password, save your Backup Codes &amp; Security Questions so you can sign in on any PC and keep your Stage Name and Friends."
+                                    <TextBlock Text="🎸 Finish Account Setup" FontSize="14.5" FontWeight="Bold" Foreground="#7DD3FC"/>
+                                    <TextBlock Text="Set a Password and save Backup Codes to keep your Stage Name and Friends across updates."
                                                FontSize="12" Foreground="#CBD5E1" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                                     <Button Content="✨ Finish Account Setup" Style="{StaticResource FlameButton}" Padding="13,6" Margin="0,0,8,0" Click="OpenAccountClaimBtn_Click"/>
-                                    <Button Content="🔑 Sign In / Recover" Style="{StaticResource OutlineButton}" Padding="12,6" Click="OpenAccountRecoverBtn_Click"/>
+                                    <Button Content="🔑 Sign In" Style="{StaticResource OutlineButton}" Padding="12,6" Click="OpenAccountSignInBtn_Click"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -1141,7 +1156,7 @@
                                     <Button DockPanel.Dock="Right" Content="🔄 Refresh Status" Style="{StaticResource OutlineButton}" Click="RefreshFriendsBtn_Click"/>
                                     <TextBlock Text="Search &amp; Add Friends" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
                                 </DockPanel>
-                                <TextBlock Text="Enter your friend's Stage Name (e.g. KuffyKush) or Friend Code (e.g. GH3-5126-A893):"
+                                <TextBlock Text="Stage Name (e.g. PlayerOne) or Friend Code (e.g. GH3-XXXX-XXXX):"
                                            FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,10" TextWrapping="Wrap"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -1192,14 +1207,29 @@
                         </Border>
 
                         <StackPanel x:Name="FriendsListPanel"/>
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- ==================== PAGE 5: P2P SYNC & LOBBY ==================== -->
                     <StackPanel x:Name="PageP2P" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageP2P_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
-                        <TextBlock Text="P2P Sync &amp; Lobby Setlist" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                        <TextBlock Text="Sync your active Lobby Setlist with your friends before launching into a match."
-                                   FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,16"/>
+
+                        <!-- Signed-Out Gate (Shown until signed in) -->
+                        <Border x:Name="P2pSignedOutGate" Visibility="Collapsed" Style="{StaticResource GhCard}" Padding="28" Margin="0,12,0,0">
+                            <StackPanel HorizontalAlignment="Center" MaxWidth="420">
+                                <TextBlock Text="🔄" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                                <TextBlock Text="Sign in to use P2P Sync" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Create a Stage Name or sign in to compare libraries and sync custom songs with friends."
+                                           FontSize="12.5" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,16"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Button Content="✨ Sign Up" Style="{StaticResource FlameButton}" Padding="16,8" Margin="0,0,10,0" Click="OpenAccountSignUpBtn_Click"/>
+                                    <Button Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="16,8" Click="OpenAccountSignInBtn_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel x:Name="P2pAuthedContent">
+                        <TextBlock Text="P2P Sync &amp; Lobby Setlist" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14"/>
 
                         <!-- Active Temporary Session Banner -->
                         <Border x:Name="TempSessionBanner" Visibility="Collapsed"
@@ -1229,11 +1259,9 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="💡" FontSize="18" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="GH3 Online Multiplayer Rule: Both players must have custom songs synced before playing!"
-                                               FontSize="13" FontWeight="Bold" Foreground="{DynamicResource CardWarnTitle}"/>
-                                    <TextBlock Text="If you pick a custom song your friend doesn't have, GH3 will freeze on the loading screen and auto-play as a bot. Click 'Compare &amp; Sync Songs' on your friend's card below before launching into a match!"
-                                               FontSize="11.5" Foreground="{DynamicResource CardWarnFg}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Sync matching custom songs with your friend before launching GH3."
+                                               FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource CardWarnTitle}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -1255,7 +1283,7 @@
                                             <TextBlock x:Name="WorkerRelayBadgeText" Text="Relay: Ready" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
                                         </Border>
                                     </WrapPanel>
-                                    <CheckBox x:Name="LobbyOpenSpyLaunchChk" Content="Run OpenSpy + UPnP UDP GameSpy (6500/13139/27900/29900) pre-flight check before launching GH3"
+                                    <CheckBox x:Name="LobbyOpenSpyLaunchChk" Content="Auto-check OpenSpy + UPnP ports on launch"
                                               FontSize="11.5" Checked="LobbyOpenSpyLaunchChk_Changed" Unchecked="LobbyOpenSpyLaunchChk_Changed"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1278,8 +1306,6 @@
                                     </StackPanel>
                                     <Button x:Name="RefreshLobbyFriendsBtn" Content="↻ Refresh Presence" Style="{StaticResource OutlineButton}" Padding="10,4" HorizontalAlignment="Right" Click="RefreshLobbyFriendsBtn_Click"/>
                                 </DockPanel>
-                                <TextBlock Text="Friends in your circle are automatically detected when their GH3-Sync is open. Click 'Compare &amp; Sync Songs' to view their setlist with zero typing."
-                                           FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,12" TextWrapping="Wrap"/>
                                 <StackPanel x:Name="LobbyFriendsContainer"/>
                             </StackPanel>
                         </Border>
@@ -1328,7 +1354,7 @@
                                             <TextBlock x:Name="RemoteReadyText" Text="⚪ Friend: Waiting" FontSize="11" FontWeight="Bold" Foreground="#94A3B8"/>
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock x:Name="LobbyReadySubtitle" Text="When both players Ready Up, GH3-Sync counts down '3... 2... 1... ROCK!' and launches the game together!"
+                                    <TextBlock x:Name="LobbyReadySubtitle" Text="Launch together when both players are ready."
                                                FontSize="11.5" Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1490,21 +1516,18 @@
                                 </StackPanel>
                             </Border>
                         </Expander>
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- ==================== PAGE 6: IMPORT & CONVERT ==================== -->
                     <StackPanel x:Name="PageImport" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageImport_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
-                        <TextBlock Text="Import &amp; Convert Songs" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                        <TextBlock Text="Convert Clone Hero / YARG folders &amp; ZIPs directly into BetterGH3, or import .gh3pack / .gh3song archives safely into your existing songlist."
-                                   FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,16"/>
+                        <TextBlock Text="Import &amp; Convert Songs" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14"/>
 
                         <!-- 1-Click Clone Hero Converter Card -->
                         <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentFlame}">
                             <StackPanel>
-                                <TextBlock Text="Clone Hero / YARG Converter (1-Click)" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,6"/>
-                                <TextBlock Text="Select any Clone Hero song folder or .zip (containing song.ini + notes.chart/.mid + .ogg/.mp3 stems). Archives are scanned against zip bombs and disallowed executables before compiling straight into Guitar Hero III."
-                                           FontSize="12.5" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <TextBlock Text="Clone Hero / YARG Converter" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,8"/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="Import Clone Hero Folder..." Style="{StaticResource FlameButton}" Margin="0,0,10,0" Click="ImportCloneHeroFolderBtn_Click"/>
                                     <Button Content="Import Clone Hero .sng / .zip..." Style="{StaticResource OutlineButton}" Margin="0,0,10,0" Click="ImportCloneHeroZipBtn_Click"/>
@@ -1518,9 +1541,7 @@
                         <!-- Standard GH3 Archive Import Card -->
                         <Border Style="{StaticResource GhCard}">
                             <StackPanel>
-                                <TextBlock Text="GH3-Sync Archives (.gh3pack, .gh3song, .sgh)" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6"/>
-                                <TextBlock Text="Imports pre-compiled custom songs and cleanly merges them into your existing DATA\customs.pak.xen without overwriting your current customs or breaking existing custom saves. Creator attribution is preserved automatically."
-                                           FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <TextBlock Text="GH3-Sync Archives (.gh3pack, .gh3song, .sgh)" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10"/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="Select Archive &amp; Import..." Style="{StaticResource GreenButton}" Click="ImportArchiveBtn_Click"/>
                                     <Button Content="Export Full Library (.gh3pack)" Style="{StaticResource OutlineButton}" Margin="10,0,0,0" Click="ExportAllPack_Click"/>
@@ -1539,9 +1560,9 @@
                         <Border Background="{DynamicResource CardWarnBg}" BorderBrush="{DynamicResource CardWarnBorder}" BorderThickness="1.5" CornerRadius="10" Padding="14" Margin="0,0,0,14">
                             <StackPanel>
                                 <TextBlock Text="Guitar Hero III Save Compatibility Rules" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource CardWarnTitle}"/>
-                                <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource CardWarnFg}" Margin="0,5,0,0" LineHeight="19">
-                                    • [Custom-Ready] Snapshots (taken after custom-song setup / Honeycomb}{Honeycomb is active): Restore BOTH your career progress (s000.d / toc.dat) AND matching DATA\customs.pak.xen cleanly without save corruption.&#x0a;
-                                    • [Vanilla GH3 Only] Backups: Unmodded vanilla GH3 saves cannot load inside a custom-song (BetterGH3/Honeycomb) game and will prompt GH3 to create a new save. They are kept strictly in case you ever remove custom mods and return to unmodded vanilla GH3.
+                                <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource CardWarnFg}" Margin="0,5,0,0" LineHeight="18">
+                                    • [Custom-Ready] Restores career saves + matching customs.pak.xen together.&#x0a;
+                                    • [Vanilla GH3 Only] Pre-mod saves only work in unmodded GH3.
                                 </TextBlock>
                             </StackPanel>
                         </Border>
@@ -1570,9 +1591,7 @@
                     <!-- ==================== PAGE 8: SETTINGS ==================== -->
                     <StackPanel x:Name="PageSettings" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageSettings_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
-                        <TextBlock Text="Settings" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
-                        <TextBlock Text="Configure paths, P2P privacy, Stage Themes &amp; UI Animations, BetterGH3 Tweaks, component updates, How-To Guide, Credits, and logs."
-                                   FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,14"/>
+                        <TextBlock Text="Settings" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14"/>
 
                         <!-- Settings Sub-Tab Strip -->
                         <WrapPanel Margin="0,0,0,16">
@@ -1731,8 +1750,8 @@
                             <!-- .gh3vault 1-Click Portable Backup & Restore Card -->
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentPurple}">
                                 <StackPanel>
-                                    <TextBlock Text="📦 Portable .gh3vault 1-Click Backup &amp; Transfer" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource AccentPurpleText}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Export your entire custom song collection, paired career saves, customs.pak.xen setlist, and controller profiles into a single portable, compressed .gh3vault container for instant 1-click migration to another PC or reinstall."
+                                    <TextBlock Text="📦 Portable .gh3vault Backup" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource AccentPurpleText}" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Bundle songs, saves, and settings into one .gh3vault file."
                                                FontSize="12" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
                                         <Button x:Name="ExportVaultBtn" Content="📤 Export .gh3vault Package" Style="{StaticResource PurpleButton}" Padding="14,7" Margin="0,0,8,0" Click="ExportVaultBtn_Click"/>
@@ -1745,9 +1764,9 @@
                             <!-- Storage & Duplicate Cleanup Card -->
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentFlame}">
                                 <StackPanel>
-                                    <TextBlock Text="Storage Maintenance &amp; Duplicate Cleanup" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,6"/>
-                                    <TextBlock Text="Removes leftover intermediate conversion MP3s, duplicate compiled .fsb.xen/.pak.xen copies inside Custom_Songs folders, duplicate song folders, and excess backup files — without touching your playable game songs."
-                                               FontSize="12.5" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Storage Maintenance" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Remove leftover temp files, duplicate archives, and old backups."
+                                               FontSize="12.5" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
                                         <Button x:Name="CleanTempFilesBtn" Content="Clean Duplicate &amp; Temp Files" Style="{StaticResource FlameButton}" Click="CleanTempFilesBtn_Click"/>
                                         <TextBlock x:Name="CleanTempResultText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="14,0,0,0"/>
@@ -1761,25 +1780,21 @@
                             <!-- Master UI Animations Card -->
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentFlame}">
                                 <StackPanel>
-                                    <TextBlock Text="Legends of Rock UI Animations &amp; Stage Effects" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Toggle animated concert stage spotlights, flowing 5-fret energy shimmer, smooth page slide-ins, pulsing status dots, and the real-time 5-fret audio spectrum visualizer."
-                                               FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <CheckBox x:Name="SettingsAnimationsChk" Content="Enable UI Animations &amp; Animated Stage Effects (uncheck for static low-motion UI)" IsChecked="True" Margin="0,0,0,6" Checked="SettingsAnimationsChk_Changed" Unchecked="SettingsAnimationsChk_Changed"/>
-                                    <CheckBox x:Name="SettingsSfxChk" Content="Enable Synthesized GH3 Sound Effects (Power-Chord on compile, Star Power chime, FC fanfare)" IsChecked="True" Checked="SettingsSfxChk_Changed" Unchecked="SettingsSfxChk_Changed"/>
+                                    <TextBlock Text="Stage Animations &amp; Sound Effects" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="SettingsAnimationsChk" Content="Enable Stage Spotlights &amp; UI Animations" IsChecked="True" Margin="0,0,0,6" Checked="SettingsAnimationsChk_Changed" Unchecked="SettingsAnimationsChk_Changed"/>
+                                    <CheckBox x:Name="SettingsSfxChk" Content="Enable GH3 Sound Effects" IsChecked="True" Checked="SettingsSfxChk_Changed" Unchecked="SettingsSfxChk_Changed"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Direct3D GPU Hardware Acceleration & Performance Rig Card -->
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentCyan}">
                                 <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
+                                    <DockPanel Margin="0,0,0,8">
                                         <Border DockPanel.Dock="Right" Background="#0C4A6E" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
-                                            <TextBlock x:Name="GpuTelemetryStatusBadge" Text="TIER 2 HARDWARE ACCELERATED" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
+                                            <TextBlock x:Name="GpuTelemetryStatusBadge" Text="HARDWARE ACCELERATED" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
                                         </Border>
-                                        <TextBlock Text="⚡ Direct3D GPU Hardware Acceleration &amp; Performance Rig" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentCyanText}"/>
+                                        <TextBlock Text="⚡ Hardware GPU Acceleration" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentCyanText}"/>
                                     </DockPanel>
-                                    <TextBlock Text="Hardware-accelerated Direct3D Tier 2 composition offloads all vector geometries, real-time LED VU meters, 3D highway perspective transforms, and audio spectrum visualizers to your GPU."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
@@ -1788,7 +1803,7 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="Enable Direct3D GPU Acceleration" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
-                                            <TextBlock Text="Switch off to force CPU software rasterization (useful for debugging, virtual machines, or power saving)." FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
+                                            <TextBlock Text="Offloads animations and highway preview to GPU." FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
                                         </StackPanel>
                                         <views:VintageToggleSwitch x:Name="SettingsGpuToggle" Grid.Column="1" IsChecked="True" CheckedChanged="SettingsGpuToggle_CheckedChanged"/>
                                     </Grid>
@@ -1820,9 +1835,7 @@
 
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Guitar Hero Stage Theme Studio (5 Themes)" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Switch instantaneously between 5 custom Guitar Hero stage themes. Your theme is saved automatically."
-                                               FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,14"/>
+                                    <TextBlock Text="Stage Theme Studio" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
 
                                     <UniformGrid Columns="2" Margin="0,0,0,10">
                                         <!-- Dark GH3 Theme Card -->
@@ -1962,7 +1975,7 @@
                                         </WrapPanel>
                                         <TextBlock Text="BetterGH3 Quick-Tweaks &amp; Plugin Manager" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <TextBlock Text="Safely toggle BetterGH3 plugins between PLUGINS\ and PLUGINS\Disabled\, verify live load addresses from PLUGINS\_log.txt, and test your guitar controller frets/strum/whammy."
+                                    <TextBlock Text="Toggle BetterGH3 plugins in PLUGINS\ and test connected controllers."
                                                FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <TextBlock x:Name="BetterGh3TweaksStatusText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
                                     <StackPanel x:Name="BetterGh3PluginsPanel"/>
@@ -1978,9 +1991,9 @@
                                             <Button x:Name="RestoreDefaultHighwayBtn" Content="Restore Default" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,6,0" Click="RestoreDefaultHighwayBtn_Click"/>
                                             <Button Content="Open Highways Folder" Style="{StaticResource OutlineButton}" Padding="10,5" Click="OpenBetterGh3HighwaysFolderBtn_Click"/>
                                         </StackPanel>
-                                        <TextBlock Text="Custom Guitar Hero III Highway Skin Studio" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Highway Skin Studio" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <TextBlock Text="Drop or pick any PNG/JPG artwork (band logos, neon grids, flames) to automatically format a crisp 512×1024 highway fretboard texture with lane guides &amp; safe backups."
+                                    <TextBlock Text="Import any PNG/JPG image to format a custom 512×1024 fretboard skin."
                                                FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <TextBlock x:Name="HighwaySkinStatusText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
                                     <WrapPanel x:Name="HighwaySkinsPanel"/>
@@ -1992,9 +2005,7 @@
                         <StackPanel x:Name="SettingsSubUpdates" Visibility="Collapsed">
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Component Updates &amp; Post-Update Compatibility" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Verify GH3-Sync, Honeycomb compiler, BetterGH3, FFmpeg, Chorus Encore API, and Stem/Chart Engine (Demucs + Basic Pitch + Librosa). Run the 6-point compatibility self-test anytime."
-                                               FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Component Updates &amp; Self-Test" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10"/>
 
                                     <CheckBox x:Name="SettingsAutoRollbackChk" Content="Automatically roll back package updates if post-update compatibility check fails" Margin="0,0,0,12" Checked="SettingsAutoRollbackChk_Changed" Unchecked="SettingsAutoRollbackChk_Changed"/>
 
@@ -2126,8 +2137,8 @@
                             <!-- Passphrase-Encrypted Profile Backup (.gh3backup) -->
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Encrypted Profile Backup &amp; Restore (.gh3backup)" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Back up your config.json, Trusted Friends list, Local High Scores, Highway Skins, and Save Snapshots into a single AES-256-GCM passphrase-encrypted .gh3backup file for safe PC transfers."
+                                    <TextBlock Text="Encrypted Profile Backup (.gh3backup)" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
+                                    <TextBlock Text="AES-256 encrypted backup for settings, friends, high scores, skins, and saves."
                                                FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
                                         <Button x:Name="ExportEncBackupBtn" Content="🔐 Export Encrypted .gh3backup..." Style="{StaticResource FlameButton}" Padding="13,7" Margin="0,0,8,0" Click="ExportEncBackupBtn_Click"/>
@@ -2173,16 +2184,28 @@
                     <!-- ==================== PAGE 9: ACCOUNT & PROFILE ==================== -->
                     <StackPanel x:Name="PageAccount" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageAccount_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
+
+                        <!-- Signed-Out Gate (Shown until signed in) -->
+                        <Border x:Name="AccountSignedOutGate" Visibility="Collapsed" Style="{StaticResource GhCard}" Padding="28" Margin="0,12,0,0">
+                            <StackPanel HorizontalAlignment="Center" MaxWidth="420">
+                                <TextBlock Text="🔑" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                                <TextBlock Text="Sign in to manage your Account" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Sign up for a Stage Name or sign in with an existing account."
+                                           FontSize="12.5" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,16"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Button Content="✨ Sign Up" Style="{StaticResource FlameButton}" Padding="16,8" Margin="0,0,10,0" Click="OpenAccountSignUpBtn_Click"/>
+                                    <Button Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="16,8" Click="OpenAccountSignInBtn_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel x:Name="AccountAuthedContent">
                         <Grid Margin="0,0,0,14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="Account &amp; Profile" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <TextBlock Text="Manage your Stage Name, profile photo, favorite track, password, backup codes, security questions, and sign-in session."
-                                           FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,0"/>
-                            </StackPanel>
+                            <TextBlock Text="Account &amp; Profile" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                             <Border x:Name="AccountStatusBadgeBorder" Grid.Column="1" VerticalAlignment="Center" CornerRadius="6" Padding="10,4" Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1">
                                 <TextBlock x:Name="AccountStatusBadgeText" Text="Checking Status..." FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC"/>
                             </Border>
@@ -2243,8 +2266,7 @@
                                     </DockPanel>
 
                                     <DockPanel>
-                                        <Button x:Name="AccountSaveProfileBtn" DockPanel.Dock="Right" Content="💾 Save &amp; Sync Profile to Friends" Style="{StaticResource FlameButton}" Padding="14,7" Click="AccountSaveProfileBtn_Click"/>
-                                        <TextBlock Text="Updates your Stage Name, photo, song catalog, and favorite song across the directory and online friends." FontSize="11.5" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+                                        <Button x:Name="AccountSaveProfileBtn" DockPanel.Dock="Right" Content="💾 Save Profile" Style="{StaticResource FlameButton}" Padding="14,7" Click="AccountSaveProfileBtn_Click"/>
                                     </DockPanel>
                                 </StackPanel>
                             </Grid>
@@ -2307,7 +2329,7 @@
                                         <Button x:Name="AccountRegenBackupBtn" DockPanel.Dock="Right" Content="🔄 Regenerate 5 Codes" Style="{StaticResource OutlineButton}" Padding="10,4" Click="AccountRegenBackupBtn_Click"/>
                                         <TextBlock Text="🛡️ Backup Recovery Codes" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <TextBlock Text="Save these codes somewhere safe. Any code below can recover your Stage Name, Friend Code, and Friends List if you forget your password."
+                                    <TextBlock Text="Single-use recovery codes (each code works once)."
                                                FontSize="11.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <TextBox x:Name="AccountBackupCodesBox" Height="108" IsReadOnly="True" FontFamily="Consolas" FontSize="12.5" FontWeight="Bold"
                                              AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8"
@@ -2324,9 +2346,7 @@
                         <!-- Card 3: Security Questions -->
                         <Border Style="{StaticResource GhCard}">
                             <StackPanel>
-                                <TextBlock Text="❓ Security Questions (Self-Service Recovery)" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
-                                <TextBlock Text="Optional extra fallback in case you forget both your password and backup codes. Answers are stored hashed and case-insensitive."
-                                           FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                <TextBlock Text="❓ Security Questions (Optional Password Recovery)" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -2350,20 +2370,21 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Card 4: Sign In / Recover / Sign Out -->
+                        <!-- Card 4: Account Session -->
                         <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource BorderSubtle}">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="AccountOpenSignInBtn" Content="🔑 Sign In / Recover Account" Style="{StaticResource BlueButton}" Padding="13,7" Margin="0,0,10,0" Click="OpenAccountRecoverBtn_Click"/>
+                                    <Button x:Name="AccountOpenSignInBtn" Content="🔑 Switch Account" Style="{StaticResource BlueButton}" Padding="13,7" Margin="0,0,10,0" Click="OpenAccountSignInBtn_Click"/>
                                     <Button x:Name="AccountSignOutBtn" Content="🚪 Sign Out" Style="{StaticResource DangerButton}" Padding="14,7" Click="AccountSignOutBtn_Click"/>
                                 </StackPanel>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
-                                    <TextBlock Text="Session &amp; Account Switching" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                    <TextBlock Text="Sign in to restore an existing account with your Password, Backup Code, Security Questions, or Reset Code — or sign out safely without removing your local GH3 songs."
-                                               FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                    <TextBlock Text="Account Session" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                    <TextBlock Text="Local custom songs stay safe when you sign out."
+                                               FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
+                        </StackPanel>
                     </StackPanel>
 
                     </Grid>

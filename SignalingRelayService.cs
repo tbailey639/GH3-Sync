@@ -281,6 +281,10 @@ public class SignalingRelayService
 
     public async Task<bool> PublishHeartbeatAsync(string friendCode, string username, string address, IEnumerable<string>? endpointsOverride, bool forceWrite)
     {
+        // Never register unsigned / signed-out sessions into the live directory (prevents guest clutter/spam)
+        if (!AppConfig.Current.HasClaimedStageName && WorkerRelayOverrideUrl == null)
+            return false;
+
         var topicKey = CleanTopicCode(friendCode);
         if (string.IsNullOrWhiteSpace(topicKey)) return false;
 
@@ -1289,7 +1293,8 @@ public class SignalingRelayService
         int backoffMs = 1500;
         while (!ct.IsCancellationRequested)
         {
-            if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(AppConfig.Current.FriendCode))
+            if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(AppConfig.Current.FriendCode) ||
+                (!AppConfig.Current.HasClaimedStageName && WorkerRelayOverrideUrl == null))
             {
                 IsWorkerWebSocketConnected = false;
                 try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { break; }
@@ -1950,6 +1955,7 @@ public class SignalingRelayService
         {
             AppConfig.Current.Username = cleanName;
             AppConfig.Current.HasClaimedStageName = true;
+            AppConfig.Current.IsLegacyUnclaimedAccount = false;
             AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanPw);
             AppConfig.Current.BackupCodesProtected = AppConfig.ProtectSecret(string.Join("\n", cleanCodes));
             AppConfig.Current.SecurityQuestion1 = secQ1.Trim();
@@ -1999,6 +2005,7 @@ public class SignalingRelayService
 
             AppConfig.Current.Username = cleanName;
             AppConfig.Current.HasClaimedStageName = true;
+            AppConfig.Current.IsLegacyUnclaimedAccount = false;
             AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanPw);
             AppConfig.Current.BackupCodesProtected = AppConfig.ProtectSecret(string.Join("\n", cleanCodes));
             AppConfig.Current.SecurityQuestion1 = secQ1.Trim();
@@ -2007,7 +2014,7 @@ public class SignalingRelayService
             AppConfig.Current.SecurityAnswer2Protected = AppConfig.ProtectSecret(nA2);
             AppConfig.Save();
             _ = PublishHeartbeatAsync(normCode, cleanName, "", eps, forceWrite: true);
-            return (true, $"Account '{cleanName}' ({normCode}) protected with Password, {cleanCodes.Count} Backup Codes & Recovery!");
+            return (true, $"Account '{cleanName}' ({normCode}) is ready!");
         }
         catch (Exception ex)
         {
@@ -2237,12 +2244,29 @@ public class SignalingRelayService
             AppConfig.Current.FriendCode = restoredCode;
             AppConfig.Current.Username = restoredName;
             AppConfig.Current.HasClaimedStageName = true;
+            AppConfig.Current.IsLegacyUnclaimedAccount = false;
             if (!string.IsNullOrWhiteSpace(newPasswordAfterRecover))
                 AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(newPasswordAfterRecover.Trim());
             else if (normMethod == "password")
                 AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
             else if (string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected))
                 AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(unlockKey);
+
+            int? remainingBackup = root.TryGetProperty("remainingBackupCodes", out var rbP) && rbP.TryGetInt32(out var rbVal) ? rbVal : null;
+            if (normMethod == "backup")
+            {
+                var curCodesRaw = AppConfig.UnprotectSecret(AppConfig.Current.BackupCodesProtected);
+                if (!string.IsNullOrWhiteSpace(curCodesRaw))
+                {
+                    var usedUpper = cleanSecret.ToUpperInvariant();
+                    var remainingLocal = curCodesRaw
+                        .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Select(c => c.Trim())
+                        .Where(c => !string.IsNullOrWhiteSpace(c) && !c.Equals(usedUpper, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    AppConfig.Current.BackupCodesProtected = AppConfig.ProtectSecret(string.Join("\n", remainingLocal));
+                }
+            }
 
             AppConfig.Current.AvatarBase64 = avB64;
             AppConfig.Current.ShowcaseSongTitle = showcase;
@@ -2323,11 +2347,50 @@ public class SignalingRelayService
             Stop();
             Start();
             _ = PublishHeartbeatAsync(restoredCode, restoredName, "", eps, forceWrite: true);
-            return (true, $"Signed in as '{restoredName}' ({restoredCode}) with {restoredFriends} restored friend(s)!", restoredName, restoredCode, restoredFriends);
+            string backupNote = (normMethod == "backup" && remainingBackup.HasValue)
+                ? $" Backup code consumed ({remainingBackup.Value} remaining)."
+                : "";
+            return (true, $"Signed in as '{restoredName}' ({restoredCode}) with {restoredFriends} friend(s).{backupNote}", restoredName, restoredCode, restoredFriends);
         }
         catch (Exception ex)
         {
             return (false, $"Sign-in error: {ex.Message}", "", "", 0);
+        }
+    }
+
+    public async Task<(bool Ok, string Message, string RecoveredUsername, int RemainingBackupCodes)> RecoverUsernameByBackupCodeAsync(string backupCode)
+    {
+        var clean = (backupCode ?? "").Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(clean))
+            return (false, "Enter one of your single-use Backup Codes (ROCK-XXXX-XXXX-XXXX).", "", 0);
+        if (!IsWorkerConfigured())
+            return (false, "Relay service is not configured.", "", 0);
+
+        try
+        {
+            var bodyJson = JsonSerializer.Serialize(new { backupVerifier = ComputeAccountVerifierHex(clean) });
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/account/recover-username")
+            {
+                Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
+            };
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var resp = await _http.SendAsync(req, cts.Token);
+            var bodyTxt = await resp.Content.ReadAsStringAsync(cts.Token);
+            if (!resp.IsSuccessStatusCode)
+                return (false, "Backup Code not recognized or already used.", "", 0);
+
+            using var doc = JsonDocument.Parse(bodyTxt);
+            var root = doc.RootElement;
+            string uname = root.TryGetProperty("username", out var up) ? up.GetString() ?? "" : "";
+            int rem = root.TryGetProperty("remainingBackupCodes", out var rp) && rp.TryGetInt32(out var rv) ? rv : 0;
+            if (string.IsNullOrWhiteSpace(uname))
+                return (false, "Backup Code not recognized.", "", 0);
+
+            return (true, $"Stage Name found: {uname} (Backup code consumed — {rem} remaining).", uname, rem);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Recovery error: {ex.Message}", "", 0);
         }
     }
 

@@ -225,7 +225,7 @@ public class FriendService
 
     /// <summary>
     /// Searches for a player across the network using either their Friend Code (GH3-XXXX-XXXX)
-    /// OR their Stage Name / Username (e.g. "KuffyKush", "JohnnyRocker").
+    /// OR their Stage Name / Username (e.g. "PlayerOne", "RiffMaster").
     /// </summary>
     public async Task<FriendLookupResult> SearchFriendAsync(string query)
     {

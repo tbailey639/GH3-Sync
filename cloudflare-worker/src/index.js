@@ -258,6 +258,9 @@ export default {
       const code = normCode(body.friendCode);
       const username = String(body.username || "").trim().slice(0, 48);
       if (!code || !username) return jsonResp({ error: "friendCode and username required" }, 400);
+      if (/^(guest_\d+|player_\d+|player)$/i.test(username)) {
+        return jsonResp({ ok: false, error: "signup_required" }, 403);
+      }
 
       const auth = await verifySignedCaller(request, env, code, rawBody);
       if (!auth.ok) return jsonResp({ error: auth.error }, 403);
@@ -349,7 +352,9 @@ export default {
         env.DB.prepare(`
           SELECT friend_code, username, pubkey_fp, endpoints_json, activity_status, song_count, showcase_song, avatar_b64, last_seen_utc
           FROM users
-          WHERE friend_code = ? OR username_lower LIKE ?
+          WHERE COALESCE(recovery_hash, '') != ''
+            AND username_lower NOT LIKE 'guest\\_%' ESCAPE '\\'
+            AND (friend_code = ? OR username_lower LIKE ?)
           ORDER BY last_seen_utc DESC
           LIMIT 15
         `).bind(qCode, `%${qLower}%`).all(),
@@ -803,6 +808,43 @@ export default {
       return jsonResp({ ok: true, friendCode: code, username: newUsername, showcaseSong });
     }
 
+    // POST /api/account/recover-username -> Recover Stage Name strictly using a single-use Backup Code
+    if (path === "/api/account/recover-username" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const rawBody = await request.text();
+      let body;
+      try { body = JSON.parse(rawBody); } catch { return jsonResp({ error: "invalid_json" }, 400); }
+
+      const bv = String(body.backupVerifier || "").trim();
+      if (bv.length < 16) return jsonResp({ ok: false, error: "backup_code_required" }, 400);
+
+      const { results } = await env.DB.prepare(
+        "SELECT friend_code, username, recovery_salt, backup_code_hash FROM users WHERE COALESCE(recovery_salt, '') != '' AND COALESCE(backup_code_hash, '[]') != '[]'"
+      ).all();
+
+      const now = Math.floor(Date.now() / 1000);
+      for (const row of (results || [])) {
+        const hashes = parseBackupHashes(row.backup_code_hash);
+        if (hashes.length === 0) continue;
+        const cand = await sha256Hex(`${row.recovery_salt}:${bv}`);
+        const idx = hashes.findIndex(h => timingSafeEq(cand, h));
+        if (idx >= 0) {
+          hashes.splice(idx, 1);
+          const nextHashesJson = JSON.stringify(hashes);
+          await env.DB.prepare(
+            "UPDATE users SET backup_code_hash = ?, updated_at = ? WHERE friend_code = ?"
+          ).bind(nextHashesJson, now, row.friend_code).run();
+          return jsonResp({
+            ok: true,
+            username: row.username,
+            remainingBackupCodes: hashes.length
+          });
+        }
+      }
+
+      return jsonResp({ ok: false, error: "invalid_backup_code" }, 403);
+    }
+
     // POST /api/account/recover -> Password / Backup Code / Security Questions / Owner One-Time Reset + ECDSA Key Rotation
     if (path === "/api/account/recover" && request.method === "POST") {
       await ensureSchemaColumns(env.DB);
@@ -841,10 +883,8 @@ export default {
           const idx = hashes.findIndex(h => timingSafeEq(cand, h));
           if (idx >= 0) {
             verified = true;
-            if (hashes.length > 1) {
-              hashes.splice(idx, 1);
-              usedBackupHashJson = JSON.stringify(hashes);
-            }
+            hashes.splice(idx, 1);
+            usedBackupHashJson = JSON.stringify(hashes);
           }
         }
       } else if (method === "questions") {
@@ -927,6 +967,7 @@ export default {
         showcaseSong: user.showcase_song || "",
         secQ1: user.sec_q1 || "",
         secQ2: user.sec_q2 || "",
+        remainingBackupCodes: parseBackupHashes(usedBackupHashJson).length,
         encryptedFriendsB64: user.encrypted_friends_json || "",
         graphFriends
       });

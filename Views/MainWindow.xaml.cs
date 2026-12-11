@@ -473,21 +473,21 @@ public partial class MainWindow : Window
         }
 
         if (ClaimAccountBanner != null)
-            ClaimAccountBanner.Visibility = string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected)
+            ClaimAccountBanner.Visibility = AppConfig.Current.IsLegacyUnclaimedAccount
                 ? Visibility.Visible
                 : Visibility.Collapsed;
 
         RefreshAllUiState();
         _ = RefreshOpenSpyReadinessAsync();
 
-        // Defer first-time setup prompt, account setup prompt & update check cleanly until first frame is rendered
+        // Defer legacy upgrade prompt & first-time save notice cleanly until first frame is rendered
         _ = Dispatcher.BeginInvoke(new Action(async () =>
         {
-            if (string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected) && !_hasPromptedIncompleteSignup)
+            if (AppConfig.Current.IsLegacyUnclaimedAccount && !_hasPromptedIncompleteSignup)
             {
                 _hasPromptedIncompleteSignup = true;
                 await Task.Delay(350);
-                if (string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected))
+                if (AppConfig.Current.IsLegacyUnclaimedAccount)
                 {
                     OpenAccountClaimOrRecoveryDialog(0);
                 }
@@ -1396,6 +1396,11 @@ public partial class MainWindow : Window
         if (NavAccount != null) NavAccount.IsChecked = true;
     }
 
+    private void OpenAccountTabBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (NavAccount != null) NavAccount.IsChecked = true;
+    }
+
     private void GoToAiManager_Click(object sender, RoutedEventArgs e) => NavAiTools.IsChecked = true;
 
     public void RefreshAllUiState()
@@ -1422,20 +1427,40 @@ public partial class MainWindow : Window
 
         CustomsGamePathLabel.Text = $"{_gh3.GamePath}  •  {(compat.IsBetterGh3 ? "BetterGH3 Mod Active" : compat.StatusMessage)}";
 
-        SidebarProfileName.Text = _friends.Profile.Username;
-        SidebarFriendCode.Text = _friends.Profile.FriendCode;
-        var selfAv = GetCachedAvatarImage(AppConfig.Current.AvatarBase64);
+        bool isSignedIn = AppConfig.Current.HasClaimedStageName && !string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
+        bool isLegacy = AppConfig.Current.IsLegacyUnclaimedAccount;
+        bool hasSocialAccess = isSignedIn || isLegacy;
+
+        SidebarProfileName.Text = hasSocialAccess ? _friends.Profile.Username : "Not Signed In";
+        SidebarFriendCode.Text = hasSocialAccess ? _friends.Profile.FriendCode : "Sign in to connect";
+        if (SidebarStatusPanel != null)
+            SidebarStatusPanel.Visibility = hasSocialAccess ? Visibility.Visible : Visibility.Collapsed;
+
+        var selfAv = hasSocialAccess ? GetCachedAvatarImage(AppConfig.Current.AvatarBase64) : null;
         if (SidebarAvatarBrush != null && SidebarAvatarEllipse != null && SidebarAvatarFallback != null)
         {
             SidebarAvatarBrush.ImageSource = selfAv;
             SidebarAvatarEllipse.Visibility = selfAv != null ? Visibility.Visible : Visibility.Collapsed;
             SidebarAvatarFallback.Visibility = selfAv != null ? Visibility.Collapsed : Visibility.Visible;
         }
-        bool isSignedOut = string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
         if (ClaimAccountBanner != null)
-            ClaimAccountBanner.Visibility = isSignedOut ? Visibility.Visible : Visibility.Collapsed;
+            ClaimAccountBanner.Visibility = isLegacy ? Visibility.Visible : Visibility.Collapsed;
+        if (HeaderSignUpBtn != null)
+            HeaderSignUpBtn.Visibility = (!isSignedIn && !isLegacy) ? Visibility.Visible : Visibility.Collapsed;
         if (HeaderSignInBtn != null)
-            HeaderSignInBtn.Visibility = isSignedOut ? Visibility.Visible : Visibility.Collapsed;
+            HeaderSignInBtn.Visibility = !isSignedIn ? Visibility.Visible : Visibility.Collapsed;
+        if (FriendsSignedOutGate != null)
+            FriendsSignedOutGate.Visibility = hasSocialAccess ? Visibility.Collapsed : Visibility.Visible;
+        if (FriendsAuthedContent != null)
+            FriendsAuthedContent.Visibility = hasSocialAccess ? Visibility.Visible : Visibility.Collapsed;
+        if (P2pSignedOutGate != null)
+            P2pSignedOutGate.Visibility = hasSocialAccess ? Visibility.Collapsed : Visibility.Visible;
+        if (P2pAuthedContent != null)
+            P2pAuthedContent.Visibility = hasSocialAccess ? Visibility.Visible : Visibility.Collapsed;
+        if (AccountSignedOutGate != null)
+            AccountSignedOutGate.Visibility = hasSocialAccess ? Visibility.Collapsed : Visibility.Visible;
+        if (AccountAuthedContent != null)
+            AccountAuthedContent.Visibility = hasSocialAccess ? Visibility.Visible : Visibility.Collapsed;
         SidebarP2pModeText.Text = AppConfig.Current.P2pOnlineEnabled ? "P2P Sharing: Online" : "P2P Sharing: Offline Mode";
         SidebarP2pModeText.Foreground = (WpfBrush)FindResource(AppConfig.Current.P2pOnlineEnabled ? "CardSuccessTitle" : "CardWarnTitle");
         LobbyCapBox.Text = AppConfig.Current.MaxLobbyAutoSyncSongs.ToString();
@@ -7333,14 +7358,100 @@ public partial class MainWindow : Window
     }
 
     private void OpenAccountClaimBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(0);
+    private void OpenAccountSignUpBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(0);
+    private void OpenAccountSignInBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(1);
     private void OpenAccountRecoverBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(1);
+
+    private void ShowPostSignupBackupCodesDialog(string stageName, IEnumerable<string> codes)
+    {
+        var codeList = codes.Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+        if (codeList.Count == 0) return;
+
+        var dlg = new Window
+        {
+            Title = "Save Your Single-Use Backup Codes",
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = GetFrozenBrush("#0D111A"),
+            Foreground = System.Windows.Media.Brushes.White
+        };
+
+        var root = new StackPanel { Margin = new Thickness(20) };
+        root.Children.Add(new TextBlock
+        {
+            Text = $"🛡️ Welcome, {stageName}!",
+            FontSize = 17,
+            FontWeight = FontWeights.Bold,
+            Foreground = GetFrozenBrush("#7DD3FC"),
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = "Save these 5 single-use Backup Codes now. Each code can only be used once to recover your Stage Name or reset your Password.",
+            FontSize = 12,
+            Foreground = GetFrozenBrush("#CBD5E1"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        var box = new System.Windows.Controls.TextBox
+        {
+            Text = string.Join(Environment.NewLine, codeList),
+            IsReadOnly = true,
+            Height = 112,
+            AcceptsReturn = true,
+            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = GetFrozenBrush("#7DD3FC"),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        root.Children.Add(box);
+
+        var statusLbl = new TextBlock { Text = "", FontSize = 11.5, Foreground = GetFrozenBrush("#22C55E"), Margin = new Thickness(0, 0, 0, 10), Visibility = Visibility.Collapsed };
+        root.Children.Add(statusLbl);
+
+        var btnRow = new DockPanel();
+        var doneBtn = new System.Windows.Controls.Button { Content = "✓ Done", Style = (Style)FindResource("GreenButton"), Padding = new Thickness(16, 7, 16, 7) };
+        DockPanel.SetDock(doneBtn, Dock.Right);
+        btnRow.Children.Add(doneBtn);
+
+        var leftBtns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        var copyBtn = new System.Windows.Controls.Button { Content = "📋 Copy All", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0) };
+        var saveTxtBtn = new System.Windows.Controls.Button { Content = "💾 Save .txt", Style = (Style)FindResource("FlameButton"), Padding = new Thickness(12, 6, 12, 6) };
+        leftBtns.Children.Add(copyBtn);
+        leftBtns.Children.Add(saveTxtBtn);
+        btnRow.Children.Add(leftBtns);
+        root.Children.Add(btnRow);
+
+        copyBtn.Click += (_, _) =>
+        {
+            System.Windows.Clipboard.SetText(box.Text);
+            statusLbl.Text = "✓ Backup Codes copied to clipboard.";
+            statusLbl.Visibility = Visibility.Visible;
+        };
+        saveTxtBtn.Click += (_, _) =>
+        {
+            SaveBackupCodesToTxtFile(box.Text);
+            statusLbl.Text = "✓ Backup Codes saved.";
+            statusLbl.Visibility = Visibility.Visible;
+        };
+        doneBtn.Click += (_, _) => dlg.Close();
+
+        dlg.Content = root;
+        dlg.ShowDialog();
+    }
 
     private void OpenAccountClaimOrRecoveryDialog(int initialTab = 0)
     {
+        bool isLegacy = AppConfig.Current.IsLegacyUnclaimedAccount;
         var dlg = new Window
         {
-            Title = "Account Setup, Sign In & Recovery",
-            Width = 540,
+            Title = isLegacy ? "Finish Account Setup & Sign In" : "GH3-Sync Account",
+            Width = 520,
             MaxHeight = 720,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -7353,31 +7464,68 @@ public partial class MainWindow : Window
         var outerScroll = new System.Windows.Controls.ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var root = new StackPanel { Margin = new Thickness(18) };
         var tabHdr = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-        var claimTabBtn = new System.Windows.Controls.Button { Content = "✨ Setup / Protect Account", Style = (Style)FindResource("FlameButton"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0) };
-        var recoverTabBtn = new System.Windows.Controls.Button { Content = "🔑 Sign In / Recover", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(12, 6, 12, 6) };
+        var claimTabBtn = new System.Windows.Controls.Button
+        {
+            Content = isLegacy ? "✨ Finish Account Setup" : "✨ Sign Up",
+            Style = (Style)FindResource("FlameButton"),
+            Padding = new Thickness(12, 6, 12, 6),
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        var signInTabBtn = new System.Windows.Controls.Button
+        {
+            Content = "🔑 Sign In",
+            Style = (Style)FindResource("OutlineButton"),
+            Padding = new Thickness(12, 6, 12, 6)
+        };
         tabHdr.Children.Add(claimTabBtn);
-        tabHdr.Children.Add(recoverTabBtn);
+        tabHdr.Children.Add(signInTabBtn);
         root.Children.Add(tabHdr);
 
-        // Panel 1: Complete Account Setup
-        var setupPanel = new StackPanel();
-        setupPanel.Children.Add(new TextBlock
+        // Helper for subtle inline Forgot links directly under input boxes
+        System.Windows.Controls.Button BuildLinkButton(string text)
         {
-            Text = $"Your Friend Code ({AppConfig.Current.FriendCode}) stays yours. Choose a unique Stage Name, set a Password to sign in on new PCs, save your Backup Codes, and optionally add Security Questions.",
-            FontSize = 12,
-            Foreground = GetFrozenBrush("#94A3B8"),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10)
-        });
+            return new System.Windows.Controls.Button
+            {
+                Content = text,
+                Foreground = GetFrozenBrush("#38BDF8"),
+                Background = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0, 2, 0, 2),
+                FontSize = 11.5,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+            };
+        }
 
-        setupPanel.Children.Add(BuildRequiredFieldHeader("Stage Name (unique)", out var nameErrStar));
+        // ==================== PANEL 1: SIGN UP (OR LEGACY FINISH SETUP) ====================
+        var setupPanel = new StackPanel();
+        if (isLegacy)
+        {
+            setupPanel.Children.Add(new TextBlock
+            {
+                Text = $"Keep your Friend Code ({AppConfig.Current.FriendCode}) and Friends by setting a Password.",
+                FontSize = 12,
+                Foreground = GetFrozenBrush("#94A3B8"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+        }
+
+        setupPanel.Children.Add(BuildRequiredFieldHeader("Stage Name", out var nameErrStar));
+        var claimNameDock = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var checkAvailBtn = new System.Windows.Controls.Button { Content = "Check", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4) };
+        DockPanel.SetDock(checkAvailBtn, Dock.Right);
+        claimNameDock.Children.Add(checkAvailBtn);
         var claimNameBox = new System.Windows.Controls.TextBox
         {
-            Text = (AppConfig.Current.Username.StartsWith("Player_", StringComparison.OrdinalIgnoreCase) || AppConfig.Current.Username.StartsWith("Guest_", StringComparison.OrdinalIgnoreCase))
-                ? "" : AppConfig.Current.Username,
-            Margin = new Thickness(0, 0, 0, 4)
+            Text = (AppConfig.Current.Username.StartsWith("Player_", StringComparison.OrdinalIgnoreCase) ||
+                    AppConfig.Current.Username.StartsWith("Guest_", StringComparison.OrdinalIgnoreCase) ||
+                    AppConfig.Current.Username.Equals("Player", StringComparison.OrdinalIgnoreCase))
+                ? "" : AppConfig.Current.Username
         };
-        setupPanel.Children.Add(claimNameBox);
+        claimNameDock.Children.Add(claimNameBox);
+        setupPanel.Children.Add(claimNameDock);
+
         var availLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
         setupPanel.Children.Add(availLabel);
 
@@ -7395,19 +7543,11 @@ public partial class MainWindow : Window
                 return;
             }
             setupMatchLabel.Visibility = Visibility.Visible;
-            if (a == b)
-            {
-                setupMatchLabel.Text = "✓ Passwords match";
-                setupMatchLabel.Foreground = GetFrozenBrush("#22C55E");
-            }
-            else
-            {
-                setupMatchLabel.Text = "✗ Passwords do not match";
-                setupMatchLabel.Foreground = GetFrozenBrush("#EF4444");
-            }
+            setupMatchLabel.Text = a == b ? "✓ Passwords match" : "✗ Passwords do not match";
+            setupMatchLabel.Foreground = GetFrozenBrush(a == b ? "#22C55E" : "#EF4444");
         }
 
-        setupPanel.Children.Add(BuildRequiredFieldHeader("Password (minimum 4 characters)", out var pwErrStar));
+        setupPanel.Children.Add(BuildRequiredFieldHeader("Password (4+ characters)", out var pwErrStar));
         var (pw1Row, pw1Getter, _, _) = BuildRevealablePasswordRow(ValidateSetupMatch);
         getSetupPw1 = pw1Getter;
         pw1Row.Margin = new Thickness(0, 0, 0, 8);
@@ -7418,60 +7558,40 @@ public partial class MainWindow : Window
         getSetupPw2 = pw2Getter;
         pw2Row.Margin = new Thickness(0, 0, 0, 2);
         setupPanel.Children.Add(pw2Row);
-        setupMatchLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 2, 0, 8), Visibility = Visibility.Collapsed };
+        setupMatchLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 2, 0, 10), Visibility = Visibility.Collapsed };
         setupPanel.Children.Add(setupMatchLabel);
 
-        var generatedBackupCodes = SignalingRelayService.GenerateBackupCodes(5);
-        setupPanel.Children.Add(new TextBlock { Text = "Your 5 One-Time Backup Codes (copy or download as .txt for recovery)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
-        var backupDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var backupActionsStack = new StackPanel { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
-        var copyCodesBtn = new System.Windows.Controls.Button { Content = "📋 Copy", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 0, 6) };
-        var downloadCodesBtn = new System.Windows.Controls.Button { Content = "💾 Save .txt", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(10, 4, 10, 4) };
-        backupActionsStack.Children.Add(copyCodesBtn);
-        backupActionsStack.Children.Add(downloadCodesBtn);
-        DockPanel.SetDock(backupActionsStack, Dock.Right);
-        backupDock.Children.Add(backupActionsStack);
-        var backupCodesPreview = new System.Windows.Controls.TextBox
+        var secExp = new Expander
         {
-            Text = string.Join(Environment.NewLine, generatedBackupCodes),
-            IsReadOnly = true,
-            Height = 90,
-            AcceptsReturn = true,
-            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+            Header = "Security Questions (Optional — for password recovery)",
+            Foreground = GetFrozenBrush("#CBD5E1"),
             FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            Foreground = GetFrozenBrush("#7DD3FC")
+            Margin = new Thickness(0, 0, 0, 10)
         };
-        backupDock.Children.Add(backupCodesPreview);
-        setupPanel.Children.Add(backupDock);
-        copyCodesBtn.Click += (_, _) =>
-        {
-            System.Windows.Clipboard.SetText(backupCodesPreview.Text);
-            availLabel.Text = "✓ Backup Codes copied to clipboard!";
-            availLabel.Foreground = GetFrozenBrush("#22C55E");
-        };
-        downloadCodesBtn.Click += (_, _) => SaveBackupCodesToTxtFile(backupCodesPreview.Text);
-
-        setupPanel.Children.Add(new TextBlock { Text = "Security Question 1 (Optional self-service recovery)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        var secPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        secPanel.Children.Add(new TextBlock { Text = "Question 1", FontSize = 11.5, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 3) });
         var sq1Box = new System.Windows.Controls.TextBox { Text = string.IsNullOrWhiteSpace(AppConfig.Current.SecurityQuestion1) ? "What was your first Guitar Hero game?" : AppConfig.Current.SecurityQuestion1, Margin = new Thickness(0, 0, 0, 4) };
-        setupPanel.Children.Add(sq1Box);
-        var sa1Box = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8), ToolTip = "Answer 1 (case-insensitive)" };
-        setupPanel.Children.Add(new TextBlock { Text = "Answer 1", FontSize = 11.5, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 3) });
-        setupPanel.Children.Add(sa1Box);
-
-        setupPanel.Children.Add(new TextBlock { Text = "Security Question 2 (Optional)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        secPanel.Children.Add(sq1Box);
+        secPanel.Children.Add(new TextBlock { Text = "Answer 1", FontSize = 11.5, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 3) });
+        var sa1Box = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
+        secPanel.Children.Add(sa1Box);
+        secPanel.Children.Add(new TextBlock { Text = "Question 2 (Optional)", FontSize = 11.5, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 3) });
         var sq2Box = new System.Windows.Controls.TextBox { Text = AppConfig.Current.SecurityQuestion2 ?? "", Margin = new Thickness(0, 0, 0, 4) };
-        setupPanel.Children.Add(sq2Box);
-        setupPanel.Children.Add(new TextBlock { Text = "Answer 2", FontSize = 11.5, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 3) });
-        var sa2Box = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 10) };
-        setupPanel.Children.Add(sa2Box);
+        secPanel.Children.Add(sq2Box);
+        secPanel.Children.Add(new TextBlock { Text = "Answer 2", FontSize = 11.5, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 3) });
+        var sa2Box = new System.Windows.Controls.TextBox();
+        secPanel.Children.Add(sa2Box);
+        secExp.Content = secPanel;
+        setupPanel.Children.Add(secExp);
 
-        var checkAvailBtn = new System.Windows.Controls.Button { Content = "Check Stage Name", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(0, 0, 8, 0) };
-        var saveClaimBtn = new System.Windows.Controls.Button { Content = "✨ Save & Protect Account", Style = (Style)FindResource("FlameButton") };
-        var claimBtnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0) };
-        claimBtnRow.Children.Add(checkAvailBtn);
-        claimBtnRow.Children.Add(saveClaimBtn);
-        setupPanel.Children.Add(claimBtnRow);
+        var saveClaimBtn = new System.Windows.Controls.Button
+        {
+            Content = isLegacy ? "✨ Finish Account Setup" : "✨ Sign Up",
+            Style = (Style)FindResource("FlameButton"),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+            Padding = new Thickness(16, 7, 16, 7)
+        };
+        setupPanel.Children.Add(saveClaimBtn);
 
         checkAvailBtn.Click += async (_, _) =>
         {
@@ -7479,9 +7599,10 @@ public partial class MainWindow : Window
             var (ok, avail, _) = await FriendService.SignalingRelay.CheckUsernameAvailabilityAsync(claimNameBox.Text);
             if (!ok) { availLabel.Text = "Enter at least 2 characters."; availLabel.Foreground = GetFrozenBrush("#F59E0B"); nameErrStar.Visibility = Visibility.Visible; return; }
             nameErrStar.Visibility = avail ? Visibility.Collapsed : Visibility.Visible;
-            availLabel.Text = avail ? "✓ Stage Name is available!" : "✗ Already claimed by another player — pick a different Stage Name.";
+            availLabel.Text = avail ? "✓ Stage Name available" : "✗ Stage Name already taken";
             availLabel.Foreground = GetFrozenBrush(avail ? "#22C55E" : "#EF4444");
         };
+
         saveClaimBtn.Click += async (_, _) =>
         {
             if (FriendService.SignalingRelay == null) return;
@@ -7494,16 +7615,17 @@ public partial class MainWindow : Window
             pwConfirmErrStar.Visibility = (p1 != p2 || p2.Length < 4) ? Visibility.Visible : Visibility.Collapsed;
 
             var errs = new List<string>();
-            if (sName.Length < 2) errs.Add("Stage Name must be at least 2 characters");
-            if (p1.Length < 4) errs.Add("Password must be at least 4 characters");
+            if (sName.Length < 2) errs.Add("Stage Name (2+ chars)");
+            if (p1.Length < 4) errs.Add("Password (4+ chars)");
             if (p1 != p2) errs.Add("Passwords do not match");
             if (errs.Count > 0)
             {
-                availLabel.Text = "✗ Fix highlighted (*): " + string.Join(" • ", errs);
+                availLabel.Text = "✗ Check (*): " + string.Join(" • ", errs);
                 availLabel.Foreground = GetFrozenBrush("#EF4444");
                 return;
             }
 
+            var generatedBackupCodes = SignalingRelayService.GenerateBackupCodes(5);
             saveClaimBtn.IsEnabled = false;
             var (ok, msg) = await FriendService.SignalingRelay.SetupOrClaimAccountAsync(
                 sName, p1, generatedBackupCodes,
@@ -7514,81 +7636,169 @@ public partial class MainWindow : Window
             availLabel.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
             if (ok)
             {
+                _backupCodesRevealed = true;
                 if (ClaimAccountBanner != null) ClaimAccountBanner.Visibility = Visibility.Collapsed;
                 RefreshAllUiState();
-                ShowStageToast("✓ ACCOUNT PROTECTED", msg, "#22C55E");
+                dlg.Close();
+                ShowPostSignupBackupCodesDialog(sName, generatedBackupCodes);
+                ShowStageToast("✓ SIGNED UP", msg, "#22C55E");
+            }
+        };
+
+        // ==================== PANEL 2: SIGN IN (CLEAN PASSWORD LOGIN + FORGOT LINKS) ====================
+        var signInPanel = new StackPanel { Visibility = Visibility.Collapsed };
+        signInPanel.Children.Add(BuildRequiredFieldHeader("Stage Name", out var signInNameStar));
+        var signInNameBox = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 2) };
+        signInPanel.Children.Add(signInNameBox);
+        var forgotUsernameBtn = BuildLinkButton("Forgot Username?");
+        forgotUsernameBtn.Margin = new Thickness(0, 0, 0, 10);
+        signInPanel.Children.Add(forgotUsernameBtn);
+
+        signInPanel.Children.Add(BuildRequiredFieldHeader("Password", out var signInPwStar));
+        var (signInPwRow, getSignInPwText, _, _) = BuildRevealablePasswordRow(() => { });
+        signInPwRow.Margin = new Thickness(0, 0, 0, 2);
+        signInPanel.Children.Add(signInPwRow);
+        var forgotPasswordBtn = BuildLinkButton("Forgot Password?");
+        forgotPasswordBtn.Margin = new Thickness(0, 0, 0, 10);
+        signInPanel.Children.Add(forgotPasswordBtn);
+
+        var signInStatus = new TextBlock { Text = "", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+        signInPanel.Children.Add(signInStatus);
+        var doSignInBtn = new System.Windows.Controls.Button { Content = "🔑 Sign In", Style = (Style)FindResource("BlueButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Padding = new Thickness(18, 7, 18, 7) };
+        signInPanel.Children.Add(doSignInBtn);
+
+        doSignInBtn.Click += async (_, _) =>
+        {
+            if (FriendService.SignalingRelay == null) return;
+            var u = signInNameBox.Text.Trim();
+            var p = getSignInPwText().Trim();
+            signInNameStar.Visibility = string.IsNullOrWhiteSpace(u) ? Visibility.Visible : Visibility.Collapsed;
+            signInPwStar.Visibility = string.IsNullOrWhiteSpace(p) ? Visibility.Visible : Visibility.Collapsed;
+            if (string.IsNullOrWhiteSpace(u) || string.IsNullOrWhiteSpace(p))
+            {
+                signInStatus.Text = "✗ Fill in required (*) fields.";
+                signInStatus.Foreground = GetFrozenBrush("#EF4444");
+                return;
+            }
+            doSignInBtn.IsEnabled = false;
+            var (ok, msg, _, _, _) = await FriendService.SignalingRelay.RecoverAccountAsync(u, p);
+            doSignInBtn.IsEnabled = true;
+            if (!ok)
+            {
+                if (msg.Contains("found", StringComparison.OrdinalIgnoreCase)) signInNameStar.Visibility = Visibility.Visible;
+                else signInPwStar.Visibility = Visibility.Visible;
+            }
+            signInStatus.Text = msg;
+            signInStatus.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
+            if (ok)
+            {
+                RefreshAllUiState();
+                ShowStageToast("🔑 SIGNED IN", msg, "#22C55E");
                 dlg.Close();
             }
         };
 
-        // Panel 2: Sign In / Multi-Method Account Recovery
-        var recoverPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        recoverPanel.Children.Add(new TextBlock { Text = "Sign in to an existing Stage Name or Friend Code to restore your profile, avatar, and Friends List.", FontSize = 12, Foreground = GetFrozenBrush("#94A3B8"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
-        recoverPanel.Children.Add(BuildRequiredFieldHeader("Stage Name or Friend Code (GH3-XXXX-XXXX)", out var recIdStar));
-        var recIdDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var loadQuestionsBtn = new System.Windows.Controls.Button { Content = "Load Info", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4), ToolTip = "Load recovery options & security questions for this account" };
-        DockPanel.SetDock(loadQuestionsBtn, Dock.Right);
-        recIdDock.Children.Add(loadQuestionsBtn);
-        var recIdBox = new System.Windows.Controls.TextBox();
-        recIdDock.Children.Add(recIdBox);
-        recoverPanel.Children.Add(recIdDock);
+        // ==================== PANEL 3: RECOVER USERNAME (BACKUP CODE ONLY) ====================
+        var forgotUserPanel = new StackPanel { Visibility = Visibility.Collapsed };
+        var backFromUserBtn = BuildLinkButton("← Back to Sign In");
+        backFromUserBtn.Margin = new Thickness(0, 0, 0, 8);
+        forgotUserPanel.Children.Add(backFromUserBtn);
+        forgotUserPanel.Children.Add(new TextBlock { Text = "Recover Stage Name", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = System.Windows.Media.Brushes.White, Margin = new Thickness(0, 0, 0, 4) });
+        forgotUserPanel.Children.Add(new TextBlock { Text = "Stage Name recovery requires one single-use Backup Code (this uses that code).", FontSize = 12, Foreground = GetFrozenBrush("#94A3B8"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        forgotUserPanel.Children.Add(BuildRequiredFieldHeader("Backup Code (ROCK-XXXX-XXXX-XXXX)", out var recUserCodeStar));
+        var recUserCodeBox = new System.Windows.Controls.TextBox { FontFamily = new System.Windows.Media.FontFamily("Consolas"), Margin = new Thickness(0, 0, 0, 10) };
+        forgotUserPanel.Children.Add(recUserCodeBox);
+        var recUserStatus = new TextBlock { Text = "", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+        forgotUserPanel.Children.Add(recUserStatus);
+        var doRecUserBtn = new System.Windows.Controls.Button { Content = "🔍 Recover Stage Name", Style = (Style)FindResource("BlueButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Padding = new Thickness(14, 7, 14, 7) };
+        forgotUserPanel.Children.Add(doRecUserBtn);
 
-        recoverPanel.Children.Add(new TextBlock { Text = "Sign-In / Recovery Method", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        // ==================== PANEL 4: RECOVER / RESET PASSWORD (ANY METHOD) ====================
+        var forgotPwPanel = new StackPanel { Visibility = Visibility.Collapsed };
+        var backFromPwBtn = BuildLinkButton("← Back to Sign In");
+        backFromPwBtn.Margin = new Thickness(0, 0, 0, 8);
+        forgotPwPanel.Children.Add(backFromPwBtn);
+        forgotPwPanel.Children.Add(new TextBlock { Text = "Reset Password", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = System.Windows.Media.Brushes.White, Margin = new Thickness(0, 0, 0, 8) });
+
+        forgotPwPanel.Children.Add(BuildRequiredFieldHeader("Stage Name", out var recPwIdStar));
+        var recPwIdDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var loadQuestionsBtn = new System.Windows.Controls.Button { Content = "Load Info", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4) };
+        DockPanel.SetDock(loadQuestionsBtn, Dock.Right);
+        recPwIdDock.Children.Add(loadQuestionsBtn);
+        var recPwIdBox = new System.Windows.Controls.TextBox();
+        recPwIdDock.Children.Add(recPwIdBox);
+        forgotPwPanel.Children.Add(recPwIdDock);
+
+        forgotPwPanel.Children.Add(new TextBlock { Text = "Recovery Option", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
         var methodCombo = new System.Windows.Controls.ComboBox { Margin = new Thickness(0, 0, 0, 10) };
-        methodCombo.Items.Add(new ComboBoxItem { Content = "🔐 Password (Normal Sign In)", Tag = "password" });
-        methodCombo.Items.Add(new ComboBoxItem { Content = "🛡️ Backup Code (ROCK-...)", Tag = "backup" });
+        methodCombo.Items.Add(new ComboBoxItem { Content = "🛡️ Backup Code (Single-Use)", Tag = "backup" });
         methodCombo.Items.Add(new ComboBoxItem { Content = "❓ Security Questions", Tag = "questions" });
         methodCombo.Items.Add(new ComboBoxItem { Content = "🎫 One-Time Reset Code (RST-...)", Tag = "reset" });
         methodCombo.SelectedIndex = 0;
-        recoverPanel.Children.Add(methodCombo);
+        forgotPwPanel.Children.Add(methodCombo);
 
         var recSingleSecretPanel = new StackPanel();
-        var recSecretHdr = BuildRequiredFieldHeader("Password", out var recSecretStar);
+        var recSecretHdr = BuildRequiredFieldHeader("Backup Code (ROCK-XXXX-XXXX-XXXX)", out var recSecretStar);
         var recSecretLabel = (TextBlock)recSecretHdr.Children[0];
-        var (recPwRow, getRecPwText, _, _) = BuildRevealablePasswordRow(() => { });
-        recPwRow.Margin = new Thickness(0, 0, 0, 8);
-        var recCodeTextBox = new System.Windows.Controls.TextBox { FontFamily = new System.Windows.Media.FontFamily("Consolas"), Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+        var recCodeTextBox = new System.Windows.Controls.TextBox { FontFamily = new System.Windows.Media.FontFamily("Consolas"), Margin = new Thickness(0, 0, 0, 8) };
         recSingleSecretPanel.Children.Add(recSecretHdr);
-        recSingleSecretPanel.Children.Add(recPwRow);
         recSingleSecretPanel.Children.Add(recCodeTextBox);
-        recoverPanel.Children.Add(recSingleSecretPanel);
+        forgotPwPanel.Children.Add(recSingleSecretPanel);
 
         var recQuestionsPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        var recQ1Hdr = BuildRequiredFieldHeader("Click 'Load Info' above to load your Security Question 1:", out var recA1Star);
+        var recQ1Hdr = BuildRequiredFieldHeader("Click 'Load Info' to load Security Question 1:", out var recA1Star);
         var recQ1Label = (TextBlock)recQ1Hdr.Children[0];
         recQ1Label.Foreground = GetFrozenBrush("#7DD3FC");
         recQ1Label.TextWrapping = TextWrapping.Wrap;
         var recA1Box = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
-        var recQ2Label = new TextBlock { Text = "Security Question 2 (if set):", FontSize = 12, Foreground = GetFrozenBrush("#7DD3FC"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+        var recQ2Label = new TextBlock { Text = "Security Question 2:", FontSize = 12, Foreground = GetFrozenBrush("#7DD3FC"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
         var recA2Box = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
         recQuestionsPanel.Children.Add(recQ1Hdr);
         recQuestionsPanel.Children.Add(recA1Box);
         recQuestionsPanel.Children.Add(recQ2Label);
         recQuestionsPanel.Children.Add(recA2Box);
-        recoverPanel.Children.Add(recQuestionsPanel);
+        forgotPwPanel.Children.Add(recQuestionsPanel);
 
-        var recNewPwPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        recNewPwPanel.Children.Add(new TextBlock { Text = "Set New Password (optional after recovery)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
-        var (recNewPwRow, getRecNewPwText, _, _) = BuildRevealablePasswordRow(() => { });
+        TextBlock recPwMatchLabel = null!;
+        Func<string> getRecNewPw1 = null!;
+        Func<string> getRecNewPw2 = null!;
+        void ValidateRecPwMatch()
+        {
+            if (recPwMatchLabel == null || getRecNewPw1 == null || getRecNewPw2 == null) return;
+            var a = getRecNewPw1();
+            var b = getRecNewPw2();
+            if (string.IsNullOrEmpty(b)) { recPwMatchLabel.Visibility = Visibility.Collapsed; return; }
+            recPwMatchLabel.Visibility = Visibility.Visible;
+            recPwMatchLabel.Text = a == b ? "✓ Passwords match" : "✗ Passwords do not match";
+            recPwMatchLabel.Foreground = GetFrozenBrush(a == b ? "#22C55E" : "#EF4444");
+        }
+
+        forgotPwPanel.Children.Add(BuildRequiredFieldHeader("New Password (4+ characters)", out var recNewPwStar));
+        var (recNewPwRow, rPw1Getter, _, _) = BuildRevealablePasswordRow(ValidateRecPwMatch);
+        getRecNewPw1 = rPw1Getter;
         recNewPwRow.Margin = new Thickness(0, 0, 0, 8);
-        recNewPwPanel.Children.Add(recNewPwRow);
-        recoverPanel.Children.Add(recNewPwPanel);
+        forgotPwPanel.Children.Add(recNewPwRow);
 
-        var recStatus = new TextBlock { Text = "", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
-        recoverPanel.Children.Add(recStatus);
-        var doRecoverBtn = new System.Windows.Controls.Button { Content = "🔑 Sign In / Recover", Style = (Style)FindResource("BlueButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-        recoverPanel.Children.Add(doRecoverBtn);
+        forgotPwPanel.Children.Add(BuildRequiredFieldHeader("Confirm New Password", out var recConfirmPwStar));
+        var (recConfirmPwRow, rPw2Getter, _, _) = BuildRevealablePasswordRow(ValidateRecPwMatch);
+        getRecNewPw2 = rPw2Getter;
+        recConfirmPwRow.Margin = new Thickness(0, 0, 0, 2);
+        forgotPwPanel.Children.Add(recConfirmPwRow);
+        recPwMatchLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 2, 0, 10), Visibility = Visibility.Collapsed };
+        forgotPwPanel.Children.Add(recPwMatchLabel);
+
+        var recPwStatus = new TextBlock { Text = "", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+        forgotPwPanel.Children.Add(recPwStatus);
+        var doResetPwBtn = new System.Windows.Controls.Button { Content = "🔑 Reset Password & Sign In", Style = (Style)FindResource("FlameButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Padding = new Thickness(14, 7, 14, 7) };
+        forgotPwPanel.Children.Add(doResetPwBtn);
 
         methodCombo.SelectionChanged += (_, _) =>
         {
-            string m = (methodCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "password";
+            string m = (methodCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "backup";
             recSingleSecretPanel.Visibility = m == "questions" ? Visibility.Collapsed : Visibility.Visible;
             recQuestionsPanel.Visibility = m == "questions" ? Visibility.Visible : Visibility.Collapsed;
-            recNewPwPanel.Visibility = m == "password" ? Visibility.Collapsed : Visibility.Visible;
-            recPwRow.Visibility = m == "password" ? Visibility.Visible : Visibility.Collapsed;
-            recCodeTextBox.Visibility = m == "password" ? Visibility.Collapsed : Visibility.Visible;
-            recSecretLabel.Text = m == "backup" ? "Backup Code (ROCK-XXXX-XXXX-XXXX)" : (m == "reset" ? "One-Time Reset Code (RST-XXXX-XXXX)" : "Password");
-            recIdStar.Visibility = Visibility.Collapsed;
+            recSecretLabel.Text = m == "reset" ? "One-Time Reset Code (RST-XXXX-XXXX)" : "Backup Code (ROCK-XXXX-XXXX-XXXX)";
+            recPwIdStar.Visibility = Visibility.Collapsed;
             recSecretStar.Visibility = Visibility.Collapsed;
             recA1Star.Visibility = Visibility.Collapsed;
         };
@@ -7596,76 +7806,124 @@ public partial class MainWindow : Window
         loadQuestionsBtn.Click += async (_, _) =>
         {
             if (FriendService.SignalingRelay == null) return;
-            recIdStar.Visibility = string.IsNullOrWhiteSpace(recIdBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-            var info = await FriendService.SignalingRelay.FetchAccountSecurityQuestionsAsync(recIdBox.Text);
+            recPwIdStar.Visibility = string.IsNullOrWhiteSpace(recPwIdBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            var info = await FriendService.SignalingRelay.FetchAccountSecurityQuestionsAsync(recPwIdBox.Text);
             if (!info.Found)
             {
-                recIdStar.Visibility = Visibility.Visible;
-                recStatus.Text = "✗ Account not found in directory.";
-                recStatus.Foreground = GetFrozenBrush("#EF4444");
+                recPwIdStar.Visibility = Visibility.Visible;
+                recPwStatus.Text = "✗ Account not found.";
+                recPwStatus.Foreground = GetFrozenBrush("#EF4444");
                 return;
             }
-            recIdStar.Visibility = Visibility.Collapsed;
-            recQ1Label.Text = string.IsNullOrWhiteSpace(info.SecQ1) ? "No Security Question 1 saved on this account." : $"Q1: {info.SecQ1}";
-            recQ2Label.Text = string.IsNullOrWhiteSpace(info.SecQ2) ? "(No Security Question 2 saved)" : $"Q2: {info.SecQ2}";
+            recPwIdStar.Visibility = Visibility.Collapsed;
+            recQ1Label.Text = string.IsNullOrWhiteSpace(info.SecQ1) ? "No Security Question 1 set." : $"Q1: {info.SecQ1}";
+            recQ2Label.Text = string.IsNullOrWhiteSpace(info.SecQ2) ? "" : $"Q2: {info.SecQ2}";
+            recQ2Label.Visibility = string.IsNullOrWhiteSpace(info.SecQ2) ? Visibility.Collapsed : Visibility.Visible;
             recA2Box.Visibility = string.IsNullOrWhiteSpace(info.SecQ2) ? Visibility.Collapsed : Visibility.Visible;
-            recStatus.Text = $"✓ Loaded '{info.Username}' ({info.FriendCode}). Security Questions: {(info.HasSecurityQuestions ? "Configured" : "Not set")}.";
-            recStatus.Foreground = GetFrozenBrush("#22C55E");
+            recPwStatus.Text = $"✓ Loaded '{info.Username}'.";
+            recPwStatus.Foreground = GetFrozenBrush("#22C55E");
         };
 
-        doRecoverBtn.Click += async (_, _) =>
+        doRecUserBtn.Click += async (_, _) =>
         {
             if (FriendService.SignalingRelay == null) return;
-            string m = (methodCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "password";
-            string s1 = m == "questions" ? recA1Box.Text.Trim() : (m == "password" ? getRecPwText().Trim() : recCodeTextBox.Text.Trim());
-            string s2 = m == "questions" ? recA2Box.Text.Trim() : "";
-            string? nextPw = m == "password" ? null : getRecNewPwText().Trim();
+            var codeText = recUserCodeBox.Text.Trim();
+            recUserCodeStar.Visibility = string.IsNullOrWhiteSpace(codeText) ? Visibility.Visible : Visibility.Collapsed;
+            if (string.IsNullOrWhiteSpace(codeText))
+            {
+                recUserStatus.Text = "✗ Enter a Backup Code (*).";
+                recUserStatus.Foreground = GetFrozenBrush("#EF4444");
+                return;
+            }
+            doRecUserBtn.IsEnabled = false;
+            var (ok, msg, recoveredName, _) = await FriendService.SignalingRelay.RecoverUsernameByBackupCodeAsync(codeText);
+            doRecUserBtn.IsEnabled = true;
+            if (!ok) recUserCodeStar.Visibility = Visibility.Visible;
+            recUserStatus.Text = msg;
+            recUserStatus.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
+            if (ok && !string.IsNullOrWhiteSpace(recoveredName))
+            {
+                signInNameBox.Text = recoveredName;
+                recPwIdBox.Text = recoveredName;
+                signInStatus.Text = $"✓ Stage Name recovered: {recoveredName}";
+                signInStatus.Foreground = GetFrozenBrush("#22C55E");
+            }
+        };
 
-            bool idBad = string.IsNullOrWhiteSpace(recIdBox.Text);
+        doResetPwBtn.Click += async (_, _) =>
+        {
+            if (FriendService.SignalingRelay == null) return;
+            string m = (methodCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "backup";
+            string s1 = m == "questions" ? recA1Box.Text.Trim() : recCodeTextBox.Text.Trim();
+            string s2 = m == "questions" ? recA2Box.Text.Trim() : "";
+            string np1 = getRecNewPw1().Trim();
+            string np2 = getRecNewPw2().Trim();
+
+            bool idBad = string.IsNullOrWhiteSpace(recPwIdBox.Text);
             bool secBad = string.IsNullOrWhiteSpace(s1);
-            recIdStar.Visibility = idBad ? Visibility.Visible : Visibility.Collapsed;
+            bool pwBad = np1.Length < 4 || np1 != np2;
+            recPwIdStar.Visibility = idBad ? Visibility.Visible : Visibility.Collapsed;
             recSecretStar.Visibility = (secBad && m != "questions") ? Visibility.Visible : Visibility.Collapsed;
             recA1Star.Visibility = (secBad && m == "questions") ? Visibility.Visible : Visibility.Collapsed;
-            if (idBad || secBad)
+            recNewPwStar.Visibility = np1.Length < 4 ? Visibility.Visible : Visibility.Collapsed;
+            recConfirmPwStar.Visibility = pwBad ? Visibility.Visible : Visibility.Collapsed;
+
+            if (idBad || secBad || pwBad)
             {
-                recStatus.Text = "✗ Please fill in the required (*) fields.";
-                recStatus.Foreground = GetFrozenBrush("#EF4444");
+                recPwStatus.Text = np1 != np2 ? "✗ New passwords do not match (*)." : "✗ Fill in required (*) fields.";
+                recPwStatus.Foreground = GetFrozenBrush("#EF4444");
                 return;
             }
 
-            doRecoverBtn.IsEnabled = false;
-            var (ok, msg, _, _, _) = await FriendService.SignalingRelay.RecoverAccountWithMethodAsync(recIdBox.Text, m, s1, s2, nextPw);
-            doRecoverBtn.IsEnabled = true;
+            doResetPwBtn.IsEnabled = false;
+            var (ok, msg, _, _, _) = await FriendService.SignalingRelay.RecoverAccountWithMethodAsync(recPwIdBox.Text, m, s1, s2, np1);
+            doResetPwBtn.IsEnabled = true;
             if (!ok)
             {
-                if (msg.Contains("found", StringComparison.OrdinalIgnoreCase)) recIdStar.Visibility = Visibility.Visible;
+                if (msg.Contains("found", StringComparison.OrdinalIgnoreCase)) recPwIdStar.Visibility = Visibility.Visible;
                 else if (m == "questions") recA1Star.Visibility = Visibility.Visible;
                 else recSecretStar.Visibility = Visibility.Visible;
             }
-            recStatus.Text = msg;
-            recStatus.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
+            recPwStatus.Text = msg;
+            recPwStatus.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
             if (ok)
             {
-                if (ClaimAccountBanner != null) ClaimAccountBanner.Visibility = Visibility.Collapsed;
                 RefreshAllUiState();
-                ShowStageToast("🔑 SIGNED IN", msg, "#22C55E");
+                ShowStageToast("🔑 PASSWORD RESET & SIGNED IN", msg, "#22C55E");
                 dlg.Close();
             }
         };
 
-        void SelectTab(int idx)
+        void ShowView(string view)
         {
-            setupPanel.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
-            recoverPanel.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
-            claimTabBtn.Style = (Style)FindResource(idx == 0 ? "FlameButton" : "OutlineButton");
-            recoverTabBtn.Style = (Style)FindResource(idx == 1 ? "FlameButton" : "OutlineButton");
+            setupPanel.Visibility = view == "setup" ? Visibility.Visible : Visibility.Collapsed;
+            signInPanel.Visibility = view == "signin" ? Visibility.Visible : Visibility.Collapsed;
+            forgotUserPanel.Visibility = view == "forgot_user" ? Visibility.Visible : Visibility.Collapsed;
+            forgotPwPanel.Visibility = view == "forgot_pw" ? Visibility.Visible : Visibility.Collapsed;
+
+            bool isSetup = view == "setup";
+            claimTabBtn.Style = (Style)FindResource(isSetup ? "FlameButton" : "OutlineButton");
+            signInTabBtn.Style = (Style)FindResource(!isSetup ? "FlameButton" : "OutlineButton");
         }
-        claimTabBtn.Click += (_, _) => SelectTab(0);
-        recoverTabBtn.Click += (_, _) => SelectTab(1);
-        SelectTab(initialTab);
+
+        claimTabBtn.Click += (_, _) => ShowView("setup");
+        signInTabBtn.Click += (_, _) => ShowView("signin");
+        forgotUsernameBtn.Click += (_, _) => ShowView("forgot_user");
+        backFromUserBtn.Click += (_, _) => ShowView("signin");
+        forgotPasswordBtn.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(recPwIdBox.Text) && !string.IsNullOrWhiteSpace(signInNameBox.Text))
+                recPwIdBox.Text = signInNameBox.Text.Trim();
+            ShowView("forgot_pw");
+        };
+        backFromPwBtn.Click += (_, _) => ShowView("signin");
+
+        ShowView(initialTab == 0 ? "setup" : "signin");
 
         root.Children.Add(setupPanel);
-        root.Children.Add(recoverPanel);
+        root.Children.Add(signInPanel);
+        root.Children.Add(forgotUserPanel);
+        root.Children.Add(forgotPwPanel);
         outerScroll.Content = root;
         dlg.Content = outerScroll;
         dlg.ShowDialog();
@@ -9217,15 +9475,20 @@ public partial class MainWindow : Window
             if (!hasExistingPw)
             {
                 var codes = SignalingRelayService.GenerateBackupCodes(5);
+                var sName = AccountUsernameBox.Text.Trim();
                 (ok, msg) = await FriendService.SignalingRelay.SetupOrClaimAccountAsync(
-                    AccountUsernameBox.Text.Trim(),
+                    sName,
                     np,
                     codes,
                     AccountSecQ1Box.Text.Trim(),
                     AccountSecA1Box.Text.Trim(),
                     AccountSecQ2Box.Text.Trim(),
                     AccountSecA2Box.Text.Trim());
-                if (ok) _backupCodesRevealed = true;
+                if (ok)
+                {
+                    _backupCodesRevealed = true;
+                    ShowPostSignupBackupCodesDialog(sName, codes);
+                }
             }
             else
             {

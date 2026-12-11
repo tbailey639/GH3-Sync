@@ -2023,6 +2023,10 @@ if (args.Contains("--verify-features") || args.Contains("--self-test"))
             Console.WriteLine("[TEST 1] Testing Friend Requests, Timezone EnsureUtc & Lookup...");
             var testTarget = "GH3-9999-TEST";
             var recvTarget = "GH3-8888-PEER";
+            AppConfig.Current.FriendRequests.RemoveAll(r => r.FriendCode == testTarget || r.FriendCode == recvTarget);
+            AppConfig.Current.Friends.RemoveAll(f => f.FriendCode == recvTarget || f.FriendCode == testTarget);
+            AppConfig.Current.UnfriendedTimestampsUtc?.Remove(recvTarget);
+            AppConfig.Current.UnfriendedTimestampsUtc?.Remove(testTarget);
 
             var recvRes = friendService.ReceiveFriendRequest(recvTarget, "PeerPlayer", $"http://127.0.0.1:{port}", "test_tok", true);
             var inReq = AppConfig.Current.FriendRequests.FirstOrDefault(r => r.FriendCode == recvTarget && r.Direction == "Incoming");

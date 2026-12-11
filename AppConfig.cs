@@ -220,6 +220,8 @@ public class AppConfigData
     public bool UseOpenSpyMultiplayer { get; set; } = false;
     public Dictionary<string, long> UnfriendedTimestampsUtc { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool HasClaimedStageName { get; set; } = false;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsLegacyUnclaimedAccount { get; set; } = false;
     public string AccountSecretProtected { get; set; } = "";
     public string BackupCodesProtected { get; set; } = "";
     public string SecurityQuestion1 { get; set; } = "";
@@ -302,6 +304,13 @@ public static class AppConfig
                         }
                         // Only treat account signup as completed when a Password (AccountSecretProtected) is saved
                         Current.HasClaimedStageName = !string.IsNullOrWhiteSpace(Current.AccountSecretProtected);
+                        // Finish Account Setup only applies to upgraders from older versions who already had a real Stage Name or Friends without a Password
+                        Current.IsLegacyUnclaimedAccount = !Current.HasClaimedStageName && (
+                            (!string.IsNullOrWhiteSpace(Current.Username) &&
+                             !Current.Username.Equals("Player", StringComparison.OrdinalIgnoreCase) &&
+                             !Current.Username.StartsWith("Player_", StringComparison.OrdinalIgnoreCase) &&
+                             !Current.Username.StartsWith("Guest_", StringComparison.OrdinalIgnoreCase)) ||
+                            (Current.Friends?.Count ?? 0) > 0);
                         EnsureSeedCreatedSongs();
                         if (migratedRelay) Save();
                         return;
@@ -748,6 +757,7 @@ public static class AppConfig
         lock (_lock)
         {
             Current.HasClaimedStageName = false;
+            Current.IsLegacyUnclaimedAccount = false;
             Current.AccountSecretProtected = "";
             Current.BackupCodesProtected = "";
             Current.SecurityQuestion1 = "";
