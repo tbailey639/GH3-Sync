@@ -56,11 +56,10 @@ public partial class MainWindow
         }
         if (SidebarFriendCode != null)
             SidebarFriendCode.Text = priv ? "GH3-••••-••••" : _friends.Profile.FriendCode;
-        if (ProfileFriendCodeBox != null)
-            ProfileFriendCodeBox.Text = priv ? "GH3-••••-•••• (Privacy Mode)" : (_friendCodeVisible ? _friends.Profile.FriendCode : "GH3-••••-••••");
+        if (AccountFriendCodeBox != null)
+            AccountFriendCodeBox.Text = priv ? "GH3-••••-•••• (Privacy Mode)" : _friends.Profile.FriendCode;
 
         RefreshNetworkSummary();
-        RefreshMeshAndTunnelStatus();
     }
 
     private static string MaskIfPrivate(string text)

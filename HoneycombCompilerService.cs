@@ -1065,14 +1065,30 @@ public class HoneycombCompilerService
                 var backingInputsList = stems.BackingStems.Count > 0
                     ? new List<string>(stems.BackingStems)
                     : new List<string> { !string.IsNullOrEmpty(stems.PrimaryAudio) ? stems.PrimaryAudio : stems.LeadStems[0] };
-                if (!string.IsNullOrEmpty(crowdCandidate) &&
+                bool hasCrowd = !string.IsNullOrEmpty(crowdCandidate) && File.Exists(crowdCandidate);
+                if (hasCrowd &&
                     !backingInputsList.Contains(crowdCandidate, StringComparer.OrdinalIgnoreCase) &&
                     !backingInputsList.Any(x => Path.GetFileName(x).StartsWith("song_stadium", StringComparison.OrdinalIgnoreCase)))
                 {
                     backingInputsList.Add(crowdCandidate);
                 }
-                log($"Mixing backing track ({backingInputsList.Count} input(s))...");
-                await (Task)mMix.Invoke(fsbObj, new object[] { backingInputsList.ToArray(), textSong, "", "", ".mp3", 48000 })!;
+
+                bool mixedWithFfmpeg = false;
+                if (hasCrowd && backingInputsList.Count >= 2 && !string.IsNullOrEmpty(ffmpegExe) && File.Exists(ffmpegExe))
+                {
+                    // Mix backing stems + full-song stadium crowd with normalize=0 so FSB.MixFiles never halves crowd volume
+                    if (MixStemsWithFfmpeg(ffmpegExe, backingInputsList, tempHybridBack))
+                    {
+                        log($"Converting FFmpeg-mixed backing + stadium crowd ({backingInputsList.Count} inputs) to CBR MP3...");
+                        await (Task)mConvert.Invoke(fsbObj, new object[] { tempHybridBack, textSong })!;
+                        mixedWithFfmpeg = true;
+                    }
+                }
+                if (!mixedWithFfmpeg)
+                {
+                    log($"Mixing backing track ({backingInputsList.Count} input(s))...");
+                    await (Task)mMix.Invoke(fsbObj, new object[] { backingInputsList.ToArray(), textSong, "", "", ".mp3", 48000 })!;
+                }
             }
 
             // 4. Preview track
@@ -1746,6 +1762,47 @@ public class HoneycombCompilerService
             bool ok = File.Exists(outStadiumWav) && new FileInfo(outStadiumWav).Length > 100_000;
             if (ok) log("[AUDIO] Blended full-song stadium crowd stem into Backing Stream 2 (-13.5 LUFS, TP -1.0 dB).");
             return ok;
+        }
+        catch { return false; }
+    }
+
+    private static bool MixStemsWithFfmpeg(string ffmpegExe, List<string> inputs, string outputWav)
+    {
+        try
+        {
+            if (inputs.Count == 0) return false;
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpegExe,
+                UseShellExecute = false,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-y");
+            var labelSb = new StringBuilder();
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                psi.ArgumentList.Add("-i");
+                psi.ArgumentList.Add(inputs[i]);
+                labelSb.Append($"[{i}:a]");
+            }
+            string fc = inputs.Count == 1
+                ? "[0:a]loudnorm=I=-13.5:TP=-1.0:LRA=11,alimiter=limit=0.97[out]"
+                : $"{labelSb}amix=inputs={inputs.Count}:duration=longest:normalize=0,loudnorm=I=-13.5:TP=-1.0:LRA=11,alimiter=limit=0.97[out]";
+            psi.ArgumentList.Add("-filter_complex");
+            psi.ArgumentList.Add(fc);
+            psi.ArgumentList.Add("-map");
+            psi.ArgumentList.Add("[out]");
+            psi.ArgumentList.Add("-ar");
+            psi.ArgumentList.Add("48000");
+            psi.ArgumentList.Add("-ac");
+            psi.ArgumentList.Add("2");
+            psi.ArgumentList.Add("-c:a");
+            psi.ArgumentList.Add("pcm_s16le");
+            psi.ArgumentList.Add(outputWav);
+            using var p = Process.Start(psi);
+            p?.WaitForExit(180_000);
+            return File.Exists(outputWav) && new FileInfo(outputWav).Length > 100_000;
         }
         catch { return false; }
     }

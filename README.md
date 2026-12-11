@@ -13,7 +13,7 @@ A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets play
 - **Library Management**: Scan `DATA\SONGS`, inspect `.sgh` setlists, remove duplicate or unwanted custom tracks, and launch batch actions directly from your song list.
 
 ### Account, Profiles, Friends & Recovery
-- **Account & Profile Tab**: Upload a compressed profile photo, edit your Stage Name, pick your Favorite Song, manage your password, view or regenerate backup recovery codes, configure security questions, and sign out or switch accounts safely without touching local GH3 songs.
+- **Account & Profile Tab**: Upload a compressed profile photo, edit your Stage Name, pick your Favorite Song, manage your password with show/hide confirmation checks, view, regenerate, or download backup recovery codes (`.txt`), configure security questions, and sign out or switch accounts safely without touching local GH3 songs.
 - **Live Friend Search & Offline Requests**: Search players in real time as you type with avatars, online/offline status, and song counts, and send friend requests even while they are offline.
 - **Multi-Method Account Recovery**: Restore your Stage Name, Friend Code, avatar, favorite song, and Friends List on any new PC using your Password, Backup Codes (`ROCK-...`), Security Questions, or an Owner Reset Code (`RST-...`).
 

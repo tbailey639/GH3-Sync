@@ -8,9 +8,21 @@
     <SolidColorBrush x:Key="BgCardAlt" Color="#C0161A28"/>
     <SolidColorBrush x:Key="BgCardHover" Color="#CC1B2030"/>
     <SolidColorBrush x:Key="BgInput" Color="#D60B0D14"/>
-    <SolidColorBrush x:Key="BorderSubtle" Color="#343B54"/>
-    <SolidColorBrush x:Key="BorderDefault" Color="#343B54"/>
-    <SolidColorBrush x:Key="BorderInput" Color="#39435B"/>
+    <SolidColorBrush x:Key="BorderSubtle" Color="#38405A"/>
+    <SolidColorBrush x:Key="BorderDefault" Color="#3C4663"/>
+    <SolidColorBrush x:Key="BorderInput" Color="#3E4966"/>
+
+    <!-- Stage Metal Bevel & Glowing Seam Borders -->
+    <LinearGradientBrush x:Key="CardBevelBorder" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#7AF97316" Offset="0.0"/>
+        <GradientStop Color="#5264748B" Offset="0.45"/>
+        <GradientStop Color="#3238BDF8" Offset="1.0"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HeaderSeamBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#3022C55E" Offset="0.0"/>
+        <GradientStop Color="#55F97316" Offset="0.5"/>
+        <GradientStop Color="#303B82F6" Offset="1.0"/>
+    </LinearGradientBrush>
 
     <SolidColorBrush x:Key="TextPrimary" Color="#F8FAFC"/>
     <SolidColorBrush x:Key="TextSecondary" Color="#CBD5E1"/>

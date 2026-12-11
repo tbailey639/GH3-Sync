@@ -112,7 +112,7 @@ public class SignalingRelayService
     public static int LocalServerPort { get; set; } = 7373;
     private DateTime _lastD1RegisterUtc = DateTime.MinValue;
     private string _lastD1SnapshotKey = "";
-    private bool _catalogUploadedToD1 = false;
+    private string _lastUploadedCatalogHash = "";
 
     /// <summary>
     /// Optional runtime override (primarily used by integration self-tests or custom deployments).
@@ -292,10 +292,17 @@ public class SignalingRelayService
         var avatar = AppConfig.Current.AvatarBase64 ?? "";
         var catalog = LocalCatalogProvider?.Invoke();
         int songCount = catalog?.Count ?? (AppConfig.Current.CreatedSongDirectories?.Count ?? 0);
+        string catalogHash = "";
+        if (catalog != null && catalog.Count > 0)
+        {
+            var catBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(catalog));
+            catalogHash = Convert.ToHexString(SHA256.HashData(catBytes));
+        }
+        bool catalogChanged = !string.IsNullOrEmpty(catalogHash) && catalogHash != _lastUploadedCatalogHash;
         string snapKey = $"{username}|{showcase}|{songCount}|{avatar.Length}|{string.Join(",", cleanEndpoints)}";
 
         // Keep live online status on Durable Object WebSocket without hitting D1 unless >280s or profile/catalog changed
-        bool profileChanged = forceWrite || snapKey != _lastD1SnapshotKey || (!_catalogUploadedToD1 && catalog != null && catalog.Count > 0);
+        bool profileChanged = forceWrite || snapKey != _lastD1SnapshotKey || catalogChanged;
         if (IsWorkerWebSocketConnected && _activeWs?.State == WebSocketState.Open && !profileChanged && (DateTime.UtcNow - _lastD1RegisterUtc).TotalSeconds < 280)
         {
             await SendWsPresencePingAsync(activity, showcase);
@@ -321,7 +328,7 @@ public class SignalingRelayService
                 };
                 if (!string.IsNullOrEmpty(avatar) || forceWrite)
                     payloadDict["avatarB64"] = avatar;
-                if (catalog != null && (forceWrite || !_catalogUploadedToD1 || profileChanged))
+                if (catalog != null && catalogChanged)
                     payloadDict["catalog"] = catalog;
 
                 var bodyJson = JsonSerializer.Serialize(payloadDict);
@@ -333,7 +340,7 @@ public class SignalingRelayService
                 {
                     _lastD1RegisterUtc = DateTime.UtcNow;
                     _lastD1SnapshotKey = snapKey;
-                    if (catalog != null && catalog.Count > 0) _catalogUploadedToD1 = true;
+                    if (catalogChanged) _lastUploadedCatalogHash = catalogHash;
                 }
                 else if ((int)resp.StatusCode == 409)
                 {

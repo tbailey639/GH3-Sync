@@ -15,6 +15,7 @@ public class SaveBackupInfo
     public string Path { get; set; } = "";
     public int FileCount { get; set; }
     public bool IncludesCustomsPak { get; set; }
+    public bool IsVanillaSave { get; set; }
 }
 
 public class SaveManager
@@ -101,7 +102,7 @@ public class SaveManager
             _logger.LogWarn("[SAVES] No existing GH3 save folder found to back up.");
         }
 
-        // 2. Pair matching DATA\customs.pak.xen so Restore stays 100% compatible with GH3!
+        // 2. Pair matching DATA\customs.pak.xen when active (custom-ready save); otherwise mark as Vanilla GH3 Only
         var customsPak = ResolveCustomsPakPath(gamePath);
         if (!string.IsNullOrEmpty(customsPak) && File.Exists(customsPak))
         {
@@ -116,6 +117,9 @@ public class SaveManager
                 _logger.LogWarn($"[SAVES] Could not pair customs.pak.xen in snapshot: {ex.Message}");
             }
         }
+        info.IsVanillaSave = !info.IncludesCustomsPak ||
+            reason.Contains("Vanilla", StringComparison.OrdinalIgnoreCase) ||
+            (profileName?.Contains("Vanilla", StringComparison.OrdinalIgnoreCase) ?? false);
 
         info.FileCount = count;
 
@@ -226,6 +230,12 @@ public class SaveManager
                     {
                         loaded.Path = dir;
                         loaded.BackupId = Path.GetFileName(dir);
+                        if (!loaded.IncludesCustomsPak ||
+                            loaded.Reason.Contains("Vanilla", StringComparison.OrdinalIgnoreCase) ||
+                            loaded.ProfileName.Contains("Vanilla", StringComparison.OrdinalIgnoreCase))
+                        {
+                            loaded.IsVanillaSave = true;
+                        }
                         list.Add(loaded);
                         continue;
                     }
@@ -235,6 +245,7 @@ public class SaveManager
 
             var files = Directory.GetFiles(dir, "*.*", SearchOption.AllDirectories);
             var name = Path.GetFileName(dir);
+            bool hasCustoms = File.Exists(Path.Combine(dir, "customs.pak.xen"));
             list.Add(new SaveBackupInfo
             {
                 BackupId = name,
@@ -243,7 +254,8 @@ public class SaveManager
                 Timestamp = Directory.GetCreationTime(dir).ToString("yyyy-MM-dd HH:mm:ss"),
                 Path = dir,
                 FileCount = files.Length,
-                IncludesCustomsPak = File.Exists(Path.Combine(dir, "customs.pak.xen"))
+                IncludesCustomsPak = hasCustoms,
+                IsVanillaSave = !hasCustoms || name.Contains("Vanilla", StringComparison.OrdinalIgnoreCase)
             });
         }
         return list;

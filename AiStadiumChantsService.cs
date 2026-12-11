@@ -170,8 +170,8 @@ def strip_claps(stereo):
     fr = np.sqrt(np.mean(np.pad(mono, (0, pad)).reshape(-1, hop) ** 2, axis=1) + 1e-10)
     fast = ndimage.uniform_filter1d(fr, size=3)
     slow = ndimage.median_filter(fr, size=31)
-    ratio = fast / (slow + 0.008)
-    g = ndimage.uniform_filter1d(np.where(ratio > 2.0, 1.0 / (1.0 + ((ratio - 2.0) ** 2) * 3.0), 1.0), size=5)
+    ratio = fast / (slow + 0.006)
+    g = ndimage.uniform_filter1d(np.where(ratio > 1.75, 1.0 / (1.0 + ((ratio - 1.75) ** 2) * 4.0), 1.0), size=5)
     t_f = np.arange(len(g)) * hop + hop * 0.5
     gs = np.interp(np.arange(len(stereo), dtype=np.float64), t_f, g).astype(np.float32)
     return stereo * gs[:, None]
@@ -199,20 +199,21 @@ else:
     vox_raw = np.stack([mid_sig, mid_sig], axis=1).astype(np.float32)
     hook_raw = np.stack([0.6 * mid_sig + 0.4 * side_sig, 0.6 * mid_sig - 0.4 * side_sig], axis=1).astype(np.float32)
 
-vox_c = bp(strip_claps(vox_raw), 180.0, 3400.0)
-hook_c = bp(strip_claps(hook_raw), 220.0, 2200.0)
+vox_c = bp(strip_claps(vox_raw), 200.0, 3800.0)
+hook_c = bp(strip_claps(hook_raw), 220.0, 2600.0)
 if float(np.sqrt(np.mean(vox_c ** 2))) < 0.008:
     vox_c = hook_c
 
+# Tight open-air stadium diffuser IR (1.05s tail with distinct early reflections, zero muddy cathedral smear)
 rng = np.random.default_rng(2026)
-ir_len = int(2.6 * SR_P)
+ir_len = int(1.05 * SR_P)
 t_ir = np.arange(ir_len, dtype=np.float32) / SR_P
-dec_ir = np.exp(-2.85 * t_ir)
-sos_ir = signal.butter(3, [160.0, 2900.0], btype="bandpass", fs=SR_P, output="sos")
+dec_ir = np.exp(-5.4 * t_ir)
+sos_ir = signal.butter(3, [200.0, 3400.0], btype="bandpass", fs=SR_P, output="sos")
 ir = np.zeros((ir_len, 2), dtype=np.float32)
 for ch in range(2):
     f_ir = signal.sosfilt(sos_ir, rng.standard_normal(ir_len).astype(np.float32)).astype(np.float32) * dec_ir
-    f_ir[:int(0.028 * SR_P)] = 0.0
+    f_ir[:int(0.018 * SR_P)] = 0.0
     ir[:, ch] = f_ir
 ir /= (np.sqrt(np.sum(ir ** 2) / 2.0) + 1e-9)
 
@@ -225,7 +226,7 @@ hm = 0.5 * (h24[:, 0] + h24[:, 1])
 hop24 = 240
 pad24 = (hop24 - (n24 % hop24)) % hop24
 vr = np.sqrt(np.mean(np.pad(vm, (0, pad24)).reshape(-1, hop24) ** 2, axis=1) + 1e-10)
-vn = np.clip(ndimage.uniform_filter1d(vr, size=25) / (float(np.percentile(vr, 75)) + 0.015), 0.0, 1.0)
+vn = np.clip(ndimage.uniform_filter1d(vr, size=18) / (float(np.percentile(vr, 72)) + 0.012), 0.0, 1.0)
 v_pres = np.interp(np.arange(n24, dtype=np.float64), np.arange(len(vn)) * hop24 + hop24 * 0.5, vn).astype(np.float32)
 
 def pshift(sig, st):
@@ -237,53 +238,57 @@ def m_rms(sig, tgt=0.08):
     r = float(np.sqrt(np.mean(sig ** 2))) + 1e-8
     return (sig * (tgt / r)).astype(np.float32)
 
+# Unison/octave-locked stadium crowd layers (natural chest + articulated syllable core + bright air)
 oct_v = pshift(vm, -12.0)
-sub_v = pshift(vm, -0.35)
-up_v = pshift(vm, +0.32)
+sub_v = pshift(vm, -0.24)
+up_v = pshift(vm, +0.22)
+air_v = pshift(vm, +0.52)
 oct_h = pshift(hm, -12.0)
 
-v_core = 0.48 * m_rms(oct_v) + 0.28 * m_rms(sub_v) + 0.24 * m_rms(up_v)
-h_core = 0.62 * m_rms(oct_h, 0.065) + 0.38 * m_rms(hm, 0.065)
+v_core = 0.34 * m_rms(oct_v) + 0.28 * m_rms(sub_v) + 0.24 * m_rms(up_v) + 0.14 * m_rms(air_v)
+h_core = 0.55 * m_rms(oct_h, 0.065) + 0.45 * m_rms(hm, 0.065)
 sm_l = signal.fftconvolve(h_core, ir[:, 0], mode="full")[:n24]
 sm_r = signal.fftconvolve(h_core, ir[:, 1], mode="full")[:n24]
 
-bed_w = 0.42 + 0.68 * (1.0 - v_pres)
-vox_w = 0.55 + 0.45 * v_pres
+bed_w = 0.32 + 0.68 * (1.0 - v_pres)
+vox_w = 0.72 + 0.28 * v_pres
 idx_base = np.arange(n24, dtype=np.float64)
 t_sec = idx_base / SR_P
-src_a = v_core * vox_w + 0.52 * sm_l * bed_w
-src_b = v_core * vox_w + 0.52 * sm_r * bed_w
+src_a = v_core * vox_w + 0.36 * sm_l * bed_w
+src_b = v_core * vox_w + 0.36 * sm_r * bed_w
 
+# 16-voice staggered stadium crowd (tighter 8-48ms delays so words & chants stay punchy and readable)
 vl = np.zeros(n24, dtype=np.float32); vr_s = np.zeros(n24, dtype=np.float32)
 n_v = 16
 for v in range(n_v):
-    b_s = (12.0 + 74.0 * v / (n_v - 1) + rng.uniform(-2.5, 2.5)) * 0.001 * SR_P
-    lfo = 0.22 + rng.uniform(0.0, 0.55)
+    b_s = (8.0 + 42.0 * v / (n_v - 1) + rng.uniform(-1.8, 1.8)) * 0.001 * SR_P
+    lfo = 0.28 + rng.uniform(0.0, 0.55)
     ph = rng.uniform(0.0, 2.0 * math.pi)
-    sw = rng.uniform(3.2, 5.8) * 0.001 * SR_P
+    sw = rng.uniform(2.0, 4.2) * 0.001 * SR_P
     si = np.clip(idx_base - b_s - np.sin(2.0 * math.pi * lfo * t_sec + ph) * sw, 0.0, n24 - 1.0001)
     lay = np.interp(si, idx_base, src_a if v % 2 == 0 else src_b).astype(np.float32)
-    pan = 0.04 + 0.92 * (v / (n_v - 1))
+    pan = 0.06 + 0.88 * (v / (n_v - 1))
     pol = 1.0 if (v % 4 < 2) else -1.0
     vl += lay * math.cos(pan * math.pi * 0.5)
     vr_s += lay * math.sin(pan * math.pi * 0.5) * (1.0 if abs(pan - 0.5) < 0.22 else pol)
 
-choir = np.tanh(np.stack([vl / (n_v * 0.36), vr_s / (n_v * 0.36)], axis=1) * 1.45).astype(np.float32) * 0.80
+choir = np.tanh(np.stack([vl / (n_v * 0.35), vr_s / (n_v * 0.35)], axis=1) * 1.40).astype(np.float32) * 0.82
 wet = np.stack([
     signal.fftconvolve(choir[:, 0], ir[:, 0], mode="full")[:n24],
     signal.fftconvolve(choir[:, 1], ir[:, 1], mode="full")[:n24]
 ], axis=1).astype(np.float32)
 
-blended = 0.42 * choir + 0.44 * wet + 0.30 * np.stack([sm_l, sm_r], axis=1) * bed_w[:, None]
-mid_s = 0.5 * (blended[:, 0] + blended[:, 1]) * 0.65
-side_s = 0.5 * (blended[:, 0] - blended[:, 1]) * 1.38
+# Favor articulated dry multi-voice choir (68%) over stadium reflections (26%) + subtle riff chant bed
+blended = 0.68 * choir + 0.26 * wet + 0.16 * np.stack([sm_l, sm_r], axis=1) * bed_w[:, None]
+mid_s = 0.5 * (blended[:, 0] + blended[:, 1]) * 0.72
+side_s = 0.5 * (blended[:, 0] - blended[:, 1]) * 1.30
 wide = np.stack([mid_s + side_s, mid_s - side_s], axis=1).astype(np.float32)
-sos_eq = signal.butter(3, [150.0, 3200.0], btype="bandpass", fs=SR_P, output="sos")
-b1, a1 = signal.iirpeak(360.0, 0.9, fs=SR_P)
-b2, a2 = signal.iirpeak(1250.0, 1.0, fs=SR_P)
+sos_eq = signal.butter(3, [200.0, 3600.0], btype="bandpass", fs=SR_P, output="sos")
+b1, a1 = signal.iirpeak(380.0, 0.85, fs=SR_P)
+b2, a2 = signal.iirpeak(1750.0, 0.95, fs=SR_P)
 for ch in range(2):
     x = signal.sosfiltfilt(sos_eq, wide[:, ch]).astype(np.float32)
-    wide[:, ch] = x + 0.32 * signal.lfilter(b1, a1, x).astype(np.float32) + 0.35 * signal.lfilter(b2, a2, x).astype(np.float32)
+    wide[:, ch] = x + 0.22 * signal.lfilter(b1, a1, x).astype(np.float32) + 0.38 * signal.lfilter(b2, a2, x).astype(np.float32)
 wide = strip_claps(wide)
 
 up_l = signal.resample_poly(wide[:, 0], 2, 1)[:n]
@@ -293,42 +298,40 @@ if len(up_l) < n:
     up_r = np.pad(up_r, (0, n - len(up_r)))
 choir48 = np.stack([up_l, up_r], axis=1).astype(np.float32)
 
-# Parse section markers from .chart if available so Choruses swell to 1.00 while Verses/Solos sit at 0.72-0.78
+# Dynamic section swell across the entire song (verses/solos sit clearly at 0.80, choruses/peaks swell to 1.00)
 hop_g = 1200
 n_g = (n + hop_g - 1) // hop_g
 t_g = (np.arange(n_g) * hop_g + hop_g * 0.5) / SR
-sec_g = np.full(n_g, 0.74, dtype=np.float32)
 dur_s = n / SR
-if chart_path and os.path.exists(chart_path):
-    txt = open(chart_path, "r", encoding="utf-8", errors="ignore").read()
-    if "chorus" in txt.lower():
-        # Highlight high-energy middle/late slices matching chorus hints
-        pass
+pad_m = (hop_g - (n % hop_g)) % hop_g
+m_fr = np.sqrt(np.mean(np.pad(master.mean(axis=1), (0, pad_m)).reshape(-1, hop_g) ** 2, axis=1) + 1e-10)
+m_norm = np.clip(ndimage.uniform_filter1d(m_fr, size=48) / (float(np.percentile(m_fr, 85)) + 1e-5), 0.0, 1.0)
+sec_g = (0.78 + 0.22 * m_norm).astype(np.float32)
 
 fade_in = np.clip((t_g - 0.25) / 1.15, 0.0, 1.0)
 fade_out = np.clip(((dur_s - 0.35) - t_g) / 1.25, 0.0, 1.0)
 gate = np.interp(np.arange(n, dtype=np.float64), t_g * SR, sec_g * fade_in * fade_out).astype(np.float32)
 
-# 2s AGC leveling so Crowd maintains continuous full-song audibility (~ -9.8 dB rel mix!)
+# 2s AGC leveling so Crowd maintains clear, unmistakable stadium audibility (~ -5.5 dB rel mix across full song)
 hop_agc = 2400
 n_agc = n // hop_agc
 m_sq = np.mean((master[:n_agc * hop_agc].reshape(n_agc, hop_agc, 2)) ** 2, axis=(1, 2))
 c_sq = np.mean((choir48[:n_agc * hop_agc].reshape(n_agc, hop_agc, 2)) ** 2, axis=(1, 2))
-em_2s = np.sqrt(ndimage.uniform_filter1d(m_sq, size=45) + 1e-10)
-ec_2s = np.sqrt(ndimage.uniform_filter1d(c_sq, size=45) + 1e-10)
-desired_ratio = 10.0 ** (-9.2 / 20.0)
+em_2s = np.sqrt(ndimage.uniform_filter1d(m_sq, size=35) + 1e-10)
+ec_2s = np.sqrt(ndimage.uniform_filter1d(c_sq, size=35) + 1e-10)
+desired_ratio = 10.0 ** (-5.6 / 20.0)
 g_agc = np.interp(np.arange(n_agc) * hop_agc, np.arange(len(gate)) * (n / len(gate)), gate)
-active_em = em_2s[em_2s > 0.025]
-base_scale = float(np.median(active_em * desired_ratio)) / max(1e-5, float(np.median(ec_2s[ec_2s > 0.005]))) if len(active_em) else 0.3
-raw_gain = np.clip(np.where(em_2s >= 0.014, (em_2s * desired_ratio * np.clip(g_agc, 0.0, 1.0)) / np.maximum(ec_2s, 1e-4), 0.0), 0.0, base_scale * 3.0)
-sm_gain = ndimage.gaussian_filter1d(raw_gain.astype(np.float64), sigma=16.0) * np.clip((em_2s - 0.009) / 0.011, 0.0, 1.0)
+active_em = em_2s[em_2s > 0.020]
+base_scale = float(np.median(active_em * desired_ratio)) / max(1e-5, float(np.median(ec_2s[ec_2s > 0.005]))) if len(active_em) else 0.45
+raw_gain = np.clip(np.where(em_2s >= 0.012, (em_2s * desired_ratio * np.clip(g_agc, 0.0, 1.0)) / np.maximum(ec_2s, 1e-4), 0.0), 0.0, base_scale * 2.8)
+sm_gain = ndimage.gaussian_filter1d(raw_gain.astype(np.float64), sigma=14.0) * np.clip((em_2s - 0.008) / 0.010, 0.0, 1.0)
 gain_n = np.interp(np.arange(n, dtype=np.float64), (np.arange(n_agc) + 0.5) * hop_agc, sm_gain).astype(np.float32)
 edge_f = np.where(gate > 0.0, np.clip(gate / 0.25, 0.0, 1.0), 0.0)
 
 final_crowd = (choir48 * (gain_n * edge_f)[:, None]).astype(np.float32)
 pk = float(np.max(np.abs(final_crowd))) + 1e-9
-if pk > 0.90:
-    final_crowd = final_crowd * (0.90 / pk)
+if pk > 0.92:
+    final_crowd = final_crowd * (0.92 / pk)
 sf.write(out_wav, final_crowd, SR, subtype="PCM_16")
 print(json.dumps({"ok": True, "duration_s": round(dur_s, 2)}))
 """;
@@ -389,7 +392,7 @@ print(json.dumps({"ok": True, "duration_s": round(dur_s, 2)}))
                 "chorus=0.6:0.8:42:0.4:0.25:2," +
                 "extrastereo=m=2.2," +
                 "dynaudnorm=f=400:g=15:p=0.5:m=4," +
-                "volume=-10dB,alimiter=limit=0.90[out]";
+                "volume=-8dB,alimiter=limit=0.92[out]";
 
             var psi = new ProcessStartInfo
             {

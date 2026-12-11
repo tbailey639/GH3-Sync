@@ -12,6 +12,17 @@
     <SolidColorBrush x:Key="BorderDefault" Color="#CBD5E1"/>
     <SolidColorBrush x:Key="BorderInput" Color="#94A3B8"/>
 
+    <LinearGradientBrush x:Key="CardBevelBorder" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#88EA580C" Offset="0.0"/>
+        <GradientStop Color="#99CBD5E1" Offset="0.5"/>
+        <GradientStop Color="#662563EB" Offset="1.0"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HeaderSeamBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#4022C55E" Offset="0.0"/>
+        <GradientStop Color="#60EA580C" Offset="0.5"/>
+        <GradientStop Color="#402563EB" Offset="1.0"/>
+    </LinearGradientBrush>
+
     <SolidColorBrush x:Key="TextPrimary" Color="#0F172A"/>
     <SolidColorBrush x:Key="TextSecondary" Color="#334155"/>
     <SolidColorBrush x:Key="TextMuted" Color="#475569"/>

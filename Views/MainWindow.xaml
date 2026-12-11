@@ -58,7 +58,7 @@
         </Grid>
 
         <!-- ==================== TOP HEADER BAR ==================== -->
-        <Border Grid.Row="1" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="18,0">
+        <Border Grid.Row="1" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource HeaderSeamBrush}" BorderThickness="0,0,0,1.5" Padding="18,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -120,6 +120,7 @@
 
                     <Button x:Name="StreamerPrivacyBtn" Content="👁 Privacy" Style="{StaticResource OutlineButton}" Padding="10,7" Margin="0,0,6,0" Click="StreamerPrivacyBtn_Click" ToolTip="Streamer Privacy Mode — instantly hides IPs, PINs, Friend Codes &amp; Tunnel URLs on screen"/>
                     <Button x:Name="QuickPaletteBtn" Content="⚡ Ctrl+K" Style="{StaticResource OutlineButton}" Padding="10,7" Margin="0,0,6,0" Click="QuickPaletteBtn_Click" ToolTip="Open Spotlight Quick-Command Palette (Ctrl+K)"/>
+                    <Button x:Name="HeaderSignInBtn" Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="11,7" Margin="0,0,6,0" Visibility="Collapsed" Click="OpenAccountRecoverBtn_Click" ToolTip="Sign in with your Stage Name &amp; Password or Recovery Code"/>
                     <Button Content="▶ Launch GH3" Style="{StaticResource GreenButton}" Padding="13,7" Margin="0,0,8,0" Click="LaunchGh3Btn_Click"/>
                     <Button x:Name="HeaderUpdateBtn" Content="Check Updates" Style="{StaticResource OutlineButton}" Click="CheckUpdatesBtn_Click"/>
                 </StackPanel>
@@ -225,7 +226,7 @@
             <Canvas x:Name="StageEmbersCanvas" Grid.ColumnSpan="2" Panel.ZIndex="0" IsHitTestVisible="False" Opacity="0.78" ClipToBounds="True"/>
 
             <!-- SIDEBAR -->
-            <Border Grid.Column="0" Panel.ZIndex="1" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0">
+            <Border Grid.Column="0" Panel.ZIndex="1" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource HeaderSeamBrush}" BorderThickness="0,0,1.5,0">
                 <DockPanel>
                     <Border DockPanel.Dock="Bottom" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
                             CornerRadius="10" Margin="10" Padding="12" Cursor="Hand" MouseLeftButtonUp="SidebarProfileCard_Click"
@@ -347,7 +348,6 @@
                             </StackPanel>
                             <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Content="Refresh" Style="{StaticResource OutlineButton}" Padding="10,6" Margin="0,0,6,0" Click="RefreshSongs_Click" ToolTip="Refresh song library (F5)"/>
-                                <Button x:Name="BulkEditBtn" Visibility="Collapsed" Content="✏️ Bulk Edit" Style="{StaticResource OutlineButton}" Padding="10,6" Margin="0,0,6,0" Click="BulkEditBtn_Click" ToolTip="Batch-edit Genre, Year, Charter &amp; Venue across checked songs"/>
                                 <Button x:Name="PartyModesMenuBtn" Content="🎮 Party Modes ▾" Style="{StaticResource GoldButton}" Padding="11,6" Margin="0,0,6,0" Click="PartyModesMenuBtn_Click" ToolTip="Hall of Fame, Tournaments, Boss Duels, Roulette &amp; Medleys">
                                     <Button.ContextMenu>
                                         <ContextMenu Background="#14121E" Foreground="White" BorderBrush="{DynamicResource BorderSubtle}">
@@ -945,14 +945,14 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <!-- Exclusive Enhancements (Stadium Chants, Boss Battle, Charter Signatures, Trade-Off Solos, Lyrics & Sections) -->
-                                <WrapPanel Margin="0,12,0,0">
-                                    <CheckBox x:Name="CrStadiumChantsChk" Content="🏟️ Stadium Sing-Along &amp; Crowd Chants" IsChecked="True" Margin="0,0,16,6"/>
-                                    <CheckBox x:Name="CrBossBattleChk" Content="⚡ Boss Battle Duel (Broken String &amp; Double Notes power-ups)" IsChecked="False" Margin="0,0,16,6"/>
-                                    <CheckBox x:Name="CrSignCharterChk" Content="🔏 Cryptographic Charter Signature (.gh3sig verified checkmark)" IsChecked="True" Margin="0,0,16,6"/>
-                                    <CheckBox x:Name="CrTradeOffSoloChk" Content="🎸 Trade-Off Solo Duels (P1 Lead / P2 Co-Op alternating)" IsChecked="False" Margin="0,0,16,6"/>
-                                    <CheckBox x:Name="CrAiLyricsSectionsChk" Content="📝 Lyric &amp; Section Markers ([pr_verse], [pr_chorus])" IsChecked="True" Margin="0,0,16,6"/>
-                                </WrapPanel>
+                                <!-- Exclusive Enhancements (Compact 2-Column Stage Features) -->
+                                <UniformGrid Columns="2" Margin="0,12,0,0">
+                                    <CheckBox x:Name="CrStadiumChantsChk" Content="🏟️ Stadium Sing-Along &amp; Crowd Chants" IsChecked="True" Margin="0,0,12,6"/>
+                                    <CheckBox x:Name="CrBossBattleChk" Content="⚡ Boss Battle Duel (Power-Ups)" IsChecked="False" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="CrSignCharterChk" Content="🔏 Cryptographic Charter Signature (.gh3sig)" IsChecked="True" Margin="0,0,12,6"/>
+                                    <CheckBox x:Name="CrTradeOffSoloChk" Content="🎸 Trade-Off Solo Duels (P1 / P2 Co-Op)" IsChecked="False" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="CrAiLyricsSectionsChk" Content="📝 Lyric &amp; Section Markers ([pr_verse], [pr_chorus])" IsChecked="True" Margin="0,0,12,2"/>
+                                </UniformGrid>
 
                                 <!-- Actions + Interactive Editable Batch Queue -->
                                 <StackPanel Margin="0,16,0,0">
@@ -1134,43 +1134,6 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- User Profile & Friend Code Card -->
-                        <Border Style="{StaticResource GhCard}">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="20"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Row="0" Grid.Column="0">
-                                    <TextBlock Text="Your Display Name" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4"/>
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="Save" Style="{StaticResource FlameButton}" Margin="8,0,0,0" Click="SaveUsernameBtn_Click"/>
-                                        <TextBox x:Name="ProfileUsernameBox"/>
-                                    </DockPanel>
-                                </StackPanel>
-                                <StackPanel Grid.Row="0" Grid.Column="2">
-                                    <TextBlock Text="Your Permanent Friend Code" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4"/>
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="📋 Copy Code" Style="{StaticResource FlameButton}" Margin="6,0,0,0" Click="CopyFriendCodeBtn_Click" ToolTip="Copy your Friend Code to share with friends"/>
-                                        <Button x:Name="ToggleCodeBtn" DockPanel.Dock="Right" Content="Show" Style="{StaticResource OutlineButton}" Margin="6,0,0,0" Click="ToggleFriendCodeBtn_Click"/>
-                                        <TextBox x:Name="ProfileFriendCodeBox" IsReadOnly="True" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
-                                    </DockPanel>
-                                </StackPanel>
-                                <StackPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,12,0,0">
-                                    <DockPanel>
-                                        <Button x:Name="PreviewShowcaseBtn" DockPanel.Dock="Right" Content="▶ Preview" Style="{StaticResource BlueButton}" Padding="10,4" Margin="8,0,0,0" Click="PreviewShowcaseBtn_Click"/>
-                                        <TextBlock Text="🎸 Signature / Showcase Track:" FontSize="12" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <ComboBox x:Name="ProfileShowcaseCombo" SelectionChanged="ProfileShowcaseCombo_SelectionChanged"/>
-                                    </DockPanel>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-
                         <!-- Add / Search Friend Card -->
                         <Border Style="{StaticResource GhCard}">
                             <StackPanel>
@@ -1229,17 +1192,6 @@
                         </Border>
 
                         <StackPanel x:Name="FriendsListPanel"/>
-
-                        <!-- Advanced Network / Offline LAN Expander (Collapsed by default) -->
-                        <Expander Header="⚙️ Advanced Network Settings (Optional / Direct LAN Only)"
-                                  Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,16,0,0" IsExpanded="False">
-                            <Border Style="{StaticResource GhCard}" Padding="12" Margin="0,6,0,0">
-                                <DockPanel>
-                                    <TextBlock Text="Direct Host/IP: " Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <TextBox x:Name="DirectAddressBox" ToolTip="e.g. 192.168.1.50:7373" FontFamily="Consolas"/>
-                                </DockPanel>
-                            </Border>
-                        </Expander>
                     </StackPanel>
 
                     <!-- ==================== PAGE 5: P2P SYNC & LOBBY ==================== -->
@@ -1299,14 +1251,8 @@
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,0,6,0">
                                             <TextBlock x:Name="OpenSpyStatusBadgeText" Text="Checking OpenSpy..." FontSize="11" FontWeight="Bold" Foreground="#E2E8F0"/>
                                         </Border>
-                                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,0,6,0">
-                                            <TextBlock x:Name="MeshVpnBadgeText" Text="Mesh: Scanning..." FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
-                                        </Border>
-                                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,0,6,0">
-                                            <TextBlock x:Name="WorkerRelayBadgeText" Text="Relay: Ready" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
-                                        </Border>
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="7,2">
-                                            <TextBlock x:Name="LobbySlotParityBadgeText" Text="Customs Slots: Local Only" FontSize="11" FontWeight="Bold" Foreground="#FBBF24"/>
+                                            <TextBlock x:Name="WorkerRelayBadgeText" Text="Relay: Ready" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
                                         </Border>
                                     </WrapPanel>
                                     <CheckBox x:Name="LobbyOpenSpyLaunchChk" Content="Run OpenSpy + UPnP UDP GameSpy (6500/13139/27900/29900) pre-flight check before launching GH3"
@@ -1362,28 +1308,6 @@
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
                                     <Button x:Name="SetlistDraftBtn" Content="⚔️ Setlist Draft" Style="{StaticResource BlueButton}" Padding="14,6" Click="SetlistDraftBtn_Click" ToolTip="Launch Head-to-Head Multiplayer Setlist Draft &amp; Match Tracker"/>
                                 </StackPanel>
-                            </Grid>
-                        </Border>
-
-                        <!-- Live Lobby Hype Soundboard over P2P -->
-                        <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentGold}" Margin="0,0,0,12">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
-                                    <TextBlock Text="📢 LOBBY HYPE SOUNDBOARD" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource AccentGoldText}"/>
-                                    <TextBlock Text="Broadcast live concert SFX to your multiplayer friend in real-time!" FontSize="11" Foreground="{DynamicResource TextMuted}"/>
-                                </StackPanel>
-                                <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Button x:Name="HypeAirhornBtn" Content="📢 Airhorn" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="HypeSfx_Click" Tag="airhorn"/>
-                                    <Button x:Name="HypeCheerBtn" Content="🏟️ Stadium Cheer" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="HypeSfx_Click" Tag="cheer"/>
-                                    <Button x:Name="HypeBooBtn" Content="👎 Boooo!" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="HypeSfx_Click" Tag="boo"/>
-                                    <Button x:Name="HypeDrumBtn" Content="🥁 Drum Fill" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="HypeSfx_Click" Tag="drum"/>
-                                    <Button x:Name="HypeLightningBtn" Content="⚡ Lightning" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="HypeSfx_Click" Tag="lightning"/>
-                                    <Button x:Name="HypeSoloBtn" Content="🎸 Solo Lick" Style="{StaticResource OutlineButton}" Padding="9,5" Click="HypeSfx_Click" Tag="solo"/>
-                                </WrapPanel>
                             </Grid>
                         </Border>
 
@@ -1611,14 +1535,13 @@
                         <views:StageHudProgressControl x:Name="PageSaves_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
                         <TextBlock Text="Career Saves &amp; Profile Snapshots" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10"/>
 
-                        <!-- Clear Honest GH3 Save Warning Banner -->
-                        <Border Background="{DynamicResource CardDangerBg}" BorderBrush="{DynamicResource CardDangerBorder}" BorderThickness="1.5" CornerRadius="10" Padding="14" Margin="0,0,0,14">
+                        <!-- Clear Honest GH3 Save Compatibility Notice -->
+                        <Border Background="{DynamicResource CardWarnBg}" BorderBrush="{DynamicResource CardWarnBorder}" BorderThickness="1.5" CornerRadius="10" Padding="14" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="IMPORTANT: Guitar Hero III Save Compatibility Warning" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource CardDangerTitle}"/>
-                                <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource CardDangerFg}" Margin="0,5,0,0" LineHeight="19">
-                                    The first time custom songs are added to a vanilla Guitar Hero III save, the game prompts for a one-time save reset. After your custom profile (Honeycomb}{Honeycomb) is active, GH3-Sync merges additional songs cleanly into your existing DATA\customs.pak.xen.&#x0a;
-                                    • Restoring a Profile Snapshot below restores BOTH your career save (s000.d / toc.dat) AND its matching customs.pak.xen cleanly, rolling your custom song list back to that snapshot without corrupt-save errors.&#x0a;
-                                    • Tip: Save a named "Main Career" snapshot before adding your first custom song so you can always revert cleanly.
+                                <TextBlock Text="Guitar Hero III Save Compatibility Rules" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource CardWarnTitle}"/>
+                                <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource CardWarnFg}" Margin="0,5,0,0" LineHeight="19">
+                                    • [Custom-Ready] Snapshots (taken after custom-song setup / Honeycomb}{Honeycomb is active): Restore BOTH your career progress (s000.d / toc.dat) AND matching DATA\customs.pak.xen cleanly without save corruption.&#x0a;
+                                    • [Vanilla GH3 Only] Backups: Unmodded vanilla GH3 saves cannot load inside a custom-song (BetterGH3/Honeycomb) game and will prompt GH3 to create a new save. They are kept strictly in case you ever remove custom mods and return to unmodded vanilla GH3.
                                 </TextBlock>
                             </StackPanel>
                         </Border>
@@ -1686,9 +1609,7 @@
                                     <CheckBox x:Name="SettingsMinToTrayChk" Content="Minimize to system tray (keep P2P active when minimized or closing window)" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsMinLaunchChk" Content="Minimize GH3-Sync to system tray when launching GH3.exe" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsP2pOnlineChk" Content="Online P2P Sharing Enabled (uncheck for Offline Mode — blocks external peers &amp; closes UPnP port 7373)" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsUseBuiltInRelayChk" Content="Enable Built-In Cloudflare Worker Relay fallback when direct P2P / UPnP is blocked by CGNAT" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Cloudflare Worker Signaling &amp; Relay URL (Pre-configured default active; override only if self-hosting)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="SettingsWorkerRelayUrlBox" Margin="0,0,0,10" FontFamily="Consolas" ToolTip="Default: https://gh3sync-relay.tbailey639.workers.dev"/>
+                                    <CheckBox x:Name="SettingsUseBuiltInRelayChk" Content="Enable Built-In Cloudflare Worker Relay fallback when direct P2P / UPnP is blocked by CGNAT" Margin="0,0,0,10"/>
                                     <CheckBox x:Name="SettingsDiscordRpcChk" Content="Enable Discord Rich Presence (show live Guitar Hero III / GH3-Sync status on Discord)" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsNormalizeDefaultChk" Content="Auto-Normalize created song volume via two-pass linear mastering (-13.5 LUFS @ 48 kHz)" Margin="0,0,0,10"/>
 
@@ -2342,14 +2263,42 @@
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="🔐 Password (Used to Sign In on Any PC)" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8"/>
                                     <StackPanel x:Name="AccountCurrentPwPanel" Margin="0,0,0,8">
-                                        <TextBlock Text="Current Password" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <PasswordBox x:Name="AccountCurrentPwBox" Padding="8,6" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                            <TextBlock Text="Current Password" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                            <TextBlock x:Name="AccountCurrentPwErrStar" Text=" *" Foreground="#EF4444" FontWeight="Bold" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="AccountToggleCurPwBtn" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="cur" ToolTip="Show / Hide Current Password"/>
+                                            <Grid>
+                                                <PasswordBox x:Name="AccountCurrentPwBox" PasswordChanged="AccountPwInput_Changed"/>
+                                                <TextBox x:Name="AccountCurrentPwPlain" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
+                                            </Grid>
+                                        </DockPanel>
                                     </StackPanel>
-                                    <TextBlock Text="New Password" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                    <PasswordBox x:Name="AccountNewPwBox" Margin="0,0,0,8" Padding="8,6" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1"/>
-                                    <TextBlock Text="Confirm Password" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                    <PasswordBox x:Name="AccountConfirmPwBox" Margin="0,0,0,10" Padding="8,6" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1"/>
-                                    <Button x:Name="AccountSavePasswordBtn" Content="Save / Update Password" Style="{StaticResource BlueButton}" HorizontalAlignment="Left" Padding="14,6" Click="AccountSavePasswordBtn_Click"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock Text="New Password" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock x:Name="AccountNewPwErrStar" Text=" *" Foreground="#EF4444" FontWeight="Bold" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button x:Name="AccountToggleNewPwBtn" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="new" ToolTip="Show / Hide New Password"/>
+                                        <Grid>
+                                            <PasswordBox x:Name="AccountNewPwBox" PasswordChanged="AccountPwInput_Changed"/>
+                                            <TextBox x:Name="AccountNewPwPlain" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
+                                        </Grid>
+                                    </DockPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock Text="Confirm Password" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock x:Name="AccountConfirmPwErrStar" Text=" *" Foreground="#EF4444" FontWeight="Bold" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button x:Name="AccountToggleConfirmPwBtn" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="confirm" ToolTip="Show / Hide Confirm Password"/>
+                                        <Grid>
+                                            <PasswordBox x:Name="AccountConfirmPwBox" PasswordChanged="AccountPwInput_Changed"/>
+                                            <TextBox x:Name="AccountConfirmPwPlain" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
+                                        </Grid>
+                                    </DockPanel>
+                                    <TextBlock x:Name="AccountPwMatchPrompt" Text="" FontSize="11.5" Margin="0,2,0,8" Visibility="Collapsed"/>
+                                    <Button x:Name="AccountSavePasswordBtn" Content="Save / Update Password" Style="{StaticResource BlueButton}" HorizontalAlignment="Left" Margin="0,4,0,0" Padding="14,6" Click="AccountSavePasswordBtn_Click"/>
                                 </StackPanel>
 
                                 <!-- Right: Backup Recovery Codes -->
@@ -2364,8 +2313,9 @@
                                              AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8"
                                              Foreground="#7DD3FC"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="AccountToggleBackupBtn" Content="👁 Show / Hide" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,8,0" Click="AccountToggleBackupBtn_Click"/>
-                                        <Button x:Name="AccountCopyBackupBtn" Content="📋 Copy All Codes" Style="{StaticResource OutlineButton}" Padding="10,5" Click="AccountCopyBackupBtn_Click"/>
+                                        <Button x:Name="AccountToggleBackupBtn" Content="👁 Show / Hide" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,6,0" Click="AccountToggleBackupBtn_Click"/>
+                                        <Button x:Name="AccountCopyBackupBtn" Content="📋 Copy All" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,6,0" Click="AccountCopyBackupBtn_Click"/>
+                                        <Button x:Name="AccountDownloadBackupBtn" Content="💾 Save .txt" Style="{StaticResource FlameButton}" Padding="10,5" Click="AccountDownloadBackupBtn_Click" ToolTip="Download your Backup Recovery Codes as a text file"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>

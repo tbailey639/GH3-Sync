@@ -109,7 +109,6 @@ public partial class MainWindow : Window
     private readonly List<QueuedSongItem> _batchQueue = new();
     private int _editingQueueIndex = -1;
     private string _currentFilter = "all";
-    private bool _friendCodeVisible = false;
     private int _creatorPreviewStartMs = 5000;
     private double _creatorTrimStartSec = 0.0;
     private double _creatorTrimEndSec = 0.0;
@@ -314,11 +313,6 @@ public partial class MainWindow : Window
             FriendService.SignalingRelay.OnQueuedSongSyncNotify += (requesterCode, requesterName) => Dispatcher.BeginInvoke(() =>
             {
                 ShowStageToast("📥 QUEUED SYNC REQUEST", $"{requesterName} queued songs from you while you were offline — sharing stays ready!", "#38BDF8");
-            });
-            FriendService.SignalingRelay.OnPeerHypeSfx += (peerCode, sfx) => Dispatcher.BeginInvoke(() =>
-            {
-                PlayHypeSound(sfx);
-                ShowStageToast("📢 LOBBY HYPE", $"{peerCode} fired {sfx.ToUpperInvariant()}!", "#F59E0B");
             });
             FriendService.SignalingRelay.OnPeerPlayInvite += (peerCode, peerUsername, peerAddr) => Dispatcher.BeginInvoke(() =>
             {
@@ -1437,13 +1431,14 @@ public partial class MainWindow : Window
             SidebarAvatarEllipse.Visibility = selfAv != null ? Visibility.Visible : Visibility.Collapsed;
             SidebarAvatarFallback.Visibility = selfAv != null ? Visibility.Collapsed : Visibility.Visible;
         }
+        bool isSignedOut = string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
         if (ClaimAccountBanner != null)
-            ClaimAccountBanner.Visibility = string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected) ? Visibility.Visible : Visibility.Collapsed;
+            ClaimAccountBanner.Visibility = isSignedOut ? Visibility.Visible : Visibility.Collapsed;
+        if (HeaderSignInBtn != null)
+            HeaderSignInBtn.Visibility = isSignedOut ? Visibility.Visible : Visibility.Collapsed;
         SidebarP2pModeText.Text = AppConfig.Current.P2pOnlineEnabled ? "P2P Sharing: Online" : "P2P Sharing: Offline Mode";
         SidebarP2pModeText.Foreground = (WpfBrush)FindResource(AppConfig.Current.P2pOnlineEnabled ? "CardSuccessTitle" : "CardWarnTitle");
-        ProfileUsernameBox.Text = _friends.Profile.Username;
         LobbyCapBox.Text = AppConfig.Current.MaxLobbyAutoSyncSongs.ToString();
-        UpdateFriendCodeDisplay();
         LoadSettingsForm();
 
         _ = RefreshSongsListAsync(forceScan: true);
@@ -2021,6 +2016,15 @@ public partial class MainWindow : Window
             var scanned = await Task.Run(() => _gh3.GetInstalledCustomSongs());
             _songsDirty = false;
             _allSongs = scanned;
+
+            // Auto-clear any manually installed songs from the offline download queue
+            if (AppConfig.Current.QueuedSongDownloads?.Count > 0)
+            {
+                var installedIds = _allSongs.Select(s => s.SongId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (AppConfig.Current.QueuedSongDownloads.RemoveAll(q => installedIds.Contains(q.SongId)) > 0)
+                    AppConfig.Save();
+            }
+
             CustomsHeaderTitle.Text = $"Installed Custom Songs ({_allSongs.Count})";
             var compat = _gh3.VerifyGamePath(_gh3.GamePath);
             UpdateRockMeterAndMultiplier(compat.IsBetterGh3, compat.IsValid, _allSongs.Count);
@@ -2151,7 +2155,19 @@ public partial class MainWindow : Window
         }
         else
         {
-            foreach (var s in list) AddSongVisual(s);
+            const int initialChunk = 40;
+            foreach (var s in list.Take(initialChunk)) AddSongVisual(s);
+            if (list.Count > initialChunk)
+            {
+                var rest = list.Skip(initialChunk).ToList();
+                var snapText = SongSearchBox.Text ?? "";
+                var snapFilter = _currentFilter;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if ((SongSearchBox.Text ?? "") != snapText || _currentFilter != snapFilter) return;
+                    foreach (var s in rest) AddSongVisual(s);
+                }), DispatcherPriority.Background);
+            }
         }
     }
 
@@ -2610,7 +2626,6 @@ public partial class MainWindow : Window
 
         bool hasSelection = selCount > 0;
         BatchSelectionBar.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
-        if (BulkEditBtn != null) BulkEditBtn.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
 
         if (BatchActionsDropdownBtn != null) BatchActionsDropdownBtn.Content = $"⚡ Batch Actions ({selCount}) ▾";
         if (BatchAddToCreatorBtn != null) BatchAddToCreatorBtn.Content = $"➕ Add to Creator ({selCount})";
@@ -2879,9 +2894,57 @@ public partial class MainWindow : Window
             CrGenreBox.Text = item.Meta.Genre;
             CrCharterBox.Text = item.Meta.Charter;
             CrBpmBox.Text = item.Meta.Bpm.ToString("F1");
+            CrAutoCompileChk.IsChecked = item.Meta.AutoCompile;
+            if (CrSeparateStemsChk != null) CrSeparateStemsChk.IsChecked = item.Meta.SeparateStemsWithDemucs;
+            CrVariableTempoChk.IsChecked = item.Meta.UseVariableTempoMap;
+            CrNormalizeLoudnessChk.IsChecked = item.Meta.NormalizeLoudness;
+            if (CrFadeOutChk != null) CrFadeOutChk.IsChecked = item.Meta.FadeOutSeconds > 0;
+            if (CrStadiumChantsChk != null) CrStadiumChantsChk.IsChecked = item.Meta.EnableStadiumChants;
+            if (CrBossBattleChk != null) CrBossBattleChk.IsChecked = item.Meta.EnableBossBattle;
+            if (CrTradeOffSoloChk != null) CrTradeOffSoloChk.IsChecked = item.Meta.EnableTradeOffSolo;
+            if (CrAiLyricsSectionsChk != null) CrAiLyricsSectionsChk.IsChecked = item.Meta.EnableAiLyricsSections;
+            if (CrSignCharterChk != null) CrSignCharterChk.IsChecked = item.Meta.EnableCharterSignature;
+            SelectComboByFeel(item.Meta.ChartFeel);
+            SelectComboByFocus(item.Meta.InstrumentFocus);
+            SelectComboByAudioMode(item.Meta.AudioMixMode);
+            _creatorPreviewStartMs = item.Meta.PreviewStartMs;
+            CrPreviewStartLabel.Text = $"Menu Preview Start: {_creatorPreviewStartMs / 1000.0:F1}s";
             CrProgressLabel.Text = $"Batch Queue ready ({_batchQueue.Count} songs). Click 'Compile Batch Queue ({_batchQueue.Count})' to compile!";
         }
         catch { }
+    }
+
+    private SongCreationRequest BuildBatchCreatorRequest(CustomSongInfo song, bool forceAutoGenerateChart, string? chartPath)
+    {
+        var feel = (CrFeelCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Standard";
+        return new SongCreationRequest
+        {
+            Title = song.Title,
+            Artist = song.Artist,
+            Album = song.Album,
+            Year = int.TryParse(song.Year, out var y) ? y : DateTime.Now.Year,
+            Genre = string.IsNullOrWhiteSpace(CrGenreBox?.Text) ? "Rock" : CrGenreBox.Text.Trim(),
+            Charter = string.IsNullOrWhiteSpace(song.Charter) ? "Mad Scientist" : song.Charter,
+            Bpm = 120.0,
+            PreviewStartMs = 5000,
+            AutoDetectBpm = true,
+            UseVariableTempoMap = CrVariableTempoChk?.IsChecked ?? true,
+            ChartFeel = feel,
+            InstrumentFocus = GetSelectedFocusValue(),
+            AudioMixMode = GetSelectedAudioModeValue(),
+            AutoGenerateChart = forceAutoGenerateChart || string.IsNullOrEmpty(chartPath),
+            SeparateStemsWithDemucs = CrSeparateStemsChk?.IsChecked ?? true,
+            AutoCompile = CrAutoCompileChk?.IsChecked ?? true,
+            NormalizeLoudness = CrNormalizeLoudnessChk?.IsChecked ?? true,
+            FadeOutSeconds = CrFadeOutChk?.IsChecked == true ? 2.0 : 0.0,
+            UseCachedAiAnalysis = true,
+            EnableStadiumChants = CrStadiumChantsChk?.IsChecked ?? true,
+            EnableBossBattle = CrBossBattleChk?.IsChecked == true,
+            EnableTradeOffSolo = CrTradeOffSoloChk?.IsChecked == true,
+            EnableAiLyricsSections = CrAiLyricsSectionsChk?.IsChecked ?? true,
+            EnableCharterSignature = CrSignCharterChk?.IsChecked ?? true,
+            CharterFriendCode = _friends?.Profile?.FriendCode ?? ""
+        };
     }
 
     private void BatchAddToCreatorBtn_Click(object sender, RoutedEventArgs e)
@@ -2902,33 +2965,7 @@ public partial class MainWindow : Window
             if (string.IsNullOrEmpty(audio) || !File.Exists(audio)) continue;
             var chart = !string.IsNullOrWhiteSpace(song.ProjectDirectory) ? ChartDoctorService.FindChartFileInProject(song.ProjectDirectory) : null;
 
-            var req = new SongCreationRequest
-            {
-                Title = song.Title,
-                Artist = song.Artist,
-                Album = song.Album,
-                Year = int.TryParse(song.Year, out var y) ? y : DateTime.Now.Year,
-                Genre = "Rock",
-                Charter = string.IsNullOrWhiteSpace(song.Charter) ? "Mad Scientist" : song.Charter,
-                Bpm = 120.0,
-                PreviewStartMs = 5000,
-                AutoDetectBpm = true,
-                UseVariableTempoMap = true,
-                ChartFeel = "Standard",
-                InstrumentFocus = "Auto",
-                AudioMixMode = "Auto",
-                AutoGenerateChart = string.IsNullOrEmpty(chart),
-                AutoCompile = true,
-                NormalizeLoudness = true,
-                UseCachedAiAnalysis = true,
-                EnableStadiumChants = true,
-                EnableBossBattle = false,
-                EnableTradeOffSolo = false,
-                EnableAiLyricsSections = true,
-                EnableCharterSignature = true,
-                CharterFriendCode = _friends?.Profile?.FriendCode ?? ""
-            };
-
+            var req = BuildBatchCreatorRequest(song, forceAutoGenerateChart: false, chart);
             var qItem = new QueuedSongItem(req, audio, chart);
             _batchQueue.Add(qItem);
             firstItem ??= qItem;
@@ -2948,7 +2985,7 @@ public partial class MainWindow : Window
         }
 
         NavCreator.IsChecked = true;
-        ShowStageToast("➕ ADDED TO CREATOR", $"Queued {added} song(s) into Song Creator for batch recompile!", "#22C55E");
+        ShowStageToast("➕ ADDED TO CREATOR", $"Queued {added} song(s) using your Song Creator settings!", "#22C55E");
     }
 
     private async void BatchChartDoctorBtn_Click(object sender, RoutedEventArgs e)
@@ -3004,33 +3041,7 @@ public partial class MainWindow : Window
             if (string.IsNullOrEmpty(audio) || !File.Exists(audio)) continue;
             var chart = !string.IsNullOrWhiteSpace(song.ProjectDirectory) ? ChartDoctorService.FindChartFileInProject(song.ProjectDirectory) : null;
 
-            var req = new SongCreationRequest
-            {
-                Title = song.Title,
-                Artist = song.Artist,
-                Album = song.Album,
-                Year = int.TryParse(song.Year, out var y) ? y : DateTime.Now.Year,
-                Genre = "Rock",
-                Charter = string.IsNullOrWhiteSpace(song.Charter) ? "Mad Scientist" : song.Charter,
-                Bpm = 120.0,
-                PreviewStartMs = 5000,
-                AutoDetectBpm = true,
-                UseVariableTempoMap = true,
-                ChartFeel = "Standard",
-                InstrumentFocus = "Auto",
-                AudioMixMode = "Auto",
-                AutoGenerateChart = true,
-                AutoCompile = true,
-                NormalizeLoudness = true,
-                UseCachedAiAnalysis = true,
-                EnableStadiumChants = true,
-                EnableBossBattle = false,
-                EnableTradeOffSolo = false,
-                EnableAiLyricsSections = true,
-                EnableCharterSignature = true,
-                CharterFriendCode = _friends?.Profile?.FriendCode ?? ""
-            };
-
+            var req = BuildBatchCreatorRequest(song, forceAutoGenerateChart: true, chart);
             var qItem = new QueuedSongItem(req, audio, chart);
             _batchQueue.Add(qItem);
             firstItem ??= qItem;
@@ -3220,79 +3231,6 @@ public partial class MainWindow : Window
         btns.Children.Add(scaleDiffBtn);
         btns.Children.Add(saveBtn);
         stack.Children.Add(btns);
-
-        dlg.Content = stack;
-        dlg.ShowDialog();
-    }
-
-    private void BulkEditBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var targets = _selectedExportIds.Count > 0
-            ? _allSongs.Where(s => _selectedExportIds.Contains(s.SongId) && !string.IsNullOrWhiteSpace(s.ProjectDirectory)).ToList()
-            : _allSongs.Where(s => !string.IsNullOrWhiteSpace(s.ProjectDirectory)).ToList();
-
-        if (targets.Count == 0)
-        {
-            WpfMessageBox.Show("No editable custom song projects found. Check one or more songs with local project folders first.",
-                "Bulk Metadata Editor", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var dlg = new Window
-        {
-            Title = $"Bulk Metadata Editor ({targets.Count} Song{(targets.Count == 1 ? "" : "s")})",
-            Width = 500,
-            Height = 460,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Owner = this,
-            ResizeMode = ResizeMode.NoResize,
-            Background = new SolidColorBrush(WpfColor.FromRgb(17, 19, 27)),
-            Foreground = System.Windows.Media.Brushes.White
-        };
-
-        var stack = new StackPanel { Margin = new Thickness(20) };
-        stack.Children.Add(new TextBlock { Text = $"Bulk Edit {targets.Count} Song(s)", FontSize = 16, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 4) });
-        stack.Children.Add(new TextBlock { Text = "Leave any field blank to keep each song's existing value unchanged.", FontSize = 11.5, Foreground = (WpfBrush)FindResource("TextMuted"), Margin = new Thickness(0, 0, 0, 12) });
-
-        var genreBox = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
-        var yearBox = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
-        var charterBox = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
-        var venueCombo = new System.Windows.Controls.ComboBox { Margin = new Thickness(0, 0, 0, 10) };
-        venueCombo.Items.Add("(Keep Existing Venue)");
-        foreach (var v in Gh3StageVenues) venueCombo.Items.Add(v);
-        venueCombo.SelectedIndex = 0;
-
-        var recompileChk = new System.Windows.Controls.CheckBox { Content = "Recompile updated songs into Guitar Hero III", IsChecked = false, Margin = new Thickness(0, 4, 0, 14) };
-
-        stack.Children.Add(new TextBlock { Text = "Set Genre (optional)", FontSize = 11.5, Foreground = (WpfBrush)FindResource("TextMuted") });
-        stack.Children.Add(genreBox);
-        stack.Children.Add(new TextBlock { Text = "Set Year (optional, e.g. 2007)", FontSize = 11.5, Foreground = (WpfBrush)FindResource("TextMuted") });
-        stack.Children.Add(yearBox);
-        stack.Children.Add(new TextBlock { Text = "Set Charter (optional)", FontSize = 11.5, Foreground = (WpfBrush)FindResource("TextMuted") });
-        stack.Children.Add(charterBox);
-        stack.Children.Add(new TextBlock { Text = "Set Concert Venue (optional)", FontSize = 11.5, Foreground = (WpfBrush)FindResource("TextMuted") });
-        stack.Children.Add(venueCombo);
-        stack.Children.Add(recompileChk);
-
-        var applyBtn = new System.Windows.Controls.Button { Content = $"Apply to {targets.Count} Song(s)", Style = (Style)FindResource("FlameButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-        applyBtn.Click += async (_, _) =>
-        {
-            applyBtn.IsEnabled = false;
-            applyBtn.Content = "Updating...";
-            int? parsedYr = int.TryParse(yearBox.Text.Trim(), out var y) ? y : null;
-            int? venueIdx = venueCombo.SelectedIndex > 0 ? venueCombo.SelectedIndex - 1 : null;
-            var (_, _, summary) = await _creator.BulkUpdateMetadataAsync(
-                targets,
-                genre: string.IsNullOrWhiteSpace(genreBox.Text) ? null : genreBox.Text.Trim(),
-                year: parsedYr,
-                charter: string.IsNullOrWhiteSpace(charterBox.Text) ? null : charterBox.Text.Trim(),
-                venueSource: venueIdx,
-                recompile: recompileChk.IsChecked == true);
-            dlg.Close();
-            RefreshSongsList();
-            ShowStageToast("✏️ BULK UPDATE COMPLETE!", summary, "#22C55E");
-        };
-        stack.Children.Add(applyBtn);
 
         dlg.Content = stack;
         dlg.ShowDialog();
@@ -4634,7 +4572,16 @@ public partial class MainWindow : Window
         CrGenreBox.Text = item.Meta.Genre;
         CrCharterBox.Text = item.Meta.Charter;
         CrBpmBox.Text = item.Meta.Bpm.ToString("F1");
+        CrAutoCompileChk.IsChecked = item.Meta.AutoCompile;
+        if (CrSeparateStemsChk != null) CrSeparateStemsChk.IsChecked = item.Meta.SeparateStemsWithDemucs;
         CrVariableTempoChk.IsChecked = item.Meta.UseVariableTempoMap;
+        CrNormalizeLoudnessChk.IsChecked = item.Meta.NormalizeLoudness;
+        if (CrFadeOutChk != null) CrFadeOutChk.IsChecked = item.Meta.FadeOutSeconds > 0;
+        if (CrStadiumChantsChk != null) CrStadiumChantsChk.IsChecked = item.Meta.EnableStadiumChants;
+        if (CrBossBattleChk != null) CrBossBattleChk.IsChecked = item.Meta.EnableBossBattle;
+        if (CrTradeOffSoloChk != null) CrTradeOffSoloChk.IsChecked = item.Meta.EnableTradeOffSolo;
+        if (CrAiLyricsSectionsChk != null) CrAiLyricsSectionsChk.IsChecked = item.Meta.EnableAiLyricsSections;
+        if (CrSignCharterChk != null) CrSignCharterChk.IsChecked = item.Meta.EnableCharterSignature;
         SelectComboByFeel(item.Meta.ChartFeel);
         SelectComboByFocus(item.Meta.InstrumentFocus);
         SelectComboByAudioMode(item.Meta.AudioMixMode);
@@ -5487,13 +5434,7 @@ public partial class MainWindow : Window
     }
 
     // ==================== PAGE 4: FRIENDS & TRUST ====================
-    private void UpdateFriendCodeDisplay()
-    {
-        ProfileFriendCodeBox.Text = _friendCodeVisible ? _friends.Profile.FriendCode : "GH3-••••-••••";
-        ToggleCodeBtn.Content = _friendCodeVisible ? "Hide" : "Show";
-    }
-
-    private void ToggleFriendCodeBtn_Click(object sender, RoutedEventArgs e) { _friendCodeVisible = !_friendCodeVisible; UpdateFriendCodeDisplay(); }
+    private void UpdateFriendCodeDisplay() { }
     private void CopyFriendCodeBtn_Click(object sender, RoutedEventArgs e)
     {
         var rawCode = _friends.Profile.FriendCode;
@@ -5549,32 +5490,6 @@ public partial class MainWindow : Window
         {
             ShowStageToast("⚠️ PASTE FAILED", ex.Message, "#EF4444");
         }
-    }
-
-    private async void SaveUsernameBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var name = ProfileUsernameBox.Text.Trim();
-        if (string.IsNullOrEmpty(name)) return;
-
-        var (success, err) = await _friends.SaveProfileAsync(name);
-        if (!success)
-        {
-            ShowStageToast("STAGE NAME TAKEN", err, "#EF4444");
-            AudioWaveformAndSfxService.PlayNoteMissClunk();
-            WpfMessageBox.Show(err, "Stage Name Taken", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        if (FriendService.SignalingRelay != null && AppConfig.Current.HasClaimedStageName)
-        {
-            _ = FriendService.SignalingRelay.UpdateAccountProfileAsync(newUsername: name, includeCatalog: true);
-        }
-
-        SidebarProfileName.Text = name;
-        if (AccountUsernameBox != null) AccountUsernameBox.Text = name;
-        ShowStageToast("STAGE NAME SAVED", $"Stage name updated to '{name}'!", "#22C55E");
-        AudioWaveformAndSfxService.PlayStarPowerChime();
-        RefreshFriendsList();
     }
 
     private void AddFriendCodeBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -6338,7 +6253,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        var directAddr = (DirectAddressBox?.Text ?? "").Trim();
         SendFriendRequestBtn.IsEnabled = false;
         if (SendTrustedFriendRequestBtn != null) SendTrustedFriendRequestBtn.IsEnabled = false;
         SendFriendRequestBtn.Content = "📡 Delivering...";
@@ -6346,7 +6260,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var res = await _friends.SendFriendRequestAsync(rawCode, asTrusted: asTrusted, customAddress: string.IsNullOrWhiteSpace(directAddr) ? null : directAddr);
+            var res = await _friends.SendFriendRequestAsync(rawCode, asTrusted: asTrusted);
 
             if (res.Success)
             {
@@ -6354,7 +6268,6 @@ public partial class MainWindow : Window
                 ShowStageToast("✓ REQUEST SENT!", res.Message, "#22C55E");
                 AudioWaveformAndSfxService.PlayStarPowerChime();
                 AddFriendCodeBox.Text = "";
-                if (DirectAddressBox != null) DirectAddressBox.Text = "";
                 AutoDetectStatusPill.Visibility = Visibility.Collapsed;
                 RefreshFriendsList();
             }
@@ -7316,6 +7229,109 @@ public partial class MainWindow : Window
         return await http.SendAsync(fallbackReq);
     }
 
+    private void SaveBackupCodesToTxtFile(string rawCodes)
+    {
+        if (string.IsNullOrWhiteSpace(rawCodes))
+        {
+            ShowStageToast("NO BACKUP CODES", "Generate or view your backup codes first.", "#F59E0B");
+            return;
+        }
+        var cleanUser = string.IsNullOrWhiteSpace(AppConfig.Current.Username) ? "Player" : string.Concat(AppConfig.Current.Username.Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_'));
+        var sfd = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Save GH3-Sync Backup Recovery Codes",
+            Filter = "Text File (*.txt)|*.txt",
+            FileName = $"GH3-Sync-Backup-Codes-{cleanUser}.txt"
+        };
+        if (sfd.ShowDialog() == true)
+        {
+            var content =
+                $"GH3-Sync Account Backup Recovery Codes\r\n" +
+                $"======================================\r\n" +
+                $"Stage Name : {AppConfig.Current.Username}\r\n" +
+                $"Friend Code: {AppConfig.Current.FriendCode}\r\n" +
+                $"Saved At   : {DateTime.Now:yyyy-MM-dd HH:mm:ss}\r\n\r\n" +
+                $"Keep these codes in a safe place. Each code can recover your account on a new PC:\r\n\r\n" +
+                $"{rawCodes.Trim()}\r\n";
+            File.WriteAllText(sfd.FileName, content);
+            ShowStageToast("💾 BACKUP CODES SAVED", $"Saved to {Path.GetFileName(sfd.FileName)}", "#22C55E");
+        }
+    }
+
+    private static (DockPanel Row, Func<string> GetText, System.Windows.Controls.PasswordBox PwBox, System.Windows.Controls.TextBox PlainBox) BuildRevealablePasswordRow(Action onChanged)
+    {
+        var dock = new DockPanel();
+        var toggleBtn = new System.Windows.Controls.Button
+        {
+            Content = "👁",
+            Width = 36,
+            Margin = new Thickness(6, 0, 0, 0),
+            Padding = new Thickness(0, 4, 0, 4),
+            ToolTip = "Show / Hide Password",
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Background = new SolidColorBrush(WpfColor.FromRgb(27, 32, 48)),
+            Foreground = new SolidColorBrush(WpfColor.FromRgb(226, 232, 240)),
+            BorderBrush = new SolidColorBrush(WpfColor.FromRgb(51, 65, 85)),
+            BorderThickness = new Thickness(1)
+        };
+        DockPanel.SetDock(toggleBtn, Dock.Right);
+        dock.Children.Add(toggleBtn);
+
+        var grid = new Grid();
+        var pwBox = new System.Windows.Controls.PasswordBox();
+        var plainBox = new System.Windows.Controls.TextBox { Visibility = Visibility.Collapsed };
+        grid.Children.Add(pwBox);
+        grid.Children.Add(plainBox);
+        dock.Children.Add(grid);
+
+        bool syncing = false;
+        pwBox.PasswordChanged += (_, _) =>
+        {
+            if (syncing) return;
+            syncing = true;
+            plainBox.Text = pwBox.Password;
+            syncing = false;
+            onChanged();
+        };
+        plainBox.TextChanged += (_, _) =>
+        {
+            if (syncing) return;
+            syncing = true;
+            pwBox.Password = plainBox.Text;
+            syncing = false;
+            onChanged();
+        };
+        toggleBtn.Click += (_, _) =>
+        {
+            bool showingPlain = plainBox.Visibility == Visibility.Visible;
+            if (showingPlain)
+            {
+                pwBox.Password = plainBox.Text;
+                plainBox.Visibility = Visibility.Collapsed;
+                pwBox.Visibility = Visibility.Visible;
+                toggleBtn.Content = "👁";
+            }
+            else
+            {
+                plainBox.Text = pwBox.Password;
+                pwBox.Visibility = Visibility.Collapsed;
+                plainBox.Visibility = Visibility.Visible;
+                toggleBtn.Content = "🙈";
+            }
+        };
+
+        return (dock, () => plainBox.Visibility == Visibility.Visible ? plainBox.Text : pwBox.Password, pwBox, plainBox);
+    }
+
+    private static StackPanel BuildRequiredFieldHeader(string labelText, out TextBlock errStar)
+    {
+        var sp = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+        sp.Children.Add(new TextBlock { Text = labelText, FontSize = 12, Foreground = new SolidColorBrush(WpfColor.FromRgb(203, 213, 225)) });
+        errStar = new TextBlock { Text = " *", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68)), Visibility = Visibility.Collapsed };
+        sp.Children.Add(errStar);
+        return sp;
+    }
+
     private void OpenAccountClaimBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(0);
     private void OpenAccountRecoverBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(1);
 
@@ -7343,18 +7359,18 @@ public partial class MainWindow : Window
         tabHdr.Children.Add(recoverTabBtn);
         root.Children.Add(tabHdr);
 
-        // Panel 1: Complete Account Setup (Keep Existing Friend Code + Edit Username + Password + 5 Backup Codes + Security Questions)
+        // Panel 1: Complete Account Setup
         var setupPanel = new StackPanel();
         setupPanel.Children.Add(new TextBlock
         {
-            Text = $"Your Friend Code ({AppConfig.Current.FriendCode}) stays yours. Choose your Stage Name, set a Password to sign in on new PCs, save your Backup Codes, and optionally add Security Questions.",
+            Text = $"Your Friend Code ({AppConfig.Current.FriendCode}) stays yours. Choose a unique Stage Name, set a Password to sign in on new PCs, save your Backup Codes, and optionally add Security Questions.",
             FontSize = 12,
             Foreground = GetFrozenBrush("#94A3B8"),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 10)
         });
 
-        setupPanel.Children.Add(new TextBlock { Text = "Stage Name", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        setupPanel.Children.Add(BuildRequiredFieldHeader("Stage Name (unique)", out var nameErrStar));
         var claimNameBox = new System.Windows.Controls.TextBox
         {
             Text = (AppConfig.Current.Username.StartsWith("Player_", StringComparison.OrdinalIgnoreCase) || AppConfig.Current.Username.StartsWith("Guest_", StringComparison.OrdinalIgnoreCase))
@@ -7365,20 +7381,56 @@ public partial class MainWindow : Window
         var availLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
         setupPanel.Children.Add(availLabel);
 
-        setupPanel.Children.Add(new TextBlock { Text = "Password (minimum 4 characters)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
-        var pwBox = new System.Windows.Controls.PasswordBox { Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 8), Background = GetFrozenBrush("#0B0D14"), Foreground = System.Windows.Media.Brushes.White, BorderBrush = GetFrozenBrush("#334155") };
-        setupPanel.Children.Add(pwBox);
+        TextBlock setupMatchLabel = null!;
+        Func<string> getSetupPw1 = null!;
+        Func<string> getSetupPw2 = null!;
+        void ValidateSetupMatch()
+        {
+            if (setupMatchLabel == null || getSetupPw1 == null || getSetupPw2 == null) return;
+            var a = getSetupPw1();
+            var b = getSetupPw2();
+            if (string.IsNullOrEmpty(b))
+            {
+                setupMatchLabel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            setupMatchLabel.Visibility = Visibility.Visible;
+            if (a == b)
+            {
+                setupMatchLabel.Text = "✓ Passwords match";
+                setupMatchLabel.Foreground = GetFrozenBrush("#22C55E");
+            }
+            else
+            {
+                setupMatchLabel.Text = "✗ Passwords do not match";
+                setupMatchLabel.Foreground = GetFrozenBrush("#EF4444");
+            }
+        }
 
-        setupPanel.Children.Add(new TextBlock { Text = "Confirm Password", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
-        var pwConfirmBox = new System.Windows.Controls.PasswordBox { Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 10), Background = GetFrozenBrush("#0B0D14"), Foreground = System.Windows.Media.Brushes.White, BorderBrush = GetFrozenBrush("#334155") };
-        setupPanel.Children.Add(pwConfirmBox);
+        setupPanel.Children.Add(BuildRequiredFieldHeader("Password (minimum 4 characters)", out var pwErrStar));
+        var (pw1Row, pw1Getter, _, _) = BuildRevealablePasswordRow(ValidateSetupMatch);
+        getSetupPw1 = pw1Getter;
+        pw1Row.Margin = new Thickness(0, 0, 0, 8);
+        setupPanel.Children.Add(pw1Row);
+
+        setupPanel.Children.Add(BuildRequiredFieldHeader("Confirm Password", out var pwConfirmErrStar));
+        var (pw2Row, pw2Getter, _, _) = BuildRevealablePasswordRow(ValidateSetupMatch);
+        getSetupPw2 = pw2Getter;
+        pw2Row.Margin = new Thickness(0, 0, 0, 2);
+        setupPanel.Children.Add(pw2Row);
+        setupMatchLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 2, 0, 8), Visibility = Visibility.Collapsed };
+        setupPanel.Children.Add(setupMatchLabel);
 
         var generatedBackupCodes = SignalingRelayService.GenerateBackupCodes(5);
-        setupPanel.Children.Add(new TextBlock { Text = "Your 5 One-Time Backup Codes (copy & keep safe for recovery)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        setupPanel.Children.Add(new TextBlock { Text = "Your 5 One-Time Backup Codes (copy or download as .txt for recovery)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
         var backupDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var copyCodesBtn = new System.Windows.Controls.Button { Content = "📋 Copy Codes", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Top };
-        DockPanel.SetDock(copyCodesBtn, Dock.Right);
-        backupDock.Children.Add(copyCodesBtn);
+        var backupActionsStack = new StackPanel { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+        var copyCodesBtn = new System.Windows.Controls.Button { Content = "📋 Copy", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 0, 6) };
+        var downloadCodesBtn = new System.Windows.Controls.Button { Content = "💾 Save .txt", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(10, 4, 10, 4) };
+        backupActionsStack.Children.Add(copyCodesBtn);
+        backupActionsStack.Children.Add(downloadCodesBtn);
+        DockPanel.SetDock(backupActionsStack, Dock.Right);
+        backupDock.Children.Add(backupActionsStack);
         var backupCodesPreview = new System.Windows.Controls.TextBox
         {
             Text = string.Join(Environment.NewLine, generatedBackupCodes),
@@ -7398,6 +7450,7 @@ public partial class MainWindow : Window
             availLabel.Text = "✓ Backup Codes copied to clipboard!";
             availLabel.Foreground = GetFrozenBrush("#22C55E");
         };
+        downloadCodesBtn.Click += (_, _) => SaveBackupCodesToTxtFile(backupCodesPreview.Text);
 
         setupPanel.Children.Add(new TextBlock { Text = "Security Question 1 (Optional self-service recovery)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
         var sq1Box = new System.Windows.Controls.TextBox { Text = string.IsNullOrWhiteSpace(AppConfig.Current.SecurityQuestion1) ? "What was your first Guitar Hero game?" : AppConfig.Current.SecurityQuestion1, Margin = new Thickness(0, 0, 0, 4) };
@@ -7424,23 +7477,39 @@ public partial class MainWindow : Window
         {
             if (FriendService.SignalingRelay == null) return;
             var (ok, avail, _) = await FriendService.SignalingRelay.CheckUsernameAvailabilityAsync(claimNameBox.Text);
-            if (!ok) { availLabel.Text = "Enter at least 2 characters."; availLabel.Foreground = GetFrozenBrush("#F59E0B"); return; }
-            availLabel.Text = avail ? "✓ Stage Name is available!" : "✗ Already claimed by another player.";
+            if (!ok) { availLabel.Text = "Enter at least 2 characters."; availLabel.Foreground = GetFrozenBrush("#F59E0B"); nameErrStar.Visibility = Visibility.Visible; return; }
+            nameErrStar.Visibility = avail ? Visibility.Collapsed : Visibility.Visible;
+            availLabel.Text = avail ? "✓ Stage Name is available!" : "✗ Already claimed by another player — pick a different Stage Name.";
             availLabel.Foreground = GetFrozenBrush(avail ? "#22C55E" : "#EF4444");
         };
         saveClaimBtn.Click += async (_, _) =>
         {
             if (FriendService.SignalingRelay == null) return;
-            var p1 = pwBox.Password.Trim();
-            var p2 = pwConfirmBox.Password.Trim();
-            if (p1.Length < 4) { availLabel.Text = "Password must be at least 4 characters."; availLabel.Foreground = GetFrozenBrush("#EF4444"); return; }
-            if (p1 != p2) { availLabel.Text = "Passwords do not match."; availLabel.Foreground = GetFrozenBrush("#EF4444"); return; }
+            string sName = claimNameBox.Text.Trim();
+            string p1 = getSetupPw1().Trim();
+            string p2 = getSetupPw2().Trim();
+
+            nameErrStar.Visibility = sName.Length < 2 ? Visibility.Visible : Visibility.Collapsed;
+            pwErrStar.Visibility = p1.Length < 4 ? Visibility.Visible : Visibility.Collapsed;
+            pwConfirmErrStar.Visibility = (p1 != p2 || p2.Length < 4) ? Visibility.Visible : Visibility.Collapsed;
+
+            var errs = new List<string>();
+            if (sName.Length < 2) errs.Add("Stage Name must be at least 2 characters");
+            if (p1.Length < 4) errs.Add("Password must be at least 4 characters");
+            if (p1 != p2) errs.Add("Passwords do not match");
+            if (errs.Count > 0)
+            {
+                availLabel.Text = "✗ Fix highlighted (*): " + string.Join(" • ", errs);
+                availLabel.Foreground = GetFrozenBrush("#EF4444");
+                return;
+            }
 
             saveClaimBtn.IsEnabled = false;
             var (ok, msg) = await FriendService.SignalingRelay.SetupOrClaimAccountAsync(
-                claimNameBox.Text, p1, generatedBackupCodes,
+                sName, p1, generatedBackupCodes,
                 sq1Box.Text, sa1Box.Text, sq2Box.Text, sa2Box.Text);
             saveClaimBtn.IsEnabled = true;
+            if (!ok && msg.Contains("claimed", StringComparison.OrdinalIgnoreCase)) nameErrStar.Visibility = Visibility.Visible;
             availLabel.Text = msg;
             availLabel.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
             if (ok)
@@ -7455,7 +7524,7 @@ public partial class MainWindow : Window
         // Panel 2: Sign In / Multi-Method Account Recovery
         var recoverPanel = new StackPanel { Visibility = Visibility.Collapsed };
         recoverPanel.Children.Add(new TextBlock { Text = "Sign in to an existing Stage Name or Friend Code to restore your profile, avatar, and Friends List.", FontSize = 12, Foreground = GetFrozenBrush("#94A3B8"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
-        recoverPanel.Children.Add(new TextBlock { Text = "Stage Name or Friend Code (GH3-XXXX-XXXX)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        recoverPanel.Children.Add(BuildRequiredFieldHeader("Stage Name or Friend Code (GH3-XXXX-XXXX)", out var recIdStar));
         var recIdDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var loadQuestionsBtn = new System.Windows.Controls.Button { Content = "Load Info", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4), ToolTip = "Load recovery options & security questions for this account" };
         DockPanel.SetDock(loadQuestionsBtn, Dock.Right);
@@ -7474,20 +7543,25 @@ public partial class MainWindow : Window
         recoverPanel.Children.Add(methodCombo);
 
         var recSingleSecretPanel = new StackPanel();
-        var recSecretLabel = new TextBlock { Text = "Password", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) };
-        var recPasswordBox = new System.Windows.Controls.PasswordBox { Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 8), Background = GetFrozenBrush("#0B0D14"), Foreground = System.Windows.Media.Brushes.White, BorderBrush = GetFrozenBrush("#334155") };
+        var recSecretHdr = BuildRequiredFieldHeader("Password", out var recSecretStar);
+        var recSecretLabel = (TextBlock)recSecretHdr.Children[0];
+        var (recPwRow, getRecPwText, _, _) = BuildRevealablePasswordRow(() => { });
+        recPwRow.Margin = new Thickness(0, 0, 0, 8);
         var recCodeTextBox = new System.Windows.Controls.TextBox { FontFamily = new System.Windows.Media.FontFamily("Consolas"), Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
-        recSingleSecretPanel.Children.Add(recSecretLabel);
-        recSingleSecretPanel.Children.Add(recPasswordBox);
+        recSingleSecretPanel.Children.Add(recSecretHdr);
+        recSingleSecretPanel.Children.Add(recPwRow);
         recSingleSecretPanel.Children.Add(recCodeTextBox);
         recoverPanel.Children.Add(recSingleSecretPanel);
 
         var recQuestionsPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        var recQ1Label = new TextBlock { Text = "Click 'Load Info' above to load your Security Question 1:", FontSize = 12, Foreground = GetFrozenBrush("#7DD3FC"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+        var recQ1Hdr = BuildRequiredFieldHeader("Click 'Load Info' above to load your Security Question 1:", out var recA1Star);
+        var recQ1Label = (TextBlock)recQ1Hdr.Children[0];
+        recQ1Label.Foreground = GetFrozenBrush("#7DD3FC");
+        recQ1Label.TextWrapping = TextWrapping.Wrap;
         var recA1Box = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
         var recQ2Label = new TextBlock { Text = "Security Question 2 (if set):", FontSize = 12, Foreground = GetFrozenBrush("#7DD3FC"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
         var recA2Box = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 8) };
-        recQuestionsPanel.Children.Add(recQ1Label);
+        recQuestionsPanel.Children.Add(recQ1Hdr);
         recQuestionsPanel.Children.Add(recA1Box);
         recQuestionsPanel.Children.Add(recQ2Label);
         recQuestionsPanel.Children.Add(recA2Box);
@@ -7495,8 +7569,9 @@ public partial class MainWindow : Window
 
         var recNewPwPanel = new StackPanel { Visibility = Visibility.Collapsed };
         recNewPwPanel.Children.Add(new TextBlock { Text = "Set New Password (optional after recovery)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
-        var recNewPwBox = new System.Windows.Controls.PasswordBox { Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 8), Background = GetFrozenBrush("#0B0D14"), Foreground = System.Windows.Media.Brushes.White, BorderBrush = GetFrozenBrush("#334155") };
-        recNewPwPanel.Children.Add(recNewPwBox);
+        var (recNewPwRow, getRecNewPwText, _, _) = BuildRevealablePasswordRow(() => { });
+        recNewPwRow.Margin = new Thickness(0, 0, 0, 8);
+        recNewPwPanel.Children.Add(recNewPwRow);
         recoverPanel.Children.Add(recNewPwPanel);
 
         var recStatus = new TextBlock { Text = "", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
@@ -7510,25 +7585,31 @@ public partial class MainWindow : Window
             recSingleSecretPanel.Visibility = m == "questions" ? Visibility.Collapsed : Visibility.Visible;
             recQuestionsPanel.Visibility = m == "questions" ? Visibility.Visible : Visibility.Collapsed;
             recNewPwPanel.Visibility = m == "password" ? Visibility.Collapsed : Visibility.Visible;
-            recPasswordBox.Visibility = m == "password" ? Visibility.Visible : Visibility.Collapsed;
+            recPwRow.Visibility = m == "password" ? Visibility.Visible : Visibility.Collapsed;
             recCodeTextBox.Visibility = m == "password" ? Visibility.Collapsed : Visibility.Visible;
             recSecretLabel.Text = m == "backup" ? "Backup Code (ROCK-XXXX-XXXX-XXXX)" : (m == "reset" ? "One-Time Reset Code (RST-XXXX-XXXX)" : "Password");
+            recIdStar.Visibility = Visibility.Collapsed;
+            recSecretStar.Visibility = Visibility.Collapsed;
+            recA1Star.Visibility = Visibility.Collapsed;
         };
 
         loadQuestionsBtn.Click += async (_, _) =>
         {
             if (FriendService.SignalingRelay == null) return;
+            recIdStar.Visibility = string.IsNullOrWhiteSpace(recIdBox.Text) ? Visibility.Visible : Visibility.Collapsed;
             var info = await FriendService.SignalingRelay.FetchAccountSecurityQuestionsAsync(recIdBox.Text);
             if (!info.Found)
             {
-                recStatus.Text = "Account not found in directory.";
+                recIdStar.Visibility = Visibility.Visible;
+                recStatus.Text = "✗ Account not found in directory.";
                 recStatus.Foreground = GetFrozenBrush("#EF4444");
                 return;
             }
+            recIdStar.Visibility = Visibility.Collapsed;
             recQ1Label.Text = string.IsNullOrWhiteSpace(info.SecQ1) ? "No Security Question 1 saved on this account." : $"Q1: {info.SecQ1}";
             recQ2Label.Text = string.IsNullOrWhiteSpace(info.SecQ2) ? "(No Security Question 2 saved)" : $"Q2: {info.SecQ2}";
             recA2Box.Visibility = string.IsNullOrWhiteSpace(info.SecQ2) ? Visibility.Collapsed : Visibility.Visible;
-            recStatus.Text = $"✓ Loaded account '{info.Username}' ({info.FriendCode}). Security Questions: {(info.HasSecurityQuestions ? "Configured" : "Not set")}.";
+            recStatus.Text = $"✓ Loaded '{info.Username}' ({info.FriendCode}). Security Questions: {(info.HasSecurityQuestions ? "Configured" : "Not set")}.";
             recStatus.Foreground = GetFrozenBrush("#22C55E");
         };
 
@@ -7536,13 +7617,31 @@ public partial class MainWindow : Window
         {
             if (FriendService.SignalingRelay == null) return;
             string m = (methodCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "password";
-            string s1 = m == "questions" ? recA1Box.Text : (m == "password" ? recPasswordBox.Password : recCodeTextBox.Text);
-            string s2 = m == "questions" ? recA2Box.Text : "";
-            string? nextPw = m == "password" ? null : recNewPwBox.Password;
+            string s1 = m == "questions" ? recA1Box.Text.Trim() : (m == "password" ? getRecPwText().Trim() : recCodeTextBox.Text.Trim());
+            string s2 = m == "questions" ? recA2Box.Text.Trim() : "";
+            string? nextPw = m == "password" ? null : getRecNewPwText().Trim();
+
+            bool idBad = string.IsNullOrWhiteSpace(recIdBox.Text);
+            bool secBad = string.IsNullOrWhiteSpace(s1);
+            recIdStar.Visibility = idBad ? Visibility.Visible : Visibility.Collapsed;
+            recSecretStar.Visibility = (secBad && m != "questions") ? Visibility.Visible : Visibility.Collapsed;
+            recA1Star.Visibility = (secBad && m == "questions") ? Visibility.Visible : Visibility.Collapsed;
+            if (idBad || secBad)
+            {
+                recStatus.Text = "✗ Please fill in the required (*) fields.";
+                recStatus.Foreground = GetFrozenBrush("#EF4444");
+                return;
+            }
 
             doRecoverBtn.IsEnabled = false;
             var (ok, msg, _, _, _) = await FriendService.SignalingRelay.RecoverAccountWithMethodAsync(recIdBox.Text, m, s1, s2, nextPw);
             doRecoverBtn.IsEnabled = true;
+            if (!ok)
+            {
+                if (msg.Contains("found", StringComparison.OrdinalIgnoreCase)) recIdStar.Visibility = Visibility.Visible;
+                else if (m == "questions") recA1Star.Visibility = Visibility.Visible;
+                else recSecretStar.Visibility = Visibility.Visible;
+            }
             recStatus.Text = msg;
             recStatus.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
             if (ok)
@@ -7572,15 +7671,7 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
     }
 
-    private void RefreshMeshAndTunnelStatus()
-    {
-        if (MeshVpnBadgeText != null)
-        {
-            var meshes = _tunnel.DetectMeshInterfaces();
-            MeshVpnBadgeText.Text = meshes.Count > 0 ? $"Mesh: {meshes[0].Provider} Ready" : "Mesh: Auto / Built-In Relay";
-            MeshVpnBadgeText.Foreground = GetFrozenBrush(meshes.Count > 0 ? "#6EE7B7" : "#94A3B8");
-        }
-    }
+    private void RefreshMeshAndTunnelStatus() { }
 
     private void RefreshNetworkSummary()
     {
@@ -7620,7 +7711,6 @@ public partial class MainWindow : Window
             if (LobbyMatchBanner != null) LobbyMatchBanner.Visibility = Visibility.Collapsed;
             if (PeerSongsPanel != null) PeerSongsPanel.Children.Clear();
             if (PeerCompareStatus != null) PeerCompareStatus.Text = $"Friendship with {norm} removed. P2P sync session closed.";
-            if (LobbySlotParityBadgeText != null) LobbySlotParityBadgeText.Text = "Customs Slots: Local Only";
         }
         ShowStageToast("👋 FRIEND REMOVED", $"Removed {norm} cleanly across both libraries & revoked sync access.", "#F59E0B");
     }
@@ -7638,11 +7728,6 @@ public partial class MainWindow : Window
                 OpenSpyStatusBadgeText.Foreground = new SolidColorBrush(
                     report.OpenSpyReachable ? WpfColor.FromRgb(110, 231, 183)
                     : (report.HostsConfigured ? WpfColor.FromRgb(251, 191, 36) : WpfColor.FromRgb(148, 163, 184)));
-            }
-            if (MeshVpnBadgeText != null)
-            {
-                MeshVpnBadgeText.Text = report.MeshVpnActive ? $"🟢 {report.MeshLabel}" : "Mesh: None";
-                MeshVpnBadgeText.Foreground = new SolidColorBrush(report.MeshVpnActive ? WpfColor.FromRgb(110, 231, 183) : WpfColor.FromRgb(148, 163, 184));
             }
             if (LobbyOpenSpyLaunchChk != null)
                 LobbyOpenSpyLaunchChk.IsChecked = AppConfig.Current.UseOpenSpyMultiplayer;
@@ -8114,14 +8199,6 @@ public partial class MainWindow : Window
         var peerMissingFromLocal = localSongs.Where(s => !peerAllIds.Contains(s.SongId)).ToList();
 
         LobbyMatchBanner.Visibility = Visibility.Visible;
-        if (LobbySlotParityBadgeText != null)
-        {
-            bool exactParity = missingLobby.Count == 0 && peerMissingFromLocal.Count == 0;
-            LobbySlotParityBadgeText.Text = exactParity
-                ? $"🟢 Slot Parity: 100% ({localIds.Count} synced)"
-                : $"🟡 Parity Gap: -{missingLobby.Count} local / -{peerMissingFromLocal.Count} peer";
-            LobbySlotParityBadgeText.Foreground = new SolidColorBrush(exactParity ? WpfColor.FromRgb(110, 231, 183) : WpfColor.FromRgb(251, 191, 36));
-        }
         if (missingLobby.Count == 0 && peerMissingFromLocal.Count == 0)
         {
             LobbyMatchBanner.Background = (WpfBrush)FindResource("CardSuccessBg");
@@ -8825,51 +8902,37 @@ public partial class MainWindow : Window
 
     public void RefreshShowcaseCombo()
     {
-        var combos = new[] { ProfileShowcaseCombo, AccountShowcaseCombo }.Where(c => c != null).ToArray();
-        if (combos.Length == 0) return;
+        if (AccountShowcaseCombo == null) return;
+        AccountShowcaseCombo.SelectionChanged -= AccountShowcaseCombo_SelectionChanged;
+        AccountShowcaseCombo.Items.Clear();
 
+        AccountShowcaseCombo.Items.Add(new ComboBoxItem { Content = "(None - No Signature Track)", Tag = "" });
+        int selIdx = 0;
+        int idx = 1;
         var currentTitle = AppConfig.Current.ShowcaseSongTitle ?? "";
         var currentId = AppConfig.Current.ShowcaseSongId ?? "";
 
-        foreach (var combo in combos)
+        foreach (var s in _allSongs)
         {
-            combo.SelectionChanged -= ProfileShowcaseCombo_SelectionChanged;
-            combo.SelectionChanged -= AccountShowcaseCombo_SelectionChanged;
-            combo.Items.Clear();
-
-            combo.Items.Add(new ComboBoxItem { Content = "(None - No Signature Track)", Tag = "" });
-            int selIdx = 0;
-            int idx = 1;
-
-            foreach (var s in _allSongs)
+            AccountShowcaseCombo.Items.Add(new ComboBoxItem
             {
-                combo.Items.Add(new ComboBoxItem
-                {
-                    Content = $"{s.Title} — {s.Artist}",
-                    Tag = s.SongId
-                });
-                if (!string.IsNullOrEmpty(currentId) && s.SongId.Equals(currentId, StringComparison.OrdinalIgnoreCase))
-                {
-                    selIdx = idx;
-                }
-                else if (selIdx == 0 && !string.IsNullOrEmpty(currentTitle) && currentTitle.StartsWith(s.Title, StringComparison.OrdinalIgnoreCase))
-                {
-                    selIdx = idx;
-                }
-                idx++;
-            }
-
-            combo.SelectedIndex = selIdx;
-            if (ReferenceEquals(combo, ProfileShowcaseCombo))
-                combo.SelectionChanged += ProfileShowcaseCombo_SelectionChanged;
-            else
-                combo.SelectionChanged += AccountShowcaseCombo_SelectionChanged;
+                Content = $"{s.Title} — {s.Artist}",
+                Tag = s.SongId
+            });
+            if (!string.IsNullOrEmpty(currentId) && s.SongId.Equals(currentId, StringComparison.OrdinalIgnoreCase))
+                selIdx = idx;
+            else if (selIdx == 0 && !string.IsNullOrEmpty(currentTitle) && currentTitle.StartsWith(s.Title, StringComparison.OrdinalIgnoreCase))
+                selIdx = idx;
+            idx++;
         }
+
+        AccountShowcaseCombo.SelectedIndex = selIdx;
+        AccountShowcaseCombo.SelectionChanged += AccountShowcaseCombo_SelectionChanged;
     }
 
-    private void ApplyShowcaseSelection(System.Windows.Controls.ComboBox? sourceCombo)
+    private void AccountShowcaseCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sourceCombo?.SelectedItem is ComboBoxItem item)
+        if (AccountShowcaseCombo?.SelectedItem is ComboBoxItem item)
         {
             var tag = item.Tag?.ToString() ?? "";
             if (string.IsNullOrEmpty(tag))
@@ -8887,18 +8950,11 @@ public partial class MainWindow : Window
                 }
             }
             AppConfig.Save();
-            RefreshShowcaseCombo();
             _ = BroadcastHeartbeatAsync(forceWrite: true);
             if (FriendService.SignalingRelay != null && AppConfig.Current.HasClaimedStageName)
                 _ = FriendService.SignalingRelay.UpdateAccountProfileAsync(showcaseSong: AppConfig.Current.ShowcaseSongTitle ?? "");
         }
     }
-
-    private void ProfileShowcaseCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        => ApplyShowcaseSelection(ProfileShowcaseCombo);
-
-    private void AccountShowcaseCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        => ApplyShowcaseSelection(AccountShowcaseCombo);
 
     // ==================== PAGE 9: ACCOUNT & PROFILE HANDLERS ====================
     private void RefreshAccountPage()
@@ -9047,20 +9103,108 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _syncingAccountPwFields = false;
+
+    private string ReadPwField(System.Windows.Controls.PasswordBox pw, System.Windows.Controls.TextBox plain)
+        => plain.Visibility == Visibility.Visible ? plain.Text : pw.Password;
+
+    private void AccountTogglePwVisibility_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button btn || btn.Tag is not string tag) return;
+        (System.Windows.Controls.PasswordBox pw, System.Windows.Controls.TextBox plain) = tag switch
+        {
+            "cur" => (AccountCurrentPwBox, AccountCurrentPwPlain),
+            "new" => (AccountNewPwBox, AccountNewPwPlain),
+            _ => (AccountConfirmPwBox, AccountConfirmPwPlain)
+        };
+        _syncingAccountPwFields = true;
+        if (plain.Visibility == Visibility.Visible)
+        {
+            pw.Password = plain.Text;
+            plain.Visibility = Visibility.Collapsed;
+            pw.Visibility = Visibility.Visible;
+            btn.Content = "👁";
+        }
+        else
+        {
+            plain.Text = pw.Password;
+            pw.Visibility = Visibility.Collapsed;
+            plain.Visibility = Visibility.Visible;
+            btn.Content = "🙈";
+        }
+        _syncingAccountPwFields = false;
+    }
+
+    private void AccountPwInput_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingAccountPwFields) return;
+        _syncingAccountPwFields = true;
+        AccountCurrentPwPlain.Text = AccountCurrentPwBox.Password;
+        AccountNewPwPlain.Text = AccountNewPwBox.Password;
+        AccountConfirmPwPlain.Text = AccountConfirmPwBox.Password;
+        _syncingAccountPwFields = false;
+        UpdateAccountPwMatchPrompt();
+    }
+
+    private void AccountPwPlain_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_syncingAccountPwFields) return;
+        _syncingAccountPwFields = true;
+        AccountCurrentPwBox.Password = AccountCurrentPwPlain.Text;
+        AccountNewPwBox.Password = AccountNewPwPlain.Text;
+        AccountConfirmPwBox.Password = AccountConfirmPwPlain.Text;
+        _syncingAccountPwFields = false;
+        UpdateAccountPwMatchPrompt();
+    }
+
+    private void UpdateAccountPwMatchPrompt()
+    {
+        if (AccountPwMatchPrompt == null) return;
+        var np = ReadPwField(AccountNewPwBox, AccountNewPwPlain);
+        var cf = ReadPwField(AccountConfirmPwBox, AccountConfirmPwPlain);
+        if (string.IsNullOrEmpty(cf))
+        {
+            AccountPwMatchPrompt.Visibility = Visibility.Collapsed;
+            return;
+        }
+        AccountPwMatchPrompt.Visibility = Visibility.Visible;
+        if (np == cf)
+        {
+            AccountPwMatchPrompt.Text = "✓ Passwords match";
+            AccountPwMatchPrompt.Foreground = GetFrozenBrush("#22C55E");
+        }
+        else
+        {
+            AccountPwMatchPrompt.Text = "✗ Passwords do not match";
+            AccountPwMatchPrompt.Foreground = GetFrozenBrush("#EF4444");
+        }
+    }
+
     private async void AccountSavePasswordBtn_Click(object sender, RoutedEventArgs e)
     {
         if (FriendService.SignalingRelay == null) return;
-        var cur = AccountCurrentPwBox.Password.Trim();
-        var np = AccountNewPwBox.Password.Trim();
-        var cf = AccountConfirmPwBox.Password.Trim();
+        var cur = ReadPwField(AccountCurrentPwBox, AccountCurrentPwPlain).Trim();
+        var np = ReadPwField(AccountNewPwBox, AccountNewPwPlain).Trim();
+        var cf = ReadPwField(AccountConfirmPwBox, AccountConfirmPwPlain).Trim();
+        bool hasExistingPw = !string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
 
+        if (AccountCurrentPwErrStar != null) AccountCurrentPwErrStar.Visibility = (hasExistingPw && string.IsNullOrEmpty(cur)) ? Visibility.Visible : Visibility.Collapsed;
+        if (AccountNewPwErrStar != null) AccountNewPwErrStar.Visibility = np.Length < 4 ? Visibility.Visible : Visibility.Collapsed;
+        if (AccountConfirmPwErrStar != null) AccountConfirmPwErrStar.Visibility = (np != cf || cf.Length < 4) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (hasExistingPw && string.IsNullOrEmpty(cur))
+        {
+            ShowStageToast("⚠️ CURRENT PASSWORD REQUIRED", "Enter your current password (*).", "#F59E0B");
+            return;
+        }
         if (np.Length < 4)
         {
-            ShowStageToast("⚠️ PASSWORD TOO SHORT", "Password must be at least 4 characters.", "#F59E0B");
+            ShowStageToast("⚠️ PASSWORD TOO SHORT", "Password must be at least 4 characters (*).", "#F59E0B");
             return;
         }
         if (np != cf)
         {
+            UpdateAccountPwMatchPrompt();
             ShowStageToast("⚠️ MISMATCH", "New Password and Confirm Password do not match.", "#EF4444");
             return;
         }
@@ -9068,7 +9212,6 @@ public partial class MainWindow : Window
         AccountSavePasswordBtn.IsEnabled = false;
         try
         {
-            bool hasExistingPw = !string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
             bool ok;
             string msg;
             if (!hasExistingPw)
@@ -9094,14 +9237,19 @@ public partial class MainWindow : Window
 
             if (ok)
             {
-                AccountCurrentPwBox.Password = "";
-                AccountNewPwBox.Password = "";
-                AccountConfirmPwBox.Password = "";
+                _syncingAccountPwFields = true;
+                AccountCurrentPwBox.Password = ""; AccountCurrentPwPlain.Text = "";
+                AccountNewPwBox.Password = ""; AccountNewPwPlain.Text = "";
+                AccountConfirmPwBox.Password = ""; AccountConfirmPwPlain.Text = "";
+                _syncingAccountPwFields = false;
+                if (AccountPwMatchPrompt != null) AccountPwMatchPrompt.Visibility = Visibility.Collapsed;
                 RefreshAllUiState();
                 ShowStageToast("🔐 PASSWORD SAVED", msg, "#22C55E");
             }
             else
             {
+                if (hasExistingPw && msg.Contains("Current password", StringComparison.OrdinalIgnoreCase) && AccountCurrentPwErrStar != null)
+                    AccountCurrentPwErrStar.Visibility = Visibility.Visible;
                 ShowStageToast("❌ PASSWORD UPDATE FAILED", msg, "#EF4444");
             }
         }
@@ -9110,6 +9258,9 @@ public partial class MainWindow : Window
             AccountSavePasswordBtn.IsEnabled = true;
         }
     }
+
+    private void AccountDownloadBackupBtn_Click(object sender, RoutedEventArgs e)
+        => SaveBackupCodesToTxtFile(AppConfig.UnprotectSecret(AppConfig.Current.BackupCodesProtected));
 
     private void AccountToggleBackupBtn_Click(object sender, RoutedEventArgs e)
     {
@@ -9339,23 +9490,30 @@ public partial class MainWindow : Window
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            bool isVanilla = b.IsVanillaSave || !b.IncludesCustomsPak;
+            string tagLabel = isVanilla ? "[Vanilla GH3 Only]" : "[Custom-Ready]";
+
             var stack = new StackPanel();
-            stack.Children.Add(new TextBlock { Text = b.ProfileName, FontSize = 14, FontWeight = FontWeights.Bold, Foreground = (WpfBrush)FindResource("TextPrimary") });
+            stack.Children.Add(new TextBlock { Text = $"{b.ProfileName}  {tagLabel}", FontSize = 14, FontWeight = FontWeights.Bold, Foreground = (WpfBrush)FindResource("TextPrimary") });
             stack.Children.Add(new TextBlock
             {
-                Text = $"{b.Timestamp}  •  {b.FileCount} file(s)  •  {(b.IncludesCustomsPak ? "Paired with customs.pak.xen (Safe Restore)" : "Legacy save-only backup")}",
+                Text = isVanilla
+                    ? $"{b.Timestamp}  •  {b.FileCount} file(s)  •  Vanilla GH3 backup only (prompts save reset if loaded in custom GH3)"
+                    : $"{b.Timestamp}  •  {b.FileCount} file(s)  •  Custom-ready save + paired customs.pak.xen (Safe Restore)",
                 FontSize = 11.5,
-                Foreground = (WpfBrush)FindResource(b.IncludesCustomsPak ? "CardSuccessTitle" : "CardWarnTitle")
+                Foreground = (WpfBrush)FindResource(isVanilla ? "CardWarnTitle" : "CardSuccessTitle")
             });
             Grid.SetColumn(stack, 0);
             grid.Children.Add(stack);
 
             var btns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var restoreBtn = new System.Windows.Controls.Button { Content = "Restore", Style = (Style)FindResource("GreenButton"), Margin = new Thickness(0, 0, 6, 0) };
+            var restoreBtn = new System.Windows.Controls.Button { Content = "Restore", Style = (Style)FindResource(isVanilla ? "OutlineButton" : "GreenButton"), Margin = new Thickness(0, 0, 6, 0) };
             restoreBtn.Click += (_, _) =>
             {
-                if (WpfMessageBox.Show($"Restore '{b.ProfileName}'?\n\nThis restores BOTH your career save (s000.d / toc.dat) AND its matching customs.pak.xen setlist from {b.Timestamp}.",
-                    "Restore Career Profile", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                string prompt = isVanilla
+                    ? $"Restore [Vanilla GH3 Only] backup '{b.ProfileName}'?\n\n⚠️ Note: Vanilla saves are intended for unmodded vanilla GH3. If you launch BetterGH3 / custom songs with a vanilla save, GH3 will ask to reset it."
+                    : $"Restore [Custom-Ready] snapshot '{b.ProfileName}'?\n\nThis restores BOTH your career save (s000.d / toc.dat) AND its matching customs.pak.xen setlist from {b.Timestamp}.";
+                if (WpfMessageBox.Show(prompt, "Restore Career Profile", MessageBoxButton.YesNo, isVanilla ? MessageBoxImage.Warning : MessageBoxImage.Question) != MessageBoxResult.Yes)
                     return;
 
                 PageSaves_StageHud.Report(40, "RESTORING CAREER PROFILE", $"Restoring '{b.ProfileName}' and matching customs setlist...");
@@ -9689,7 +9847,6 @@ public partial class MainWindow : Window
         SettingsMinLaunchChk.IsChecked = AppConfig.Current.MinimizeOnGameLaunch;
         SettingsP2pOnlineChk.IsChecked = AppConfig.Current.P2pOnlineEnabled;
         if (SettingsUseBuiltInRelayChk != null) SettingsUseBuiltInRelayChk.IsChecked = AppConfig.Current.UseBuiltInRelay;
-        if (SettingsWorkerRelayUrlBox != null) SettingsWorkerRelayUrlBox.Text = AppConfig.Current.WorkerRelayUrl ?? "";
         SettingsDiscordRpcChk.IsChecked = AppConfig.Current.EnableDiscordRichPresence;
         SettingsNormalizeDefaultChk.IsChecked = AppConfig.Current.NormalizeAudioLoudness;
         CrNormalizeLoudnessChk.IsChecked = AppConfig.Current.NormalizeAudioLoudness;
@@ -10024,14 +10181,6 @@ public partial class MainWindow : Window
         AppConfig.Current.MinimizeOnGameLaunch = SettingsMinLaunchChk.IsChecked == true;
         AppConfig.Current.P2pOnlineEnabled = SettingsP2pOnlineChk.IsChecked == true;
         if (SettingsUseBuiltInRelayChk != null) AppConfig.Current.UseBuiltInRelay = SettingsUseBuiltInRelayChk.IsChecked == true;
-        if (SettingsWorkerRelayUrlBox != null)
-        {
-            var rawRelay = SettingsWorkerRelayUrlBox.Text.Trim().TrimEnd('/');
-            AppConfig.Current.WorkerRelayUrl = string.IsNullOrWhiteSpace(rawRelay) && AppConfig.Current.UseBuiltInRelay
-                ? AppConfigData.DefaultWorkerRelayUrl
-                : rawRelay;
-            SettingsWorkerRelayUrlBox.Text = AppConfig.Current.WorkerRelayUrl;
-        }
         AppConfig.Current.EnableDiscordRichPresence = SettingsDiscordRpcChk.IsChecked == true;
         AppConfig.Current.NormalizeAudioLoudness = SettingsNormalizeDefaultChk.IsChecked == true;
         CrNormalizeLoudnessChk.IsChecked = AppConfig.Current.NormalizeAudioLoudness;
@@ -10294,64 +10443,6 @@ public partial class MainWindow : Window
             PageCustoms_StageHud.SetError("BOSS BATTLE FAILED", msg);
             WpfMessageBox.Show(msg, "Boss Battle Duel", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-    }
-
-    private void HypeSfx_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.Button btn && btn.Tag is string sfxType)
-        {
-            PlayHypeSound(sfxType);
-            ShowStageToast("📢 HYPE BROADCAST", $"Sent '{sfxType.ToUpperInvariant()}' over P2P lobby!", "#F59E0B");
-
-            // Dual transport 1: Direct P2P HTTP POST to active peer
-            if (!string.IsNullOrWhiteSpace(_lastPeerBaseUrl))
-            {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        using var client = new HttpClient(SignalingRelayService.CreateFastIPv4Handler()) { Timeout = TimeSpan.FromSeconds(2.5) };
-                        await client.PostAsync($"{_lastPeerBaseUrl.TrimEnd('/')}/api/lobby/hype-sfx?type={Uri.EscapeDataString(sfxType)}", null);
-                    }
-                    catch { }
-                });
-            }
-
-            // Dual transport 2: Broadcast to all known friends in lobby or online via direct HTTP & Global Relay
-            var targets = AppConfig.Current.Friends.Where(f => f.IsTrusted || f.IsOnlineNow || !string.IsNullOrWhiteSpace(f.LastAddress)).ToList();
-            if (targets.Count > 0 && FriendService.SignalingRelay != null)
-            {
-                _ = Task.Run(async () =>
-                {
-                    foreach (var fr in targets)
-                    {
-                        try
-                        {
-                            if (!string.IsNullOrWhiteSpace(fr.LastAddress) && !fr.LastAddress.Contains("169.254.") && !fr.LastAddress.Equals(_lastPeerBaseUrl, StringComparison.OrdinalIgnoreCase))
-                            {
-                                try
-                                {
-                                    using var directClient = new HttpClient(SignalingRelayService.CreateFastIPv4Handler()) { Timeout = TimeSpan.FromSeconds(2.0) };
-                                    _ = directClient.PostAsync($"{fr.LastAddress.TrimEnd('/')}/api/lobby/hype-sfx?type={Uri.EscapeDataString(sfxType)}", null);
-                                }
-                                catch { }
-                            }
-                            await FriendService.SignalingRelay.SendLobbyHypeSfxPacketAsync(fr.FriendCode, AppConfig.Current.FriendCode, sfxType);
-                        }
-                        catch { }
-                    }
-                });
-            }
-        }
-    }
-
-    private void PlayHypeSound(string type)
-    {
-        try
-        {
-            AudioWaveformAndSfxService.PlayHypeSound(type);
-        }
-        catch { }
     }
 
     private void ApplyLocalizationStrings()
