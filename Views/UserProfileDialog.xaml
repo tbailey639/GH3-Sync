@@ -57,6 +57,11 @@
                 <!-- Avatar Circle with Glowing Ring -->
                 <Grid Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
                     <Ellipse Width="64" Height="64" Stroke="{DynamicResource AccentGold}" StrokeThickness="2.5" Fill="#1E1929"/>
+                    <Ellipse x:Name="AvatarPhotoRing" Width="60" Height="60" Visibility="Collapsed">
+                        <Ellipse.Fill>
+                            <ImageBrush x:Name="AvatarPhotoBrush" Stretch="UniformToFill"/>
+                        </Ellipse.Fill>
+                    </Ellipse>
                     <TextBlock x:Name="AvatarEmoji" Text="🎸" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Grid>
 

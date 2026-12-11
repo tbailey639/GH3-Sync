@@ -22,6 +22,10 @@ public class FriendLookupResult
     public List<string> Endpoints { get; set; } = new();
     public DateTime LastSeenUtc { get; set; } = DateTime.MinValue;
     public string Source { get; set; } = ""; // "LAN", "CloudflareD1", "AdminHub", "Direct", "SavedAddress", "Loopback"
+    public string AvatarBase64 { get; set; } = "";
+    public string ShowcaseSong { get; set; } = "";
+    public int SongCount { get; set; } = 0;
+    public string ActivityStatus { get; set; } = "";
     public string? Error { get; set; }
 }
 
@@ -1071,6 +1075,7 @@ public class FriendService
         {
             OnFriendRequestAccepted?.Invoke(friend);
         }
+        _ = SignalingRelay?.BackupEncryptedFriendsToWorkerAsync();
         return friend;
     }
 
@@ -1148,6 +1153,7 @@ public class FriendService
                 AppConfig.Current.Username,
                 myAddress,
                 newFriend.TrustToken);
+            _ = SignalingRelay.BackupEncryptedFriendsToWorkerAsync();
         }
 
         return newFriend;
@@ -1369,6 +1375,7 @@ public class FriendService
             endpoints = RemoveFriendLocalLocked(friendCode, out cleanCode);
         }
         _ = NotifyPeerUnfriendedAsync(cleanCode, endpoints);
+        _ = SignalingRelay?.BackupEncryptedFriendsToWorkerAsync();
         OnFriendRemoved?.Invoke(cleanCode);
         return true;
     }
@@ -1383,6 +1390,7 @@ public class FriendService
         }
 
         await NotifyPeerUnfriendedAsync(cleanCode, endpoints, customClient);
+        _ = SignalingRelay?.BackupEncryptedFriendsToWorkerAsync();
         OnFriendRemoved?.Invoke(cleanCode);
         return true;
     }

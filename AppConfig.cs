@@ -42,6 +42,8 @@ public class FriendEntry
         }
     }
     public string ShowcaseSong { get; set; } = "";
+    public string AvatarBase64 { get; set; } = "";
+    public int SongCount { get; set; } = 0;
     public int PingMs { get; set; } = -1;
     public bool IsLobbyReady { get; set; } = false;
     public DateTime AddedAt { get; set; } = DateTime.UtcNow;
@@ -92,6 +94,16 @@ public class SongRequestItem
     public string Requester { get; set; } = "Viewer";
     public string Query { get; set; } = "";
     public string MatchedSongId { get; set; } = "";
+    public DateTime RequestedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class OfflineQueuedSong
+{
+    public string FriendCode { get; set; } = "";
+    public string FriendUsername { get; set; } = "";
+    public string SongId { get; set; } = "";
+    public string SongTitle { get; set; } = "";
+    public string Artist { get; set; } = "";
     public DateTime RequestedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
@@ -209,6 +221,13 @@ public class AppConfigData
     public Dictionary<string, long> UnfriendedTimestampsUtc { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool HasClaimedStageName { get; set; } = false;
     public string AccountSecretProtected { get; set; } = "";
+    public string BackupCodesProtected { get; set; } = "";
+    public string SecurityQuestion1 { get; set; } = "";
+    public string SecurityQuestion2 { get; set; } = "";
+    public string SecurityAnswer1Protected { get; set; } = "";
+    public string SecurityAnswer2Protected { get; set; } = "";
+    public string AvatarBase64 { get; set; } = "";
+    public List<OfflineQueuedSong> QueuedSongDownloads { get; set; } = new();
 }
 
 public static class AppConfig
@@ -274,18 +293,15 @@ public static class AppConfig
                         Current.FriendRequests ??= new();
                         Current.Usage ??= new FeatureUsageStats();
                         Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
+                        Current.QueuedSongDownloads ??= new();
                         bool migratedRelay = false;
                         if (string.IsNullOrWhiteSpace(Current.WorkerRelayUrl))
                         {
                             Current.WorkerRelayUrl = AppConfigData.DefaultWorkerRelayUrl;
                             migratedRelay = true;
                         }
-                        if (!Current.HasClaimedStageName &&
-                            !string.IsNullOrWhiteSpace(Current.Username) &&
-                            !Current.Username.StartsWith("Player_", StringComparison.OrdinalIgnoreCase))
-                        {
-                            Current.HasClaimedStageName = true;
-                        }
+                        // Only treat account signup as completed when a Password (AccountSecretProtected) is saved
+                        Current.HasClaimedStageName = !string.IsNullOrWhiteSpace(Current.AccountSecretProtected);
                         EnsureSeedCreatedSongs();
                         if (migratedRelay) Save();
                         return;
@@ -725,5 +741,30 @@ public static class AppConfig
     {
         var raw = Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToUpperInvariant();
         return $"GH3-{raw.Substring(0, 4)}-{raw.Substring(4, 4)}";
+    }
+
+    public static void SignOutCurrentAccount()
+    {
+        lock (_lock)
+        {
+            Current.HasClaimedStageName = false;
+            Current.AccountSecretProtected = "";
+            Current.BackupCodesProtected = "";
+            Current.SecurityQuestion1 = "";
+            Current.SecurityQuestion2 = "";
+            Current.SecurityAnswer1Protected = "";
+            Current.SecurityAnswer2Protected = "";
+            Current.AvatarBase64 = "";
+            Current.ShowcaseSongId = "";
+            Current.ShowcaseSongTitle = "";
+            Current.Username = "Guest_" + Random.Shared.Next(1000, 9999);
+            Current.FriendCode = GenerateFriendCode();
+            Current.Friends?.Clear();
+            Current.FriendRequests?.Clear();
+            Current.LobbySetlistIds?.Clear();
+            Current.QueuedSongDownloads?.Clear();
+            Current.PinnedPeerFingerprints?.Clear();
+            Save();
+        }
     }
 }

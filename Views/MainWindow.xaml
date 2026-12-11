@@ -173,27 +173,89 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
+            <!-- Drifting Ambient Concert Stage Spotlights Across Full App Canvas -->
+            <Canvas x:Name="StageSpotlightOverlay" Grid.ColumnSpan="2" Panel.ZIndex="0" IsHitTestVisible="False" Opacity="0.95" ClipToBounds="True">
+                <Ellipse x:Name="StageSpot1" Width="760" Height="760" Canvas.Left="20" Canvas.Top="-200">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#A8F97316" Offset="0"/>
+                            <GradientStop Color="#4CF97316" Offset="0.45"/>
+                            <GradientStop Color="#00F97316" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+                <Ellipse x:Name="StageSpot2" Width="780" Height="780" Canvas.Left="540" Canvas.Top="140">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#9A3B82F6" Offset="0"/>
+                            <GradientStop Color="#443B82F6" Offset="0.45"/>
+                            <GradientStop Color="#003B82F6" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+                <Ellipse x:Name="StageSpot3" Width="640" Height="640" Canvas.Left="320" Canvas.Top="-130">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#82EAB308" Offset="0"/>
+                            <GradientStop Color="#36F59E0B" Offset="0.45"/>
+                            <GradientStop Color="#00F59E0B" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+                <Ellipse x:Name="StageSpot4" Width="620" Height="620" Canvas.Left="-80" Canvas.Top="280">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#7E22C55E" Offset="0"/>
+                            <GradientStop Color="#3422C55E" Offset="0.45"/>
+                            <GradientStop Color="#0022C55E" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+                <Ellipse x:Name="StageSpot5" Width="680" Height="680" Canvas.Left="760" Canvas.Top="-140">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#80E11D48" Offset="0"/>
+                            <GradientStop Color="#34E11D48" Offset="0.45"/>
+                            <GradientStop Color="#00E11D48" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+            </Canvas>
+            <!-- Rising Concert Stage Embers & Floating 5-Fret Sparks -->
+            <Canvas x:Name="StageEmbersCanvas" Grid.ColumnSpan="2" Panel.ZIndex="0" IsHitTestVisible="False" Opacity="0.78" ClipToBounds="True"/>
+
             <!-- SIDEBAR -->
-            <Border Grid.Column="0" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0">
+            <Border Grid.Column="0" Panel.ZIndex="1" Background="{DynamicResource BgSidebar}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0">
                 <DockPanel>
                     <Border DockPanel.Dock="Bottom" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            CornerRadius="10" Margin="10" Padding="12">
+                            CornerRadius="10" Margin="10" Padding="12" Cursor="Hand" MouseLeftButtonUp="SidebarProfileCard_Click"
+                            ToolTip="Click to open Account, Profile Photo &amp; Security Settings">
                         <Grid>
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
+                            <Grid Grid.Column="0" Width="34" Height="34" Margin="0,0,9,0" VerticalAlignment="Center">
+                                <Ellipse Stroke="{DynamicResource AccentFlame}" StrokeThickness="1.5" Fill="#1E2538"/>
+                                <Ellipse x:Name="SidebarAvatarEllipse" Width="31" Height="31" Visibility="Collapsed">
+                                    <Ellipse.Fill>
+                                        <ImageBrush x:Name="SidebarAvatarBrush" Stretch="UniformToFill"/>
+                                    </Ellipse.Fill>
+                                </Ellipse>
+                                <TextBlock x:Name="SidebarAvatarFallback" Text="🎸" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock x:Name="SidebarProfileName" Text="Player" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock x:Name="SidebarFriendCode" Text="GH3-XXXX-XXXX" FontSize="11.5" Foreground="{DynamicResource AccentFlameText}" FontFamily="Consolas" Margin="0,2,0,4"/>
-                                <TextBlock x:Name="SidebarLobbySummary" Text="Lobby Auto-Sync: 0 / 10" FontSize="11" Foreground="{DynamicResource TextMuted}"/>
-                                <TextBlock x:Name="SidebarP2pModeText" Text="P2P Sharing: Online" FontSize="10.5" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="SidebarFriendCode" Text="GH3-XXXX-XXXX" FontSize="11" Foreground="{DynamicResource AccentFlameText}" FontFamily="Consolas" Margin="0,1,0,3"/>
+                                <TextBlock x:Name="SidebarLobbySummary" Text="Lobby Auto-Sync: 0 / 10" FontSize="10.5" Foreground="{DynamicResource TextMuted}"/>
+                                <TextBlock x:Name="SidebarP2pModeText" Text="P2P Sharing: Online" FontSize="10.5" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,1,0,0"/>
                             </StackPanel>
                             <!-- Iconic GH3 Streak Multiplier Ring -->
-                            <Border x:Name="SidebarMultiplierRing" Grid.Column="1" Width="40" Height="40" CornerRadius="20"
+                            <Border x:Name="SidebarMultiplierRing" Grid.Column="2" Width="36" Height="36" CornerRadius="18"
                                     Background="#182235" BorderBrush="#38BDF8" BorderThickness="2" VerticalAlignment="Center" Margin="6,0,0,0"
                                     ToolTip="GH3 Streak Multiplier — climbs as you install customs, ready BetterGH3 &amp; go online!">
-                                <TextBlock x:Name="SidebarMultiplierText" Text="4x" FontSize="13" FontWeight="Black" Foreground="#7DD3FC"
+                                <TextBlock x:Name="SidebarMultiplierText" Text="4x" FontSize="12" FontWeight="Black" Foreground="#7DD3FC"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
@@ -242,6 +304,12 @@
                             </RadioButton>
 
                             <TextBlock Text="SYSTEM" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSectionHeader}" Margin="18,14,0,6"/>
+                            <RadioButton x:Name="NavAccount" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="9" Height="9" Fill="#38BDF8" Stroke="#E0F2FE" StrokeThickness="1" Margin="0,0,9,0"/>
+                                    <TextBlock Text="Account &amp; Profile"/>
+                                </StackPanel>
+                            </RadioButton>
                             <RadioButton x:Name="NavSaves" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#3B82F6" Stroke="#DBEAFE" StrokeThickness="1" Margin="0,0,9,0"/>
@@ -259,40 +327,8 @@
                 </DockPanel>
             </Border>
 
-            <!-- CONTENT PAGES + AMBIENT STAGE SPOTLIGHTS -->
-            <Grid Grid.Column="1" ClipToBounds="True">
-                <!-- Drifting Ambient Concert Stage Spotlights (toggleable via UI Animations setting) -->
-                <Canvas x:Name="StageSpotlightOverlay" IsHitTestVisible="False" Opacity="0.85">
-                    <Ellipse x:Name="StageSpot1" Width="680" Height="680" Canvas.Left="40" Canvas.Top="-180">
-                        <Ellipse.Fill>
-                            <RadialGradientBrush>
-                                <GradientStop Color="#8CF97316" Offset="0"/>
-                                <GradientStop Color="#38F97316" Offset="0.45"/>
-                                <GradientStop Color="#00F97316" Offset="1"/>
-                            </RadialGradientBrush>
-                        </Ellipse.Fill>
-                    </Ellipse>
-                    <Ellipse x:Name="StageSpot2" Width="700" Height="700" Canvas.Left="460" Canvas.Top="180">
-                        <Ellipse.Fill>
-                            <RadialGradientBrush>
-                                <GradientStop Color="#783B82F6" Offset="0"/>
-                                <GradientStop Color="#303B82F6" Offset="0.45"/>
-                                <GradientStop Color="#003B82F6" Offset="1"/>
-                            </RadialGradientBrush>
-                        </Ellipse.Fill>
-                    </Ellipse>
-                    <Ellipse x:Name="StageSpot3" Width="560" Height="560" Canvas.Left="300" Canvas.Top="-120">
-                        <Ellipse.Fill>
-                            <RadialGradientBrush>
-                                <GradientStop Color="#5CEAB308" Offset="0"/>
-                                <GradientStop Color="#22F59E0B" Offset="0.45"/>
-                                <GradientStop Color="#00F59E0B" Offset="1"/>
-                            </RadialGradientBrush>
-                        </Ellipse.Fill>
-                    </Ellipse>
-                </Canvas>
-                <!-- Rising "Lou's Inferno" Concert Stage Embers & Floating 5-Fret Sparks -->
-                <Canvas x:Name="StageEmbersCanvas" IsHitTestVisible="False" Opacity="0.72"/>
+            <!-- CONTENT PAGES -->
+            <Grid Grid.Column="1" Panel.ZIndex="1" ClipToBounds="True">
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20">
                     <Grid>
@@ -1066,21 +1102,21 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Claim Stage Name & Recovery Banner (Shown until player claims Stage Name) -->
+                        <!-- Finish Account Setup Banner (Shown until Password & Backup Codes are saved) -->
                         <Border x:Name="ClaimAccountBanner" Visibility="Collapsed" Style="{StaticResource GhCard}"
-                                Background="#131926" BorderBrush="#38BDF8" BorderThickness="1.5" Margin="0,0,0,12" Padding="14">
+                                Background="#C8131926" BorderBrush="#38BDF8" BorderThickness="1.5" Margin="0,0,0,12" Padding="14">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="🎸 Claim Your Stage Name or Recover an Existing Account" FontSize="14.5" FontWeight="Bold" Foreground="#7DD3FC"/>
-                                    <TextBlock Text="Reserve your unique Stage Name in the global directory and get a Recovery Key so you never lose your name or friends if you change PCs."
+                                    <TextBlock Text="🎸 Finish Your Account Setup (Keep Your Existing Friend Code &amp; Name)" FontSize="14.5" FontWeight="Bold" Foreground="#7DD3FC"/>
+                                    <TextBlock Text="Set a Password, save your Backup Codes &amp; Security Questions so you can sign in on any PC and keep your Stage Name and Friends."
                                                FontSize="12" Foreground="#CBD5E1" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                                    <Button Content="✨ Claim Stage Name" Style="{StaticResource FlameButton}" Padding="13,6" Margin="0,0,8,0" Click="OpenAccountClaimBtn_Click"/>
+                                    <Button Content="✨ Finish Account Setup" Style="{StaticResource FlameButton}" Padding="13,6" Margin="0,0,8,0" Click="OpenAccountClaimBtn_Click"/>
                                     <Button Content="🔑 Sign In / Recover" Style="{StaticResource OutlineButton}" Padding="12,6" Click="OpenAccountRecoverBtn_Click"/>
                                 </StackPanel>
                             </Grid>
@@ -1155,7 +1191,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBox x:Name="AddFriendCodeBox" Grid.Column="0" FontFamily="Consolas" FontSize="14" FontWeight="SemiBold"
-                                             ToolTip="Enter Stage Name or Friend Code" TextChanged="AddFriendCodeBox_TextChanged" KeyDown="AddFriendCodeBox_KeyDown"/>
+                                             ToolTip="Start typing a Stage Name or Friend Code to see live indexed results" TextChanged="AddFriendCodeBox_TextChanged" KeyDown="AddFriendCodeBox_KeyDown"/>
                                     <Button x:Name="SearchFriendBtn" Grid.Column="2" Content="🔍 Search" Style="{StaticResource BlueButton}"
                                             Padding="14,7" Click="SearchFriendBtn_Click" ToolTip="Search for player across network"/>
                                     <Button x:Name="SendFriendRequestBtn" Grid.Column="4" Content="➕ Add Friend" Style="{StaticResource OutlineButton}"
@@ -1163,6 +1199,20 @@
                                     <Button x:Name="SendTrustedFriendRequestBtn" Grid.Column="6" Content="⭐ Add Trusted Friend" Style="{StaticResource FlameButton}"
                                             Padding="16,7" Click="SendTrustedFriendRequestBtn_Click" ToolTip="Add as Trusted Friend (Full Song Download &amp; 1-Click Sync)"/>
                                 </Grid>
+
+                                <!-- Live Indexed Search Dropdown Results -->
+                                <Popup x:Name="FriendSearchDropdownPopup" PlacementTarget="{Binding ElementName=AddFriendCodeBox}"
+                                       Placement="Bottom" StaysOpen="False" AllowsTransparency="True" MaxHeight="280">
+                                    <Border Background="#EA0F1422" BorderBrush="#38BDF8" BorderThickness="1.5" CornerRadius="8"
+                                            MinWidth="470" Padding="6" Margin="0,4,0,0">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.7"/>
+                                        </Border.Effect>
+                                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel x:Name="FriendSearchResultsList"/>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Popup>
 
                                 <!-- Live Auto-Detection / Search Status Pill -->
                                 <Border x:Name="AutoDetectStatusPill" Visibility="Collapsed" Margin="0,10,0,0" Padding="12,8" CornerRadius="6"
@@ -2197,6 +2247,173 @@
                                 </StackPanel>
                             </Border>
                         </StackPanel>
+                    </StackPanel>
+
+                    <!-- ==================== PAGE 9: ACCOUNT & PROFILE ==================== -->
+                    <StackPanel x:Name="PageAccount" Visibility="Collapsed">
+                        <views:StageHudProgressControl x:Name="PageAccount_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Account &amp; Profile" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                <TextBlock Text="Manage your Stage Name, profile photo, favorite track, password, backup codes, security questions, and sign-in session."
+                                           FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <Border x:Name="AccountStatusBadgeBorder" Grid.Column="1" VerticalAlignment="Center" CornerRadius="6" Padding="10,4" Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1">
+                                <TextBlock x:Name="AccountStatusBadgeText" Text="Checking Status..." FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC"/>
+                            </Border>
+                        </Grid>
+
+                        <!-- Card 1: Public Profile, Photo, Stage Name & Favorite Song -->
+                        <Border Style="{StaticResource GhCard}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Profile Photo Preview + Buttons -->
+                                <StackPanel Grid.Column="0" HorizontalAlignment="Center" Margin="0,0,22,0">
+                                    <Grid Width="92" Height="92" Margin="0,0,0,10">
+                                        <Ellipse Stroke="{DynamicResource AccentGold}" StrokeThickness="2.5" Fill="#182032"/>
+                                        <Ellipse x:Name="AccountAvatarRing" Width="86" Height="86" Visibility="Collapsed">
+                                            <Ellipse.Fill>
+                                                <ImageBrush x:Name="AccountAvatarBrush" Stretch="UniformToFill"/>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+                                        <TextBlock x:Name="AccountAvatarFallbackEmoji" Text="🎸" FontSize="34" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Button x:Name="AccountUploadAvatarBtn" Content="📷 Upload Photo" Style="{StaticResource BlueButton}" Padding="10,5" Margin="0,0,0,6" Click="AccountUploadAvatarBtn_Click"/>
+                                    <Button x:Name="AccountRemoveAvatarBtn" Content="Remove" Style="{StaticResource OutlineButton}" Padding="10,4" Click="AccountRemoveAvatarBtn_Click"/>
+                                </StackPanel>
+
+                                <!-- Profile Fields -->
+                                <StackPanel Grid.Column="1">
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Stage Name (Username)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                            <DockPanel>
+                                                <Button x:Name="AccountCheckUsernameBtn" DockPanel.Dock="Right" Content="Check" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="6,0,0,0" Click="AccountCheckUsernameBtn_Click"/>
+                                                <TextBox x:Name="AccountUsernameBox"/>
+                                            </DockPanel>
+                                            <TextBlock x:Name="AccountUsernameStatusText" Text="" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Permanent Friend Code" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Content="📋 Copy" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="6,0,0,0" Click="CopyFriendCodeBtn_Click"/>
+                                                <TextBox x:Name="AccountFriendCodeBox" IsReadOnly="True" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock Text="Favorite / Signature Song (Shown to Friends)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,4"/>
+                                    <DockPanel Margin="0,0,0,12">
+                                        <Button x:Name="AccountPreviewShowcaseBtn" DockPanel.Dock="Right" Content="▶ Preview" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="8,0,0,0" Click="PreviewShowcaseBtn_Click"/>
+                                        <ComboBox x:Name="AccountShowcaseCombo" SelectionChanged="AccountShowcaseCombo_SelectionChanged"/>
+                                    </DockPanel>
+
+                                    <DockPanel>
+                                        <Button x:Name="AccountSaveProfileBtn" DockPanel.Dock="Right" Content="💾 Save &amp; Sync Profile to Friends" Style="{StaticResource FlameButton}" Padding="14,7" Click="AccountSaveProfileBtn_Click"/>
+                                        <TextBlock Text="Updates your Stage Name, photo, song catalog, and favorite song across the directory and online friends." FontSize="11.5" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Card 2: Password & Backup Codes -->
+                        <Border Style="{StaticResource GhCard}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="20"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Left: Password -->
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="🔐 Password (Used to Sign In on Any PC)" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8"/>
+                                    <StackPanel x:Name="AccountCurrentPwPanel" Margin="0,0,0,8">
+                                        <TextBlock Text="Current Password" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <PasswordBox x:Name="AccountCurrentPwBox" Padding="8,6" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1"/>
+                                    </StackPanel>
+                                    <TextBlock Text="New Password" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <PasswordBox x:Name="AccountNewPwBox" Margin="0,0,0,8" Padding="8,6" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1"/>
+                                    <TextBlock Text="Confirm Password" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <PasswordBox x:Name="AccountConfirmPwBox" Margin="0,0,0,10" Padding="8,6" Background="{DynamicResource BgInput}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1"/>
+                                    <Button x:Name="AccountSavePasswordBtn" Content="Save / Update Password" Style="{StaticResource BlueButton}" HorizontalAlignment="Left" Padding="14,6" Click="AccountSavePasswordBtn_Click"/>
+                                </StackPanel>
+
+                                <!-- Right: Backup Recovery Codes -->
+                                <StackPanel Grid.Column="2">
+                                    <DockPanel Margin="0,0,0,6">
+                                        <Button x:Name="AccountRegenBackupBtn" DockPanel.Dock="Right" Content="🔄 Regenerate 5 Codes" Style="{StaticResource OutlineButton}" Padding="10,4" Click="AccountRegenBackupBtn_Click"/>
+                                        <TextBlock Text="🛡️ Backup Recovery Codes" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock Text="Save these codes somewhere safe. Any code below can recover your Stage Name, Friend Code, and Friends List if you forget your password."
+                                               FontSize="11.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBox x:Name="AccountBackupCodesBox" Height="108" IsReadOnly="True" FontFamily="Consolas" FontSize="12.5" FontWeight="Bold"
+                                             AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8"
+                                             Foreground="#7DD3FC"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="AccountToggleBackupBtn" Content="👁 Show / Hide" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,8,0" Click="AccountToggleBackupBtn_Click"/>
+                                        <Button x:Name="AccountCopyBackupBtn" Content="📋 Copy All Codes" Style="{StaticResource OutlineButton}" Padding="10,5" Click="AccountCopyBackupBtn_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Card 3: Security Questions -->
+                        <Border Style="{StaticResource GhCard}">
+                            <StackPanel>
+                                <TextBlock Text="❓ Security Questions (Self-Service Recovery)" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
+                                <TextBlock Text="Optional extra fallback in case you forget both your password and backup codes. Answers are stored hashed and case-insensitive."
+                                           FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Security Question 1" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="AccountSecQ1Box" ToolTip="e.g. What was your first Guitar Hero game?" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Answer 1" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="AccountSecA1Box"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Security Question 2 (Optional)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="AccountSecQ2Box" ToolTip="e.g. What was the name of your first pet?" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Answer 2" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="AccountSecA2Box"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Button x:Name="AccountSaveQuestionsBtn" Content="Save Security Questions" Style="{StaticResource GreenButton}" HorizontalAlignment="Left" Margin="0,12,0,0" Padding="14,6" Click="AccountSaveQuestionsBtn_Click"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 4: Sign In / Recover / Sign Out -->
+                        <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource BorderSubtle}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="AccountOpenSignInBtn" Content="🔑 Sign In / Recover Account" Style="{StaticResource BlueButton}" Padding="13,7" Margin="0,0,10,0" Click="OpenAccountRecoverBtn_Click"/>
+                                    <Button x:Name="AccountSignOutBtn" Content="🚪 Sign Out" Style="{StaticResource DangerButton}" Padding="14,7" Click="AccountSignOutBtn_Click"/>
+                                </StackPanel>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                    <TextBlock Text="Session &amp; Account Switching" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                    <TextBlock Text="Sign in to restore an existing account with your Password, Backup Code, Security Questions, or Reset Code — or sign out safely without removing your local GH3 songs."
+                                               FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
                     </StackPanel>
 
                     </Grid>

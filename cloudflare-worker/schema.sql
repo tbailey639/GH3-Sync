@@ -1,4 +1,4 @@
--- GH3-Sync Permanent Friend Directory, Requests, Bilateral Friendships & Offline Unfriend Queue
+-- GH3-Sync Permanent Friend Directory, Accounts, Avatars, Offline Catalogs & Bilateral Friendships
 
 CREATE TABLE IF NOT EXISTS users (
     friend_code TEXT PRIMARY KEY,
@@ -13,6 +13,15 @@ CREATE TABLE IF NOT EXISTS users (
     app_version TEXT DEFAULT '1.0.0',
     recovery_salt TEXT DEFAULT '',
     recovery_hash TEXT DEFAULT '',
+    backup_code_hash TEXT DEFAULT '[]',
+    sec_q1 TEXT DEFAULT '',
+    sec_a1_hash TEXT DEFAULT '',
+    sec_q2 TEXT DEFAULT '',
+    sec_a2_hash TEXT DEFAULT '',
+    avatar_b64 TEXT DEFAULT '',
+    catalog_json TEXT DEFAULT '[]',
+    reset_code_hash TEXT DEFAULT '',
+    reset_expires_at INTEGER DEFAULT 0,
     encrypted_friends_json TEXT DEFAULT '',
     last_seen_utc INTEGER NOT NULL,
     updated_at INTEGER NOT NULL

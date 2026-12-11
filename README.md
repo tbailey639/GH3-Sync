@@ -1,20 +1,21 @@
 # GH3-Sync
 
-A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets players sync custom songs peer-to-peer, manage friends, create new playable charts, convert Clone Hero tracks, and protect career save files.
+A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets players sync custom songs peer-to-peer, manage accounts and friends, create new playable charts, convert Clone Hero tracks, and protect career save files.
 
 ---
 
 ## Core Features
 
-### Peer-to-Peer Song Library Sync
+### Peer-to-Peer Song Library Sync & Offline Queue
 - **Side-by-Side Comparison**: Connect with a friend to compare installed Guitar Hero III custom songs and see what is missing on either side.
 - **Direct & Relayed Transfers**: Transfers songs directly over your local network or UPnP/NAT traversal when available, falling back automatically to an encrypted WebSocket relay when peers are behind strict NATs.
+- **Offline Friend Catalogs**: Browse a friend's synced song list even while they are offline and queue missing tracks to download automatically as soon as they launch GH3-Sync or keep it running in the system tray.
 - **Library Management**: Scan `DATA\SONGS`, inspect `.sgh` setlists, remove duplicate or unwanted custom tracks, and launch batch actions directly from your song list.
 
-### Stage Names, Friends & Offline Requests
-- **Claimed Stage Names**: Reserve a unique Stage Name with a generated Recovery Key and optional passphrase so you can restore your identity and encrypted friends list on any PC.
-- **Offline Friend Search & Requests**: Look up friends by Stage Name or Friend Code even when they are offline, and deliver pending requests as soon as they open the app.
-- **Cryptographic Friend Verification**: Peer connections verify mutual friendship and public-key signatures before sharing setlists or files.
+### Account, Profiles, Friends & Recovery
+- **Account & Profile Tab**: Upload a compressed profile photo, edit your Stage Name, pick your Favorite Song, manage your password, view or regenerate backup recovery codes, configure security questions, and sign out or switch accounts safely without touching local GH3 songs.
+- **Live Friend Search & Offline Requests**: Search players in real time as you type with avatars, online/offline status, and song counts, and send friend requests even while they are offline.
+- **Multi-Method Account Recovery**: Restore your Stage Name, Friend Code, avatar, favorite song, and Friends List on any new PC using your Password, Backup Codes (`ROCK-...`), Security Questions, or an Owner Reset Code (`RST-...`).
 
 ### Onogami Song Creator
 - **Audio to Playable GH3 Song**: Turn an MP3, OGG, WAV, or FLAC file into a ready-to-play Guitar Hero III custom song installed directly into your game directory.
@@ -34,9 +35,9 @@ A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets play
 ## Installation
 
 1. Download **`GH3-Sync-Setup.exe`** from the [Latest Release](https://github.com/tbailey639/GH3-Sync/releases/latest).
-2. *(Optional, removes Windows publisher prompt on first run)* Download `MadScientist.cer` and run `Install-Certificate.bat` as Administrator to trust the `Mad Scientist` code-signing certificate in your local Trusted Root & Trusted Publishers store.
+2. *(Optional, shows verified publisher locally)* Download `MadScientist.cer` and run `Install-Certificate.bat` as Administrator to trust the `Mad Scientist` code-signing certificate in your local Trusted Root & Trusted Publishers store.
 3. Run **`GH3-Sync-Setup.exe`** and launch **GH3-Sync**.
-4. Choose your **Stage Name**, click **Claim & Protect Name** if you want a Recovery Key, and point the app to your **Guitar Hero III** installation folder if it was not detected automatically.
+4. Finish your **Account Setup** (keep your Stage Name & Friend Code, set your Password, save your Backup Codes, and optionally add Security Questions), and point the app to your **Guitar Hero III** installation folder if needed.
 
 ---
 
@@ -44,7 +45,7 @@ A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets play
 
 Requirements on Windows x64:
 - **.NET 10 SDK** (`net10.0-windows`)
-- **Inno Setup 6** (`ISCC.exe`) for building `GH3-Sync-Setup.exe`
+- **Inno Setup 6 / 7** (`ISCC.exe`) for building `GH3-Sync-Setup.exe`
 
 ```powershell
 dotnet publish GH3-Sync.csproj -c Release -r win-x64 --self-contained true
@@ -58,7 +59,7 @@ bin\Release\net10.0-windows\win-x64\publish\GH3-Sync.exe --self-test
 
 - Created by **Mad Scientist**
 - Charting and conversion workflow powered by **Onogami**, **Onyx** (`onyxite-customs`), **Demucs**, **Basic Pitch**, and **FFmpeg**
-- Relay and directory signaling backed by **Cloudflare Workers & D1**
+- Relay, presence, and account directory backed by **Cloudflare Workers, Durable Objects & D1**
 
 ---
 

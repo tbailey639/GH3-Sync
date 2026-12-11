@@ -17,6 +17,8 @@ using System.Threading.Tasks;
 namespace GH3_Sync;
 
 public record RelayHttpResponse(bool Ok, int StatusCode, byte[] Body, Dictionary<string, string> Headers, string? Error = null);
+public record OfflineCatalogSong(string SongId, string Title, string Artist, double Bpm);
+public record AccountSecurityQuestionsInfo(bool Found, string FriendCode, string Username, bool HasPassword, bool HasBackupCodes, bool HasSecurityQuestions, string SecQ1, string SecQ2);
 
 /// <summary>
 /// Dual-Mode P2P Signaling, Persistent Directory & Built-In CGNAT Relay Client:
@@ -105,8 +107,12 @@ public class SignalingRelayService
 
     public static Func<string>? ActivityStatusProvider { get; set; }
     public static Func<List<string>>? BestEndpointsProvider { get; set; }
+    public static Func<List<object>>? LocalCatalogProvider { get; set; }
     public static SecurityService? SecurityServiceInstance { get; set; }
     public static int LocalServerPort { get; set; } = 7373;
+    private DateTime _lastD1RegisterUtc = DateTime.MinValue;
+    private string _lastD1SnapshotKey = "";
+    private bool _catalogUploadedToD1 = false;
 
     /// <summary>
     /// Optional runtime override (primarily used by integration self-tests or custom deployments).
@@ -127,6 +133,8 @@ public class SignalingRelayService
     public event Action<string, string, string>? OnPeerPlayInvite; // (senderCode, senderUsername, senderAddress)
     public event Action<string, string, string>? OnPeerLobbyJoin;  // (senderCode, senderUsername, senderAddress)
     public event Action<string>? OnPeerUnfriended;               // (senderCode)
+    public event Action<string, string, string, string, int>? OnPeerProfileUpdated; // (code, username, showcase, avatarB64, songCount)
+    public event Action<string, string>? OnQueuedSongSyncNotify;  // (requesterCode, requesterName)
 
     public SignalingRelayService(FriendService friends, SyncLogger? logger = null)
     {
@@ -268,7 +276,10 @@ public class SignalingRelayService
         return list.Take(8).ToList();
     }
 
-    public async Task<bool> PublishHeartbeatAsync(string friendCode, string username, string address, IEnumerable<string>? endpointsOverride = null)
+    public Task<bool> PublishHeartbeatAsync(string friendCode, string username, string address, IEnumerable<string>? endpointsOverride = null)
+        => PublishHeartbeatAsync(friendCode, username, address, endpointsOverride, forceWrite: false);
+
+    public async Task<bool> PublishHeartbeatAsync(string friendCode, string username, string address, IEnumerable<string>? endpointsOverride, bool forceWrite)
     {
         var topicKey = CleanTopicCode(friendCode);
         if (string.IsNullOrWhiteSpace(topicKey)) return false;
@@ -278,29 +289,53 @@ public class SignalingRelayService
         var primaryAddr = cleanEndpoints.FirstOrDefault() ?? "";
         var activity = ActivityStatusProvider?.Invoke() ?? "Online";
         var showcase = AppConfig.Current.ShowcaseSongTitle ?? "";
-        var songCount = AppConfig.Current.CreatedSongDirectories?.Count ?? 0;
+        var avatar = AppConfig.Current.AvatarBase64 ?? "";
+        var catalog = LocalCatalogProvider?.Invoke();
+        int songCount = catalog?.Count ?? (AppConfig.Current.CreatedSongDirectories?.Count ?? 0);
+        string snapKey = $"{username}|{showcase}|{songCount}|{avatar.Length}|{string.Join(",", cleanEndpoints)}";
+
+        // Keep live online status on Durable Object WebSocket without hitting D1 unless >280s or profile/catalog changed
+        bool profileChanged = forceWrite || snapKey != _lastD1SnapshotKey || (!_catalogUploadedToD1 && catalog != null && catalog.Count > 0);
+        if (IsWorkerWebSocketConnected && _activeWs?.State == WebSocketState.Open && !profileChanged && (DateTime.UtcNow - _lastD1RegisterUtc).TotalSeconds < 280)
+        {
+            await SendWsPresencePingAsync(activity, showcase);
+            return true;
+        }
 
         bool workerOk = false;
         if (IsWorkerConfigured())
         {
             try
             {
-                var bodyJson = JsonSerializer.Serialize(new
+                var payloadDict = new Dictionary<string, object?>
                 {
-                    friendCode = normCode,
-                    username = username ?? "Player",
-                    pubkeySpki = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
-                    endpoints = cleanEndpoints,
-                    activityStatus = activity,
-                    songCount,
-                    showcaseSong = showcase,
-                    appVersion = UpdateService.CurrentAppVersion
-                });
+                    ["friendCode"] = normCode,
+                    ["username"] = username ?? "Player",
+                    ["pubkeySpki"] = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
+                    ["endpoints"] = cleanEndpoints,
+                    ["activityStatus"] = activity,
+                    ["songCount"] = songCount,
+                    ["showcaseSong"] = showcase,
+                    ["appVersion"] = UpdateService.CurrentAppVersion,
+                    ["forceWrite"] = forceWrite
+                };
+                if (!string.IsNullOrEmpty(avatar) || forceWrite)
+                    payloadDict["avatarB64"] = avatar;
+                if (catalog != null && (forceWrite || !_catalogUploadedToD1 || profileChanged))
+                    payloadDict["catalog"] = catalog;
+
+                var bodyJson = JsonSerializer.Serialize(payloadDict);
                 using var req = BuildSignedWorkerPost("/api/register", bodyJson, normCode);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5.0));
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6.0));
                 using var resp = await _http.SendAsync(req, cts.Token);
                 workerOk = resp.IsSuccessStatusCode;
-                if (!workerOk && (int)resp.StatusCode == 409)
+                if (workerOk)
+                {
+                    _lastD1RegisterUtc = DateTime.UtcNow;
+                    _lastD1SnapshotKey = snapKey;
+                    if (catalog != null && catalog.Count > 0) _catalogUploadedToD1 = true;
+                }
+                else if ((int)resp.StatusCode == 409)
                 {
                     _logger?.LogWarn($"[WORKER] Stage Name '{username}' is already claimed by another peer.");
                 }
@@ -457,6 +492,10 @@ public class SignalingRelayService
                     var fc = m.TryGetProperty("friendCode", out var fcp) ? fcp.GetString() ?? "" : "";
                     var un = m.TryGetProperty("username", out var unp) ? unp.GetString() ?? "" : "";
                     var isOn = m.TryGetProperty("isOnline", out var op) && op.GetBoolean();
+                    var act = m.TryGetProperty("activityStatus", out var acp) ? acp.GetString() ?? (isOn ? "Online" : "Offline") : (isOn ? "Online" : "Offline");
+                    var sc = m.TryGetProperty("showcaseSong", out var shp) ? shp.GetString() ?? "" : "";
+                    var av = m.TryGetProperty("avatarB64", out var avp) ? avp.GetString() ?? "" : "";
+                    var scnt = m.TryGetProperty("songCount", out var scp) && scp.TryGetInt32(out var sVal) ? sVal : 0;
                     var ts = m.TryGetProperty("lastSeenUtc", out var tsp) && tsp.TryGetInt64(out var tVal) ? tVal : 0;
 
                     if (!string.IsNullOrWhiteSpace(fc))
@@ -469,6 +508,10 @@ public class SignalingRelayService
                             Address = addr,
                             Endpoints = eps,
                             IsOnline = isOn,
+                            ActivityStatus = act,
+                            ShowcaseSong = sc,
+                            AvatarBase64 = av,
+                            SongCount = scnt,
                             LastSeenUtc = ts > 0 ? DateTimeOffset.FromUnixTimeSeconds(ts).UtcDateTime : DateTime.MinValue,
                             Source = "CloudflareD1"
                         });
@@ -582,6 +625,8 @@ public class SignalingRelayService
                         var addr = root.TryGetProperty("address", out var ap) ? ap.GetString() ?? "" : "";
                         var act = root.TryGetProperty("activityStatus", out var acp) ? acp.GetString() ?? "Online" : "Online";
                         var sc = root.TryGetProperty("showcaseSong", out var shp) ? shp.GetString() ?? "" : "";
+                        var av = root.TryGetProperty("avatarB64", out var avp) ? avp.GetString() ?? "" : "";
+                        var scnt = root.TryGetProperty("songCount", out var scp) && scp.TryGetInt32(out var sv) ? sv : 0;
                         var isOn = root.TryGetProperty("isOnline", out var op) && op.GetBoolean();
                         long ts = root.TryGetProperty("lastSeenUtc", out var tsp) && tsp.TryGetInt64(out var tVal) ? tVal : 0;
 
@@ -594,7 +639,7 @@ public class SignalingRelayService
                         if (!string.IsNullOrWhiteSpace(addr) && !eps.Contains(addr, StringComparer.OrdinalIgnoreCase))
                             eps.Insert(0, addr);
 
-                        UpdateFriendFromResolvedTelemetry(normCode, addr, eps, act, sc, ts, isOn);
+                        UpdateFriendFromResolvedTelemetry(normCode, addr, eps, act, sc, ts, isOn, un, av, scnt);
                         return (true, un, addr, normCode, eps, isOn);
                     }
                 }
@@ -622,7 +667,8 @@ public class SignalingRelayService
     }
 
     private void UpdateFriendFromResolvedTelemetry(
-        string peerCode, string peerAddr, List<string> endpoints, string peerActivity, string peerShowcase, long lastSeenUnix, bool isOnline)
+        string peerCode, string peerAddr, List<string> endpoints, string peerActivity, string peerShowcase, long lastSeenUnix, bool isOnline,
+        string? peerUsername = null, string? peerAvatar = null, int? peerSongCount = null)
     {
         var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(peerCode, StringComparison.OrdinalIgnoreCase));
         if (existingFriend != null)
@@ -637,10 +683,16 @@ public class SignalingRelayService
                 existingFriend.LastAddress = peerAddr;
             if (endpoints.Count > 0)
                 existingFriend.Endpoints = endpoints;
-            if (!string.IsNullOrWhiteSpace(peerShowcase))
+            if (peerShowcase != null)
                 existingFriend.ShowcaseSong = peerShowcase;
+            if (!string.IsNullOrWhiteSpace(peerUsername))
+                existingFriend.Username = peerUsername.Trim();
+            if (peerAvatar != null && peerAvatar.Length > 0)
+                existingFriend.AvatarBase64 = peerAvatar;
+            if (peerSongCount.HasValue && peerSongCount.Value >= 0)
+                existingFriend.SongCount = peerSongCount.Value;
         }
-        OnPeerActivityUpdated?.Invoke(peerCode, isOnline ? peerActivity : "Offline", peerShowcase);
+        OnPeerActivityUpdated?.Invoke(peerCode, isOnline ? peerActivity : "Offline", peerShowcase ?? "");
     }
 
     private async Task<(bool Found, string Username, string Address, string NormalizedCode, List<string> Endpoints, bool IsOnline)> QueryPeerFromNtfyAsync(string normCode, string topicKey, string since)
@@ -1359,6 +1411,29 @@ public class SignalingRelayService
         catch { }
     }
 
+    public async Task SendWsPresencePingAsync(string activityStatus, string showcaseSong)
+    {
+        var ws = _activeWs;
+        if (ws == null || ws.State != WebSocketState.Open) return;
+        try
+        {
+            var json = JsonSerializer.Serialize(new
+            {
+                kind = "ping",
+                activityStatus = string.IsNullOrWhiteSpace(activityStatus) ? "Online" : activityStatus,
+                showcaseSong = showcaseSong ?? ""
+            });
+            await _wsSendLock.WaitAsync();
+            try
+            {
+                if (ws.State == WebSocketState.Open)
+                    await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None);
+            }
+            finally { _wsSendLock.Release(); }
+        }
+        catch { }
+    }
+
     private bool WasUnfriendedSince(string senderCode, long msgTimestamp)
     {
         if (string.IsNullOrWhiteSpace(senderCode) || AppConfig.Current.UnfriendedTimestampsUtc == null) return false;
@@ -1466,6 +1541,27 @@ public class SignalingRelayService
             {
                 OnPeerLobbyJoin?.Invoke(sCode, sName, sAddr);
             }
+            else if (type == "PROFILE_UPDATED" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                var scNorm = NormalizeCode(sCode);
+                string newShow = mr.TryGetProperty("showcaseSong", out var shp) ? shp.GetString() ?? "" : "";
+                string newAv = mr.TryGetProperty("avatarB64", out var avp) ? avp.GetString() ?? "" : "";
+                int newCnt = mr.TryGetProperty("songCount", out var scp) && scp.TryGetInt32(out var scVal) ? scVal : -1;
+                var friend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(scNorm, StringComparison.OrdinalIgnoreCase));
+                if (friend != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(sName)) friend.Username = sName.Trim();
+                    friend.ShowcaseSong = newShow;
+                    if (!string.IsNullOrEmpty(newAv)) friend.AvatarBase64 = newAv;
+                    if (newCnt >= 0) friend.SongCount = newCnt;
+                    AppConfig.Save();
+                }
+                OnPeerProfileUpdated?.Invoke(scNorm, sName, newShow, newAv, newCnt);
+            }
+            else if (type == "SONG_QUEUE_REQUEST" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
+            {
+                OnQueuedSongSyncNotify?.Invoke(NormalizeCode(sCode), sName);
+            }
         }
         catch { }
     }
@@ -1483,18 +1579,19 @@ public class SignalingRelayService
                 var myBestAddress = FriendService.BestAddressProvider?.Invoke() ?? "";
                 var myEndpoints = BestEndpointsProvider?.Invoke();
 
-                // 1. Publish our live heartbeat + multi-path endpoints
+                // 1. Publish live heartbeat (DO WebSocket ping when connected; full D1 register every ~5 min or on change)
                 if (!string.IsNullOrWhiteSpace(myCleanTopic))
                 {
-                    await PublishHeartbeatAsync(myCode, AppConfig.Current.Username, myBestAddress, myEndpoints);
+                    await PublishHeartbeatAsync(myCode, AppConfig.Current.Username, myBestAddress, myEndpoints, forceWrite: cycleIndex == 1);
                 }
 
-                // 2. Poll Worker inbox OR legacy ntfy signaling channels
+                // 2. Poll Worker inbox only on startup / every 4th cycle (~100s) when WebSocket is connected (WS already pushes real-time), or every cycle if offline/legacy
                 if (!string.IsNullOrWhiteSpace(myCleanTopic))
                 {
                     if (IsWorkerConfigured())
                     {
-                        await PollWorkerInboxAsync(ct);
+                        if (!IsWorkerWebSocketConnected || cycleIndex == 1 || cycleIndex % 4 == 0)
+                            await PollWorkerInboxAsync(ct);
                     }
                     else
                     {
@@ -1551,7 +1648,7 @@ public class SignalingRelayService
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(16.0), ct);
+                await Task.Delay(TimeSpan.FromSeconds(25.0), ct);
             }
             catch (OperationCanceledException)
             {
@@ -1618,14 +1715,26 @@ public class SignalingRelayService
         catch { }
     }
 
-    // ==================== LIGHTWEIGHT STAGE NAME CLAIM & ACCOUNT RECOVERY ====================
-    public static string GenerateRecoveryKey()
+    // ==================== ACCOUNT SETUP, PASSWORDS, BACKUP CODES, SECURITY QUESTIONS, AVATARS & OFFLINE CATALOG ====================
+    public static string GenerateRecoveryKey() => GenerateBackupCodes(1)[0];
+
+    public static List<string> GenerateBackupCodes(int count = 5)
     {
         const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var list = new List<string>(count);
         Span<char> buf = stackalloc char[12];
-        for (int i = 0; i < 12; i++)
-            buf[i] = chars[RandomNumberGenerator.GetInt32(chars.Length)];
-        return $"ROCK-{new string(buf[..4])}-{new string(buf[4..8])}-{new string(buf[8..12])}";
+        for (int n = 0; n < count; n++)
+        {
+            for (int i = 0; i < 12; i++)
+                buf[i] = chars[RandomNumberGenerator.GetInt32(chars.Length)];
+            list.Add($"ROCK-{new string(buf[..4])}-{new string(buf[4..8])}-{new string(buf[8..12])}");
+        }
+        return list;
+    }
+
+    public static string NormalizeAnswer(string? answer)
+    {
+        return System.Text.RegularExpressions.Regex.Replace((answer ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
     }
 
     public static string ComputeAccountVerifierHex(string secret)
@@ -1634,19 +1743,153 @@ public class SignalingRelayService
         return Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
     }
 
-    public static string BuildEncryptedFriendsSnapshot(string secret)
+    public static string CompressAvatarImageFileToBase64(string filePath)
     {
-        var cleanSecret = (secret ?? "").Trim();
-        if (string.IsNullOrEmpty(cleanSecret)) return "";
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return "";
+        using var src = System.Drawing.Image.FromFile(filePath);
+        int side = Math.Min(src.Width, src.Height);
+        int sx = Math.Max(0, (src.Width - side) / 2);
+        int sy = Math.Max(0, (src.Height - side) / 2);
+
+        const int targetSize = 96;
+        using var dst = new System.Drawing.Bitmap(targetSize, targetSize);
+        using (var g = System.Drawing.Graphics.FromImage(dst))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.Clear(System.Drawing.Color.FromArgb(14, 16, 23));
+            g.DrawImage(src, new System.Drawing.Rectangle(0, 0, targetSize, targetSize), new System.Drawing.Rectangle(sx, sy, side, side), System.Drawing.GraphicsUnit.Pixel);
+        }
+
+        var jpegCodec = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+        if (jpegCodec == null)
+        {
+            using var fallbackMs = new MemoryStream();
+            dst.Save(fallbackMs, System.Drawing.Imaging.ImageFormat.Png);
+            return Convert.ToBase64String(fallbackMs.ToArray());
+        }
+
+        foreach (long q in new[] { 78L, 60L, 42L })
+        {
+            using var ms = new MemoryStream();
+            using var ep = new System.Drawing.Imaging.EncoderParameters(1);
+            ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, q);
+            dst.Save(ms, jpegCodec, ep);
+            var b64 = Convert.ToBase64String(ms.ToArray());
+            if (b64.Length <= 28000 || q == 42L)
+                return b64;
+        }
+        return "";
+    }
+
+    public static System.Windows.Media.ImageSource? DecodeAvatarBase64(string? b64)
+    {
+        if (string.IsNullOrWhiteSpace(b64)) return null;
+        try
+        {
+            var bytes = Convert.FromBase64String(b64.Trim());
+            using var ms = new MemoryStream(bytes);
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    public static string BuildEncryptedFriendsSnapshot(string password, IEnumerable<string>? backupCodes = null, string? normAnswerPair = null)
+    {
+        var cleanPw = (password ?? "").Trim();
+        var backups = (backupCodes ?? Enumerable.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToList();
+        if (string.IsNullOrEmpty(cleanPw) && backups.Count == 0 && string.IsNullOrWhiteSpace(normAnswerPair))
+            return "";
         try
         {
             var minimal = (AppConfig.Current.Friends ?? new List<FriendEntry>())
-                .Select(f => new { f.FriendCode, f.Username, f.LastAddress, f.IsTrusted, f.AddedAt })
+                .Select(f => new { f.FriendCode, f.Username, f.LastAddress, f.IsTrusted, f.AddedAt, f.ShowcaseSong })
                 .ToList();
             var jsonBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(minimal));
-            return Convert.ToBase64String(SecurityService.EncryptWithPassphrase(jsonBytes, cleanSecret));
+            var dek = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            var dekBytes = Encoding.UTF8.GetBytes(dek);
+            var blobB64 = Convert.ToBase64String(SecurityService.EncryptWithPassphrase(jsonBytes, dek));
+
+            string dekByPw = !string.IsNullOrEmpty(cleanPw)
+                ? Convert.ToBase64String(SecurityService.EncryptWithPassphrase(dekBytes, cleanPw))
+                : "";
+            var dekByBackups = backups
+                .Take(5)
+                .Select(code => Convert.ToBase64String(SecurityService.EncryptWithPassphrase(dekBytes, code)))
+                .ToList();
+            string dekBySq = !string.IsNullOrWhiteSpace(normAnswerPair)
+                ? Convert.ToBase64String(SecurityService.EncryptWithPassphrase(dekBytes, normAnswerPair))
+                : "";
+
+            return JsonSerializer.Serialize(new
+            {
+                v = 2,
+                blob = blobB64,
+                dekByPw,
+                dekByBackup = dekByBackups,
+                dekBySq
+            });
         }
         catch { return ""; }
+    }
+
+    private static string BuildConfiguredEncryptedFriendsSnapshot()
+    {
+        var pw = AppConfig.UnprotectSecret(AppConfig.Current.AccountSecretProtected);
+        var backupRaw = AppConfig.UnprotectSecret(AppConfig.Current.BackupCodesProtected);
+        var backups = backupRaw.Split(new[] { '\n', '\r', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).ToList();
+        var a1 = NormalizeAnswer(AppConfig.UnprotectSecret(AppConfig.Current.SecurityAnswer1Protected));
+        var a2 = NormalizeAnswer(AppConfig.UnprotectSecret(AppConfig.Current.SecurityAnswer2Protected));
+        var sqPair = !string.IsNullOrWhiteSpace(a1) ? $"{a1}|{a2}" : null;
+        return BuildEncryptedFriendsSnapshot(pw, backups, sqPair);
+    }
+
+    internal static byte[]? TryDecryptFriendsPayload(string rawStored, string unlockSecret)
+    {
+        if (string.IsNullOrWhiteSpace(rawStored) || string.IsNullOrWhiteSpace(unlockSecret)) return null;
+        var trimmed = rawStored.Trim();
+        if (trimmed.StartsWith("{"))
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            var root = doc.RootElement;
+            string blobB64 = root.TryGetProperty("blob", out var bp) ? bp.GetString() ?? "" : "";
+            if (string.IsNullOrWhiteSpace(blobB64)) return null;
+
+            var candidates = new List<string>();
+            if (root.TryGetProperty("dekByPw", out var dp) && !string.IsNullOrWhiteSpace(dp.GetString()))
+                candidates.Add(dp.GetString()!);
+            if (root.TryGetProperty("dekBySq", out var dsq) && !string.IsNullOrWhiteSpace(dsq.GetString()))
+                candidates.Add(dsq.GetString()!);
+            if (root.TryGetProperty("dekByBackup", out var dbk) && dbk.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in dbk.EnumerateArray())
+                    if (!string.IsNullOrWhiteSpace(item.GetString())) candidates.Add(item.GetString()!);
+            }
+
+            foreach (var wrapped in candidates)
+            {
+                try
+                {
+                    var dekBytes = SecurityService.DecryptWithPassphrase(Convert.FromBase64String(wrapped), unlockSecret.Trim());
+                    var dek = Encoding.UTF8.GetString(dekBytes);
+                    return SecurityService.DecryptWithPassphrase(Convert.FromBase64String(blobB64), dek);
+                }
+                catch { }
+            }
+            return null;
+        }
+        try
+        {
+            return SecurityService.DecryptWithPassphrase(Convert.FromBase64String(trimmed), unlockSecret.Trim());
+        }
+        catch { return null; }
     }
 
     public async Task<(bool Ok, bool Available, string OwnerCode)> CheckUsernameAvailabilityAsync(string username)
@@ -1661,73 +1904,259 @@ public class SignalingRelayService
             using var resp = await _http.GetAsync(url, cts.Token);
             if (!resp.IsSuccessStatusCode) return (false, false, "");
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
-            bool avail = doc.RootElement.TryGetProperty("available", out var ap) && ap.GetBoolean();
+            bool avail = doc.RootElement.TryGetProperty("available", out var ap) && ap.ValueKind == JsonValueKind.True;
             string owner = doc.RootElement.TryGetProperty("ownerCode", out var op) ? op.GetString() ?? "" : "";
             return (true, avail, owner);
         }
         catch { return (false, false, ""); }
     }
 
-    public async Task<(bool Ok, string Message)> ClaimStageNameAccountAsync(string stageName, string recoveryOrPassphrase)
+    public Task<(bool Ok, string Message)> ClaimStageNameAccountAsync(string stageName, string password)
+    {
+        var codes = GenerateBackupCodes(5);
+        return SetupOrClaimAccountAsync(stageName, password, codes, "", "", "", "");
+    }
+
+    public async Task<(bool Ok, string Message)> SetupOrClaimAccountAsync(
+        string stageName,
+        string password,
+        List<string> backupCodes,
+        string secQ1,
+        string secA1,
+        string secQ2,
+        string secA2)
     {
         var cleanName = (stageName ?? "").Trim();
-        var cleanSecret = (recoveryOrPassphrase ?? "").Trim();
+        var cleanPw = (password ?? "").Trim();
         if (cleanName.Length < 2) return (false, "Stage Name must be at least 2 characters.");
-        if (cleanSecret.Length < 4) return (false, "Recovery Key or Passphrase must be at least 4 characters.");
+        if (cleanPw.Length < 4) return (false, "Password must be at least 4 characters.");
 
         var normCode = NormalizeCode(AppConfig.Current.FriendCode);
+        var cleanCodes = (backupCodes ?? new List<string>()).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (cleanCodes.Count == 0) cleanCodes = GenerateBackupCodes(5);
+
+        string nA1 = NormalizeAnswer(secA1);
+        string nA2 = NormalizeAnswer(secA2);
+        string sqPair = !string.IsNullOrWhiteSpace(secQ1) && !string.IsNullOrWhiteSpace(nA1) ? $"{nA1}|{nA2}" : "";
+
         if (!IsWorkerConfigured())
         {
             AppConfig.Current.Username = cleanName;
             AppConfig.Current.HasClaimedStageName = true;
-            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
+            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanPw);
+            AppConfig.Current.BackupCodesProtected = AppConfig.ProtectSecret(string.Join("\n", cleanCodes));
+            AppConfig.Current.SecurityQuestion1 = secQ1.Trim();
+            AppConfig.Current.SecurityQuestion2 = secQ2.Trim();
+            AppConfig.Current.SecurityAnswer1Protected = AppConfig.ProtectSecret(nA1);
+            AppConfig.Current.SecurityAnswer2Protected = AppConfig.ProtectSecret(nA2);
             AppConfig.Save();
-            return (true, $"Stage Name '{cleanName}' saved locally.");
+            return (true, $"Stage Name '{cleanName}' protected locally!");
         }
 
         try
         {
+            var catalog = LocalCatalogProvider?.Invoke();
+            var eps = BestEndpointsProvider?.Invoke() ?? new List<string>();
+            var friendCodes = AppConfig.Current.Friends.Select(f => NormalizeCode(f.FriendCode)).Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+
             var payloadJson = JsonSerializer.Serialize(new
             {
                 friendCode = normCode,
                 username = cleanName,
-                authVerifier = ComputeAccountVerifierHex(cleanSecret),
+                passwordVerifier = ComputeAccountVerifierHex(cleanPw),
+                backupVerifiers = cleanCodes.Select(ComputeAccountVerifierHex).ToList(),
+                secQ1 = secQ1.Trim(),
+                secA1Verifier = !string.IsNullOrWhiteSpace(nA1) ? ComputeAccountVerifierHex(nA1) : "",
+                secQ2 = secQ2.Trim(),
+                secA2Verifier = !string.IsNullOrWhiteSpace(nA2) ? ComputeAccountVerifierHex(nA2) : "",
                 pubkeySpki = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
-                encryptedFriendsB64 = BuildEncryptedFriendsSnapshot(cleanSecret),
+                avatarB64 = AppConfig.Current.AvatarBase64 ?? "",
+                showcaseSong = AppConfig.Current.ShowcaseSongTitle ?? "",
+                songCount = catalog?.Count ?? 0,
+                catalog,
+                endpoints = CollectNormalizedEndpoints("", eps),
+                encryptedFriendsB64 = BuildEncryptedFriendsSnapshot(cleanPw, cleanCodes, sqPair),
+                notifyFriends = friendCodes,
                 appVersion = UpdateService.CurrentAppVersion
             });
 
-            using var req = BuildSignedWorkerPost("/api/account/claim", payloadJson, normCode);
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var req = BuildSignedWorkerPost("/api/account/setup", payloadJson, normCode);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var resp = await _http.SendAsync(req, cts.Token);
             var bodyTxt = await resp.Content.ReadAsStringAsync(cts.Token);
 
             if ((int)resp.StatusCode == 409)
-                return (false, $"Stage Name '{cleanName}' is already claimed by another player. Try a different Stage Name or recover it with your Recovery Key.");
-
+                return (false, $"Stage Name '{cleanName}' is already claimed by another player. Choose another name or sign in on the Account tab.");
             if (!resp.IsSuccessStatusCode)
-                return (false, $"Could not claim Stage Name (HTTP {(int)resp.StatusCode}): {bodyTxt}");
+                return (false, $"Could not complete account setup (HTTP {(int)resp.StatusCode}): {bodyTxt}");
 
             AppConfig.Current.Username = cleanName;
             AppConfig.Current.HasClaimedStageName = true;
-            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
+            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanPw);
+            AppConfig.Current.BackupCodesProtected = AppConfig.ProtectSecret(string.Join("\n", cleanCodes));
+            AppConfig.Current.SecurityQuestion1 = secQ1.Trim();
+            AppConfig.Current.SecurityQuestion2 = secQ2.Trim();
+            AppConfig.Current.SecurityAnswer1Protected = AppConfig.ProtectSecret(nA1);
+            AppConfig.Current.SecurityAnswer2Protected = AppConfig.ProtectSecret(nA2);
             AppConfig.Save();
-            _ = PublishHeartbeatAsync(normCode, cleanName, "");
-            return (true, $"Stage Name '{cleanName}' claimed and protected with Recovery Key!");
+            _ = PublishHeartbeatAsync(normCode, cleanName, "", eps, forceWrite: true);
+            return (true, $"Account '{cleanName}' ({normCode}) protected with Password, {cleanCodes.Count} Backup Codes & Recovery!");
         }
         catch (Exception ex)
         {
-            return (false, $"Claim error: {ex.Message}");
+            return (false, $"Account setup error: {ex.Message}");
         }
     }
 
-    public async Task<(bool Ok, string Message, string RestoredUsername, string RestoredCode, int RestoredFriendsCount)> RecoverAccountAsync(
-        string stageNameOrCode, string recoveryOrPassphrase)
+    public async Task<(bool Ok, string Message)> UpdateAccountProfileAsync(
+        string? newUsername = null,
+        string? showcaseSong = null,
+        string? avatarB64 = null,
+        string? newPassword = null,
+        string? currentPassword = null,
+        List<string>? newBackupCodes = null,
+        string? secQ1 = null,
+        string? secA1 = null,
+        string? secQ2 = null,
+        string? secA2 = null,
+        bool includeCatalog = false)
+    {
+        var normCode = NormalizeCode(AppConfig.Current.FriendCode);
+        if (!IsWorkerConfigured()) return (false, "Relay service is not configured.");
+
+        try
+        {
+            var payload = new Dictionary<string, object?> { ["friendCode"] = normCode };
+            if (newUsername != null) payload["username"] = newUsername.Trim();
+            if (showcaseSong != null) payload["showcaseSong"] = showcaseSong;
+            if (avatarB64 != null) payload["avatarB64"] = avatarB64;
+
+            string activePw = newPassword != null ? newPassword.Trim() : AppConfig.UnprotectSecret(AppConfig.Current.AccountSecretProtected);
+            if (!string.IsNullOrWhiteSpace(newPassword))
+            {
+                if (!string.IsNullOrWhiteSpace(currentPassword))
+                    payload["currentPasswordVerifier"] = ComputeAccountVerifierHex(currentPassword.Trim());
+                payload["newPasswordVerifier"] = ComputeAccountVerifierHex(newPassword.Trim());
+            }
+
+            if (newBackupCodes != null)
+            {
+                payload["newBackupVerifiers"] = newBackupCodes.Select(ComputeAccountVerifierHex).ToList();
+            }
+
+            if (secQ1 != null)
+            {
+                payload["secQ1"] = secQ1.Trim();
+                var n1 = NormalizeAnswer(secA1);
+                if (!string.IsNullOrWhiteSpace(n1)) payload["secA1Verifier"] = ComputeAccountVerifierHex(n1);
+            }
+            if (secQ2 != null)
+            {
+                payload["secQ2"] = secQ2.Trim();
+                var n2 = NormalizeAnswer(secA2);
+                if (!string.IsNullOrWhiteSpace(n2)) payload["secA2Verifier"] = ComputeAccountVerifierHex(n2);
+            }
+
+            if (includeCatalog)
+            {
+                var catalog = LocalCatalogProvider?.Invoke();
+                if (catalog != null)
+                {
+                    payload["catalog"] = catalog;
+                    payload["songCount"] = catalog.Count;
+                }
+            }
+
+            var backups = newBackupCodes ?? AppConfig.UnprotectSecret(AppConfig.Current.BackupCodesProtected).Split(new[] { '\n', '\r', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).ToList();
+            var effA1 = secA1 != null ? NormalizeAnswer(secA1) : NormalizeAnswer(AppConfig.UnprotectSecret(AppConfig.Current.SecurityAnswer1Protected));
+            var effA2 = secA2 != null ? NormalizeAnswer(secA2) : NormalizeAnswer(AppConfig.UnprotectSecret(AppConfig.Current.SecurityAnswer2Protected));
+            payload["encryptedFriendsB64"] = BuildEncryptedFriendsSnapshot(activePw, backups, !string.IsNullOrWhiteSpace(effA1) ? $"{effA1}|{effA2}" : null);
+            payload["notifyFriends"] = AppConfig.Current.Friends.Select(f => NormalizeCode(f.FriendCode)).Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+
+            var bodyJson = JsonSerializer.Serialize(payload);
+            using var req = BuildSignedWorkerPost("/api/account/update", bodyJson, normCode);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var resp = await _http.SendAsync(req, cts.Token);
+            var bodyTxt = await resp.Content.ReadAsStringAsync(cts.Token);
+
+            if ((int)resp.StatusCode == 409)
+                return (false, "That Stage Name is already taken by another player.");
+            if ((int)resp.StatusCode == 403)
+                return (false, "Current password is incorrect.");
+            if (!resp.IsSuccessStatusCode)
+                return (false, $"Account update failed (HTTP {(int)resp.StatusCode}): {bodyTxt}");
+
+            if (newUsername != null) AppConfig.Current.Username = newUsername.Trim();
+            if (showcaseSong != null) AppConfig.Current.ShowcaseSongTitle = showcaseSong;
+            if (avatarB64 != null) AppConfig.Current.AvatarBase64 = avatarB64;
+            if (!string.IsNullOrWhiteSpace(newPassword))
+                AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(newPassword.Trim());
+            if (newBackupCodes != null)
+                AppConfig.Current.BackupCodesProtected = AppConfig.ProtectSecret(string.Join("\n", newBackupCodes));
+            if (secQ1 != null)
+            {
+                AppConfig.Current.SecurityQuestion1 = secQ1.Trim();
+                AppConfig.Current.SecurityAnswer1Protected = AppConfig.ProtectSecret(NormalizeAnswer(secA1));
+            }
+            if (secQ2 != null)
+            {
+                AppConfig.Current.SecurityQuestion2 = secQ2.Trim();
+                AppConfig.Current.SecurityAnswer2Protected = AppConfig.ProtectSecret(NormalizeAnswer(secA2));
+            }
+            AppConfig.Current.HasClaimedStageName = !string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
+            AppConfig.Save();
+            _lastD1SnapshotKey = "";
+            return (true, "Account updated and synced to friends!");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Update error: {ex.Message}");
+        }
+    }
+
+    public async Task<AccountSecurityQuestionsInfo> FetchAccountSecurityQuestionsAsync(string stageNameOrCode)
     {
         var ident = (stageNameOrCode ?? "").Trim();
-        var cleanSecret = (recoveryOrPassphrase ?? "").Trim();
+        if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(ident))
+            return new AccountSecurityQuestionsInfo(false, "", "", false, false, false, "", "");
+        try
+        {
+            var url = $"{GetWorkerBaseUrl()}/api/account/security-questions?identifier={Uri.EscapeDataString(ident)}";
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var resp = await _http.GetAsync(url, cts.Token);
+            if (!resp.IsSuccessStatusCode)
+                return new AccountSecurityQuestionsInfo(false, "", "", false, false, false, "", "");
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            var r = doc.RootElement;
+            return new AccountSecurityQuestionsInfo(
+                r.TryGetProperty("found", out var fp) && fp.GetBoolean(),
+                r.TryGetProperty("friendCode", out var fcp) ? fcp.GetString() ?? "" : "",
+                r.TryGetProperty("username", out var unp) ? unp.GetString() ?? "" : "",
+                r.TryGetProperty("hasPassword", out var hp) && hp.GetBoolean(),
+                r.TryGetProperty("hasBackupCodes", out var hb) && hb.GetBoolean(),
+                r.TryGetProperty("hasSecurityQuestions", out var hsq) && hsq.GetBoolean(),
+                r.TryGetProperty("secQ1", out var q1) ? q1.GetString() ?? "" : "",
+                r.TryGetProperty("secQ2", out var q2) ? q2.GetString() ?? "" : ""
+            );
+        }
+        catch { return new AccountSecurityQuestionsInfo(false, "", "", false, false, false, "", ""); }
+    }
+
+    public Task<(bool Ok, string Message, string RestoredUsername, string RestoredCode, int RestoredFriendsCount)> RecoverAccountAsync(
+        string stageNameOrCode, string password)
+        => RecoverAccountWithMethodAsync(stageNameOrCode, "password", password);
+
+    public async Task<(bool Ok, string Message, string RestoredUsername, string RestoredCode, int RestoredFriendsCount)> RecoverAccountWithMethodAsync(
+        string stageNameOrCode,
+        string method,
+        string secretOrAnswer1,
+        string? answer2 = null,
+        string? newPasswordAfterRecover = null)
+    {
+        var ident = (stageNameOrCode ?? "").Trim();
+        var cleanSecret = (secretOrAnswer1 ?? "").Trim();
         if (string.IsNullOrWhiteSpace(ident) || string.IsNullOrWhiteSpace(cleanSecret))
-            return (false, "Enter both your Stage Name (or Friend Code) and Recovery Key / Passphrase.", "", "", 0);
+            return (false, "Enter both your Stage Name (or Friend Code) and credentials.", "", "", 0);
 
         if (!IsWorkerConfigured())
             return (false, "Relay service is not configured.", "", "", 0);
@@ -1735,17 +2164,44 @@ public class SignalingRelayService
         try
         {
             var eps = BestEndpointsProvider?.Invoke() ?? new List<string>();
-            var payloadJson = JsonSerializer.Serialize(new
+            var normMethod = (method ?? "password").Trim().ToLowerInvariant();
+            var reqDict = new Dictionary<string, object?>
             {
-                identifier = ident,
-                authVerifier = ComputeAccountVerifierHex(cleanSecret),
-                newPubkeySpki = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
-                endpoints = CollectNormalizedEndpoints("", eps)
-            });
+                ["identifier"] = ident,
+                ["method"] = normMethod,
+                ["newPubkeySpki"] = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
+                ["endpoints"] = CollectNormalizedEndpoints("", eps)
+            };
+
+            string unlockKey = cleanSecret;
+            if (normMethod == "password")
+            {
+                reqDict["authVerifier"] = ComputeAccountVerifierHex(cleanSecret);
+            }
+            else if (normMethod == "backup")
+            {
+                reqDict["backupVerifier"] = ComputeAccountVerifierHex(cleanSecret.ToUpperInvariant());
+                unlockKey = cleanSecret.ToUpperInvariant();
+            }
+            else if (normMethod == "questions")
+            {
+                var na1 = NormalizeAnswer(cleanSecret);
+                var na2 = NormalizeAnswer(answer2);
+                reqDict["a1Verifier"] = ComputeAccountVerifierHex(na1);
+                if (!string.IsNullOrWhiteSpace(na2)) reqDict["a2Verifier"] = ComputeAccountVerifierHex(na2);
+                unlockKey = $"{na1}|{na2}";
+            }
+            else if (normMethod == "reset")
+            {
+                reqDict["resetVerifier"] = ComputeAccountVerifierHex(cleanSecret.ToUpperInvariant());
+            }
+
+            if (!string.IsNullOrWhiteSpace(newPasswordAfterRecover) && newPasswordAfterRecover.Trim().Length >= 4)
+                reqDict["newPasswordVerifier"] = ComputeAccountVerifierHex(newPasswordAfterRecover.Trim());
 
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/account/recover")
             {
-                Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
+                Content = new StringContent(JsonSerializer.Serialize(reqDict), Encoding.UTF8, "application/json")
             };
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var resp = await _http.SendAsync(req, cts.Token);
@@ -1754,15 +2210,19 @@ public class SignalingRelayService
             if ((int)resp.StatusCode == 404)
                 return (false, $"No account found for '{ident}'.", "", "", 0);
             if ((int)resp.StatusCode == 403)
-                return (false, "Incorrect Recovery Key or Passphrase (or no recovery was saved on that account).", "", "", 0);
+                return (false, "Incorrect Password / Backup Code / Security Answers (or expired reset code).", "", "", 0);
             if (!resp.IsSuccessStatusCode)
-                return (false, $"Recovery failed (HTTP {(int)resp.StatusCode}).", "", "", 0);
+                return (false, $"Sign-in / Recovery failed (HTTP {(int)resp.StatusCode}).", "", "", 0);
 
             using var doc = JsonDocument.Parse(bodyTxt);
             var root = doc.RootElement;
             string restoredCode = NormalizeCode(root.TryGetProperty("friendCode", out var fcP) ? fcP.GetString() ?? "" : "");
             string restoredName = root.TryGetProperty("username", out var unP) ? unP.GetString() ?? ident : ident;
             string encFriendsB64 = root.TryGetProperty("encryptedFriendsB64", out var efP) ? efP.GetString() ?? "" : "";
+            string avB64 = root.TryGetProperty("avatarB64", out var avP) ? avP.GetString() ?? "" : "";
+            string showcase = root.TryGetProperty("showcaseSong", out var scP) ? scP.GetString() ?? "" : "";
+            string sq1 = root.TryGetProperty("secQ1", out var q1P) ? q1P.GetString() ?? "" : "";
+            string sq2 = root.TryGetProperty("secQ2", out var q2P) ? q2P.GetString() ?? "" : "";
 
             if (string.IsNullOrWhiteSpace(restoredCode))
                 return (false, "Server returned invalid account record.", "", "", 0);
@@ -1770,15 +2230,25 @@ public class SignalingRelayService
             AppConfig.Current.FriendCode = restoredCode;
             AppConfig.Current.Username = restoredName;
             AppConfig.Current.HasClaimedStageName = true;
-            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
+            if (!string.IsNullOrWhiteSpace(newPasswordAfterRecover))
+                AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(newPasswordAfterRecover.Trim());
+            else if (normMethod == "password")
+                AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
+            else if (string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected))
+                AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(unlockKey);
+
+            AppConfig.Current.AvatarBase64 = avB64;
+            AppConfig.Current.ShowcaseSongTitle = showcase;
+            AppConfig.Current.SecurityQuestion1 = sq1;
+            AppConfig.Current.SecurityQuestion2 = sq2;
             AppConfig.Current.Friends ??= new List<FriendEntry>();
 
             int restoredFriends = 0;
-            if (!string.IsNullOrWhiteSpace(encFriendsB64))
+            var plain = TryDecryptFriendsPayload(encFriendsB64, unlockKey);
+            if (plain != null)
             {
                 try
                 {
-                    var plain = SecurityService.DecryptWithPassphrase(Convert.FromBase64String(encFriendsB64), cleanSecret);
                     using var fDoc = JsonDocument.Parse(plain);
                     if (fDoc.RootElement.ValueKind == JsonValueKind.Array)
                     {
@@ -1788,6 +2258,7 @@ public class SignalingRelayService
                             if (string.IsNullOrWhiteSpace(fCode) || fCode.Equals(restoredCode, StringComparison.OrdinalIgnoreCase)) continue;
                             var fName = el.TryGetProperty("Username", out var u) ? u.GetString() ?? "Player" : "Player";
                             var fAddr = el.TryGetProperty("LastAddress", out var a) ? a.GetString() ?? "" : "";
+                            var fShow = el.TryGetProperty("ShowcaseSong", out var ss) ? ss.GetString() ?? "" : "";
                             bool fTrusted = el.TryGetProperty("IsTrusted", out var t) && t.GetBoolean();
                             if (!AppConfig.Current.Friends.Any(x => x.FriendCode.Equals(fCode, StringComparison.OrdinalIgnoreCase)))
                             {
@@ -1796,6 +2267,7 @@ public class SignalingRelayService
                                     FriendCode = fCode,
                                     Username = fName,
                                     LastAddress = fAddr,
+                                    ShowcaseSong = fShow,
                                     IsTrusted = fTrusted,
                                     TrustToken = fTrusted ? FriendService.DeriveSharedSecret(restoredCode, fCode) : ""
                                 });
@@ -1807,30 +2279,113 @@ public class SignalingRelayService
                 catch { }
             }
 
+            if (root.TryGetProperty("graphFriends", out var gfArr) && gfArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var gf in gfArr.EnumerateArray())
+                {
+                    var fCode = NormalizeCode(gf.TryGetProperty("friendCode", out var gfc) ? gfc.GetString() ?? "" : "");
+                    if (string.IsNullOrWhiteSpace(fCode) || fCode.Equals(restoredCode, StringComparison.OrdinalIgnoreCase)) continue;
+                    var fName = gf.TryGetProperty("username", out var gfn) ? gfn.GetString() ?? fCode : fCode;
+                    var fAv = gf.TryGetProperty("avatarB64", out var gfa) ? gfa.GetString() ?? "" : "";
+                    var fShow = gf.TryGetProperty("showcaseSong", out var gfs) ? gfs.GetString() ?? "" : "";
+
+                    var existingFr = AppConfig.Current.Friends.FirstOrDefault(x => x.FriendCode.Equals(fCode, StringComparison.OrdinalIgnoreCase));
+                    if (existingFr == null)
+                    {
+                        AppConfig.Current.Friends.Add(new FriendEntry
+                        {
+                            FriendCode = fCode,
+                            Username = fName,
+                            AvatarBase64 = fAv,
+                            ShowcaseSong = fShow,
+                            IsTrusted = true,
+                            TrustToken = FriendService.DeriveSharedSecret(restoredCode, fCode)
+                        });
+                        restoredFriends++;
+                    }
+                    else
+                    {
+                        if (!string.IsNullOrEmpty(fAv)) existingFr.AvatarBase64 = fAv;
+                        if (!string.IsNullOrEmpty(fShow)) existingFr.ShowcaseSong = fShow;
+                    }
+                }
+            }
+
             AppConfig.Save();
+            _lastD1SnapshotKey = "";
             Stop();
             Start();
-            _ = PublishHeartbeatAsync(restoredCode, restoredName, "");
-            return (true, $"Recovered '{restoredName}' ({restoredCode}) with {restoredFriends} restored friend(s)!", restoredName, restoredCode, restoredFriends);
+            _ = PublishHeartbeatAsync(restoredCode, restoredName, "", eps, forceWrite: true);
+            return (true, $"Signed in as '{restoredName}' ({restoredCode}) with {restoredFriends} restored friend(s)!", restoredName, restoredCode, restoredFriends);
         }
         catch (Exception ex)
         {
-            return (false, $"Recovery error: {ex.Message}", "", "", 0);
+            return (false, $"Sign-in error: {ex.Message}", "", "", 0);
         }
+    }
+
+    public async Task<(bool Ok, string Username, string AvatarB64, string ShowcaseSong, List<OfflineCatalogSong> Songs)> FetchFriendCatalogAsync(string friendCode)
+    {
+        var norm = NormalizeCode(friendCode);
+        if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(norm))
+            return (false, "", "", "", new List<OfflineCatalogSong>());
+        try
+        {
+            var url = $"{GetWorkerBaseUrl()}/api/catalog?code={Uri.EscapeDataString(norm)}";
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var resp = await _http.GetAsync(url, cts.Token);
+            if (!resp.IsSuccessStatusCode) return (false, "", "", "", new List<OfflineCatalogSong>());
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            var root = doc.RootElement;
+            string uname = root.TryGetProperty("username", out var up) ? up.GetString() ?? norm : norm;
+            string av = root.TryGetProperty("avatarB64", out var avp) ? avp.GetString() ?? "" : "";
+            string show = root.TryGetProperty("showcaseSong", out var sp) ? sp.GetString() ?? "" : "";
+            var list = new List<OfflineCatalogSong>();
+            if (root.TryGetProperty("songs", out var sArr) && sArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var s in sArr.EnumerateArray())
+                {
+                    var id = s.TryGetProperty("id", out var idp) ? idp.GetString() ?? "" : "";
+                    var t = s.TryGetProperty("t", out var tp) ? tp.GetString() ?? "" : "";
+                    var a = s.TryGetProperty("a", out var ap) ? ap.GetString() ?? "" : "";
+                    double b = s.TryGetProperty("b", out var bp) && bp.TryGetDouble(out var bv) ? bv : 0;
+                    if (!string.IsNullOrWhiteSpace(id) || !string.IsNullOrWhiteSpace(t))
+                        list.Add(new OfflineCatalogSong(id, string.IsNullOrWhiteSpace(t) ? id : t, a, b));
+                }
+            }
+            return (true, uname, av, show, list);
+        }
+        catch { return (false, "", "", "", new List<OfflineCatalogSong>()); }
+    }
+
+    public Task<bool> RequestOfflineSongSyncAsync(string friendCode, string songId, string songTitle, string myName)
+    {
+        var normTarget = NormalizeCode(friendCode);
+        var myCode = NormalizeCode(AppConfig.Current.FriendCode);
+        return DispatchSignalAsync(normTarget, myCode, "gh3sync-req", new
+        {
+            type = "SONG_QUEUE_REQUEST",
+            senderCode = myCode,
+            senderUsername = myName,
+            songId,
+            songTitle,
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
     }
 
     public async Task BackupEncryptedFriendsToWorkerAsync()
     {
         if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected)) return;
-        var secret = AppConfig.UnprotectSecret(AppConfig.Current.AccountSecretProtected);
-        if (string.IsNullOrWhiteSpace(secret)) return;
+        var encPayload = BuildConfiguredEncryptedFriendsSnapshot();
+        if (string.IsNullOrWhiteSpace(encPayload)) return;
         try
         {
             var normCode = NormalizeCode(AppConfig.Current.FriendCode);
             var payload = JsonSerializer.Serialize(new
             {
                 friendCode = normCode,
-                encryptedFriendsB64 = BuildEncryptedFriendsSnapshot(secret)
+                encryptedFriendsB64 = encPayload
             });
             using var req = BuildSignedWorkerPost("/api/account/backup-friends", payload, normCode);
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));

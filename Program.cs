@@ -2397,9 +2397,21 @@ if (args.Contains("--verify-features") || args.Contains("--self-test"))
             var trophies = RockHallOfFameService.GetAllAchievements();
             string cleanUser = SignalingRelayService.CleanUsernameTopic("Johnny Rocker #1!");
 
-            p2pLobbyTestPassed = keptOk && unkeptOk && trophies.Count >= 14 && cleanUser == "johnnyrocker1";
+            // Account Recovery & Multi-Key Encrypted Friends Envelope verification
+            var backupCodes = SignalingRelayService.GenerateBackupCodes(5);
+            string normAns = SignalingRelayService.NormalizeAnswer("  Guitar Hero   III ");
+            string sqPair = $"{normAns}|fluffy";
+            string envJson = SignalingRelayService.BuildEncryptedFriendsSnapshot("RockPass!99", backupCodes, sqPair);
+            var decByPw = SignalingRelayService.TryDecryptFriendsPayload(envJson, "RockPass!99");
+            var decByBackup = SignalingRelayService.TryDecryptFriendsPayload(envJson, backupCodes[2]);
+            var decBySq = SignalingRelayService.TryDecryptFriendsPayload(envJson, sqPair);
+
+            p2pLobbyTestPassed = keptOk && unkeptOk && trophies.Count >= 14 && cleanUser == "johnnyrocker1"
+                && backupCodes.Distinct().Count() == 5
+                && normAns == "guitar hero iii"
+                && decByPw != null && decByBackup != null && decBySq != null;
             Console.WriteLine(p2pLobbyTestPassed
-                ? $"  [PASS] Lobby keep/reconcile & {trophies.Count} trophies verified."
+                ? $"  [PASS] Lobby keep/reconcile, {trophies.Count} trophies & multi-key account recovery verified."
                 : "  [FAIL] Test 6 failed.");
         }
         catch (Exception ex) { Console.WriteLine($"  [FAIL] Test 6 exception: {ex.Message}"); }

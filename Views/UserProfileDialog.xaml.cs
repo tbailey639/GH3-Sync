@@ -42,7 +42,8 @@ public partial class UserProfileDialog : Window
         Action<string, string>? onPreviewShowcase = null,
         Action? onGoToLobbySync = null,
         Action? onRequestTrustUpgrade = null,
-        Action? onManageSaves = null)
+        Action? onManageSaves = null,
+        string? avatarBase64 = null)
     {
         InitializeComponent();
 
@@ -59,6 +60,14 @@ public partial class UserProfileDialog : Window
         _onGoToLobbySync = onGoToLobbySync;
         _onRequestTrustUpgrade = onRequestTrustUpgrade;
         _onManageSaves = onManageSaves;
+
+        var imgSrc = SignalingRelayService.DecodeAvatarBase64(avatarBase64);
+        if (imgSrc != null)
+        {
+            AvatarPhotoBrush.ImageSource = imgSrc;
+            AvatarPhotoRing.Visibility = Visibility.Visible;
+            AvatarEmoji.Visibility = Visibility.Collapsed;
+        }
 
         PopulateProfile(statusText);
     }
