@@ -323,6 +323,12 @@ public partial class MainWindow : Window
                 HandleRemoteLobbySessionJoin(peerCode, peerUsername, peerAddr);
             });
             FriendService.SignalingRelay.OnPeerUnfriended += code => Dispatcher.BeginInvoke(() => HandleFriendRemovedUi(code));
+            FriendService.SignalingRelay.OnSupportReplyReceived += (tId, msgBody, rst, cat) => Dispatcher.BeginInvoke(() =>
+            {
+                ShowStageToast("💬 ADMIN SUPPORT REPLY", string.IsNullOrEmpty(rst) ? msgBody : $"Reset Code received in Support Chat: {rst}", "#38BDF8");
+                _activeSupportRefreshCallback?.Invoke();
+            });
+            FriendService.SignalingRelay.OnGlobalBroadcastUpdated += ann => Dispatcher.BeginInvoke(() => ApplyGlobalAnnouncement(ann));
         }
 
         _playerTimer.Tick += PlayerTimer_Tick;
@@ -479,6 +485,15 @@ public partial class MainWindow : Window
 
         RefreshAllUiState();
         _ = RefreshOpenSpyReadinessAsync();
+        if (FriendService.SignalingRelay != null)
+        {
+            _ = Task.Run(async () =>
+            {
+                var ann = await FriendService.SignalingRelay.FetchGlobalAnnouncementAsync();
+                if (!string.IsNullOrWhiteSpace(ann))
+                    _ = Dispatcher.BeginInvoke(() => ApplyGlobalAnnouncement(ann));
+            });
+        }
 
         // Defer legacy upgrade prompt & first-time save notice cleanly until first frame is rendered
         _ = Dispatcher.BeginInvoke(new Action(async () =>
@@ -7357,6 +7372,259 @@ public partial class MainWindow : Window
         return sp;
     }
 
+    private Action? _activeSupportRefreshCallback;
+
+    private void ApplyGlobalAnnouncement(string text)
+    {
+        if (GlobalBroadcastBanner == null || GlobalBroadcastText == null) return;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            GlobalBroadcastBanner.Visibility = Visibility.Collapsed;
+            GlobalBroadcastText.Text = "";
+        }
+        else
+        {
+            GlobalBroadcastText.Text = text.Trim();
+            GlobalBroadcastBanner.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void DismissGlobalBroadcast_Click(object sender, RoutedEventArgs e)
+    {
+        if (GlobalBroadcastBanner != null) GlobalBroadcastBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void OpenSupportBtn_Click(object sender, RoutedEventArgs e) => OpenSupportAndFeedbackDialog(false);
+
+    private void OpenSupportAndFeedbackDialog(bool lockedOutMode = false, string? prefillUser = null, Action<string>? onApplyRstFromChat = null)
+    {
+        var dlg = new Window
+        {
+            Title = "Feedback & Live Support Chat",
+            Width = 560,
+            Height = 620,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = GetFrozenBrush("#0D111A"),
+            Foreground = System.Windows.Media.Brushes.White
+        };
+
+        var grid = new Grid { Margin = new Thickness(18) };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // Top metadata row (Category + Page + optional Stage Name/Email when locked out)
+        var topStack = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var metaRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var catCombo = new System.Windows.Controls.ComboBox();
+        catCombo.Items.Add("Bug / Not Working");
+        catCombo.Items.Add("Account Recovery");
+        catCombo.Items.Add("Feature Request");
+        catCombo.Items.Add("General Help");
+        catCombo.SelectedIndex = lockedOutMode ? 1 : 0;
+        Grid.SetColumn(catCombo, 0);
+
+        var pageCombo = new System.Windows.Controls.ComboBox();
+        foreach (var pg in new[] { "My Customs", "Song Creator", "Friends", "P2P Sync", "Import & Convert", "Career Saves", "Account / Sign In", "Settings" })
+            pageCombo.Items.Add(pg);
+        pageCombo.SelectedIndex = lockedOutMode ? 6 : 0;
+        Grid.SetColumn(pageCombo, 2);
+
+        metaRow.Children.Add(catCombo);
+        metaRow.Children.Add(pageCombo);
+        topStack.Children.Add(metaRow);
+
+        var userBox = new System.Windows.Controls.TextBox
+        {
+            Text = !string.IsNullOrWhiteSpace(prefillUser) ? prefillUser : (AppConfig.Current.HasClaimedStageName ? AppConfig.Current.Username : ""),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        var emailBox = new System.Windows.Controls.TextBox
+        {
+            Text = AppConfig.Current.Email ?? "",
+            Margin = new Thickness(0, 0, 0, 4)
+        };
+        if (lockedOutMode || !AppConfig.Current.HasClaimedStageName)
+        {
+            var idRow = new Grid();
+            idRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            idRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            idRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var uStack = new StackPanel();
+            uStack.Children.Add(new TextBlock { Text = "Stage Name", FontSize = 11, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 2) });
+            uStack.Children.Add(userBox);
+            Grid.SetColumn(uStack, 0);
+            var eStack = new StackPanel();
+            eStack.Children.Add(new TextBlock { Text = "Email on File (for verification)", FontSize = 11, Foreground = GetFrozenBrush("#94A3B8"), Margin = new Thickness(0, 0, 0, 2) });
+            eStack.Children.Add(emailBox);
+            Grid.SetColumn(eStack, 2);
+            idRow.Children.Add(uStack);
+            idRow.Children.Add(eStack);
+            topStack.Children.Add(idRow);
+        }
+
+        Grid.SetRow(topStack, 0);
+        grid.Children.Add(topStack);
+
+        // Middle: Live chat thread history
+        var chatBorder = new Border
+        {
+            Background = GetFrozenBrush("#090D16"),
+            BorderBrush = GetFrozenBrush("#1E293B"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var chatScroll = new System.Windows.Controls.ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var chatPanel = new StackPanel();
+        chatScroll.Content = chatPanel;
+        chatBorder.Child = chatScroll;
+        Grid.SetRow(chatBorder, 1);
+        grid.Children.Add(chatBorder);
+
+        // Bottom: Message box + Refresh + Send
+        var bottomStack = new StackPanel();
+        var msgInput = new System.Windows.Controls.TextBox
+        {
+            Height = 64,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        bottomStack.Children.Add(msgInput);
+
+        var btnDock = new DockPanel();
+        var statusTxt = new TextBlock { Text = "", FontSize = 11.5, Foreground = GetFrozenBrush("#94A3B8"), VerticalAlignment = VerticalAlignment.Center };
+        var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        var refreshBtn = new System.Windows.Controls.Button { Content = "↻ Refresh", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 8, 0) };
+        var sendBtn = new System.Windows.Controls.Button { Content = "📤 Send", Style = (Style)FindResource("FlameButton"), Padding = new Thickness(16, 6, 16, 6) };
+        btnRow.Children.Add(refreshBtn);
+        btnRow.Children.Add(sendBtn);
+        DockPanel.SetDock(btnRow, Dock.Right);
+        btnDock.Children.Add(btnRow);
+        btnDock.Children.Add(statusTxt);
+        bottomStack.Children.Add(btnDock);
+        Grid.SetRow(bottomStack, 2);
+        grid.Children.Add(bottomStack);
+
+        async Task LoadThreadAsync()
+        {
+            if (FriendService.SignalingRelay == null) return;
+            var (ok, st, msgs) = await FriendService.SignalingRelay.FetchSupportThreadAsync();
+            if (!ok) return;
+            chatPanel.Children.Clear();
+            if (msgs.Count == 0)
+            {
+                chatPanel.Children.Add(new TextBlock
+                {
+                    Text = lockedOutMode
+                        ? "Describe your issue below to open a private chat with GH3-Sync Admin."
+                        : "Send a bug report, feedback, or message to GH3-Sync Admin.",
+                    FontSize = 12,
+                    Foreground = GetFrozenBrush("#64748B"),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+            foreach (var m in msgs)
+            {
+                bool isAdmin = m.SenderRole.Equals("admin", StringComparison.OrdinalIgnoreCase);
+                var bubble = new Border
+                {
+                    Background = GetFrozenBrush(isAdmin ? "#0F223A" : "#1B2232"),
+                    BorderBrush = GetFrozenBrush(isAdmin ? "#38BDF8" : "#334155"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10, 7, 10, 7),
+                    Margin = new Thickness(isAdmin ? 0 : 28, 0, isAdmin ? 28 : 0, 8)
+                };
+                var bs = new StackPanel();
+                var dtStr = m.CreatedAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(m.CreatedAt).ToLocalTime().ToString("g") : "";
+                bs.Children.Add(new TextBlock
+                {
+                    Text = $"{(isAdmin ? "🛡️ GH3-Sync Admin" : m.SenderName)}  •  {dtStr}",
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = GetFrozenBrush(isAdmin ? "#7DD3FC" : "#FDBA74"),
+                    Margin = new Thickness(0, 0, 0, 3)
+                });
+                bs.Children.Add(new TextBlock
+                {
+                    Text = m.Message,
+                    FontSize = 12.5,
+                    Foreground = System.Windows.Media.Brushes.White,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                if (!string.IsNullOrWhiteSpace(m.RstCode))
+                {
+                    var applyBtn = new System.Windows.Controls.Button
+                    {
+                        Content = $"🎫 Apply Reset Code ({m.RstCode})",
+                        Style = (Style)FindResource("GreenButton"),
+                        Padding = new Thickness(10, 4, 10, 4),
+                        Margin = new Thickness(0, 6, 0, 0),
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+                    };
+                    applyBtn.Click += (_, _) =>
+                    {
+                        System.Windows.Clipboard.SetText(m.RstCode);
+                        onApplyRstFromChat?.Invoke(m.RstCode);
+                        dlg.Close();
+                    };
+                    bs.Children.Add(applyBtn);
+                }
+                bubble.Child = bs;
+                chatPanel.Children.Add(bubble);
+            }
+            chatScroll.ScrollToEnd();
+            if (!string.IsNullOrWhiteSpace(st)) statusTxt.Text = $"Ticket Status: {st}";
+        }
+
+        _activeSupportRefreshCallback = () => _ = LoadThreadAsync();
+        dlg.Closed += (_, _) => _activeSupportRefreshCallback = null;
+
+        refreshBtn.Click += async (_, _) => await LoadThreadAsync();
+        sendBtn.Click += async (_, _) =>
+        {
+            if (FriendService.SignalingRelay == null) return;
+            var txt = msgInput.Text.Trim();
+            if (string.IsNullOrWhiteSpace(txt)) return;
+            sendBtn.IsEnabled = false;
+            var (ok, resMsg) = await FriendService.SignalingRelay.SendSupportMessageAsync(
+                catCombo.SelectedItem?.ToString() ?? "Support",
+                pageCombo.SelectedItem?.ToString() ?? "General",
+                txt,
+                userBox.Text.Trim(),
+                emailBox.Text.Trim(),
+                _gh3.VerifyGamePath(_gh3.GamePath).IsBetterGh3);
+            sendBtn.IsEnabled = true;
+            statusTxt.Text = resMsg;
+            statusTxt.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
+            if (ok)
+            {
+                msgInput.Text = "";
+                await LoadThreadAsync();
+            }
+        };
+
+        // Light poll every 8s while open in case locked-out user has no WS
+        var pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        pollTimer.Tick += async (_, _) => await LoadThreadAsync();
+        dlg.Closed += (_, _) => pollTimer.Stop();
+        pollTimer.Start();
+
+        _ = LoadThreadAsync();
+        dlg.Content = grid;
+        dlg.ShowDialog();
+    }
+
     private void OpenAccountClaimBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(0);
     private void OpenAccountSignUpBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(0);
     private void OpenAccountSignInBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(1);
@@ -7561,6 +7829,14 @@ public partial class MainWindow : Window
         setupMatchLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 2, 0, 10), Visibility = Visibility.Collapsed };
         setupPanel.Children.Add(setupMatchLabel);
 
+        setupPanel.Children.Add(new TextBlock { Text = "Email (Optional — Recommended for Password Reset)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        var claimEmailBox = new System.Windows.Controls.TextBox
+        {
+            Text = AppConfig.Current.Email ?? "",
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        setupPanel.Children.Add(claimEmailBox);
+
         var secExp = new Expander
         {
             Header = "Security Questions (Optional — for password recovery)",
@@ -7629,7 +7905,7 @@ public partial class MainWindow : Window
             saveClaimBtn.IsEnabled = false;
             var (ok, msg) = await FriendService.SignalingRelay.SetupOrClaimAccountAsync(
                 sName, p1, generatedBackupCodes,
-                sq1Box.Text, sa1Box.Text, sq2Box.Text, sa2Box.Text);
+                sq1Box.Text, sa1Box.Text, sq2Box.Text, sa2Box.Text, claimEmailBox.Text);
             saveClaimBtn.IsEnabled = true;
             if (!ok && msg.Contains("claimed", StringComparison.OrdinalIgnoreCase)) nameErrStar.Visibility = Visibility.Visible;
             availLabel.Text = msg;
@@ -7732,6 +8008,7 @@ public partial class MainWindow : Window
         forgotPwPanel.Children.Add(new TextBlock { Text = "Recovery Option", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
         var methodCombo = new System.Windows.Controls.ComboBox { Margin = new Thickness(0, 0, 0, 10) };
         methodCombo.Items.Add(new ComboBoxItem { Content = "🛡️ Backup Code (Single-Use)", Tag = "backup" });
+        methodCombo.Items.Add(new ComboBoxItem { Content = "📧 Email Reset Code (gh3.sync@gmail.com)", Tag = "email" });
         methodCombo.Items.Add(new ComboBoxItem { Content = "❓ Security Questions", Tag = "questions" });
         methodCombo.Items.Add(new ComboBoxItem { Content = "🎫 One-Time Reset Code (RST-...)", Tag = "reset" });
         methodCombo.SelectedIndex = 0;
@@ -7773,31 +8050,42 @@ public partial class MainWindow : Window
             recPwMatchLabel.Foreground = GetFrozenBrush(a == b ? "#22C55E" : "#EF4444");
         }
 
-        forgotPwPanel.Children.Add(BuildRequiredFieldHeader("New Password (4+ characters)", out var recNewPwStar));
+        var recPwNewSection = new StackPanel();
+        recPwNewSection.Children.Add(BuildRequiredFieldHeader("New Password (4+ characters)", out var recNewPwStar));
         var (recNewPwRow, rPw1Getter, _, _) = BuildRevealablePasswordRow(ValidateRecPwMatch);
         getRecNewPw1 = rPw1Getter;
         recNewPwRow.Margin = new Thickness(0, 0, 0, 8);
-        forgotPwPanel.Children.Add(recNewPwRow);
+        recPwNewSection.Children.Add(recNewPwRow);
 
-        forgotPwPanel.Children.Add(BuildRequiredFieldHeader("Confirm New Password", out var recConfirmPwStar));
+        recPwNewSection.Children.Add(BuildRequiredFieldHeader("Confirm New Password", out var recConfirmPwStar));
         var (recConfirmPwRow, rPw2Getter, _, _) = BuildRevealablePasswordRow(ValidateRecPwMatch);
         getRecNewPw2 = rPw2Getter;
         recConfirmPwRow.Margin = new Thickness(0, 0, 0, 2);
-        forgotPwPanel.Children.Add(recConfirmPwRow);
+        recPwNewSection.Children.Add(recConfirmPwRow);
         recPwMatchLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 2, 0, 10), Visibility = Visibility.Collapsed };
-        forgotPwPanel.Children.Add(recPwMatchLabel);
+        recPwNewSection.Children.Add(recPwMatchLabel);
+        forgotPwPanel.Children.Add(recPwNewSection);
 
         var recPwStatus = new TextBlock { Text = "", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
         forgotPwPanel.Children.Add(recPwStatus);
-        var doResetPwBtn = new System.Windows.Controls.Button { Content = "🔑 Reset Password & Sign In", Style = (Style)FindResource("FlameButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Padding = new Thickness(14, 7, 14, 7) };
-        forgotPwPanel.Children.Add(doResetPwBtn);
+        var resetBtnDock = new DockPanel();
+        var doResetPwBtn = new System.Windows.Controls.Button { Content = "🔑 Reset Password & Sign In", Style = (Style)FindResource("FlameButton"), Padding = new Thickness(14, 7, 14, 7) };
+        DockPanel.SetDock(doResetPwBtn, Dock.Right);
+        resetBtnDock.Children.Add(doResetPwBtn);
+        var openSupportFromRecBtn = BuildLinkButton("💬 Need help? Live Support Chat");
+        resetBtnDock.Children.Add(openSupportFromRecBtn);
+        forgotPwPanel.Children.Add(resetBtnDock);
 
         methodCombo.SelectionChanged += (_, _) =>
         {
             string m = (methodCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "backup";
             recSingleSecretPanel.Visibility = m == "questions" ? Visibility.Collapsed : Visibility.Visible;
             recQuestionsPanel.Visibility = m == "questions" ? Visibility.Visible : Visibility.Collapsed;
-            recSecretLabel.Text = m == "reset" ? "One-Time Reset Code (RST-XXXX-XXXX)" : "Backup Code (ROCK-XXXX-XXXX-XXXX)";
+            recPwNewSection.Visibility = m == "email" ? Visibility.Collapsed : Visibility.Visible;
+            recSecretLabel.Text = m == "reset"
+                ? "One-Time Reset Code (RST-XXXX-XXXX)"
+                : (m == "email" ? "Email on File" : "Backup Code (ROCK-XXXX-XXXX-XXXX)");
+            doResetPwBtn.Content = m == "email" ? "📧 Send Reset Email" : "🔑 Reset Password & Sign In";
             recPwIdStar.Visibility = Visibility.Collapsed;
             recSecretStar.Visibility = Visibility.Collapsed;
             recA1Star.Visibility = Visibility.Collapsed;
@@ -7854,6 +8142,30 @@ public partial class MainWindow : Window
         {
             if (FriendService.SignalingRelay == null) return;
             string m = (methodCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "backup";
+            if (m == "email")
+            {
+                bool badId = string.IsNullOrWhiteSpace(recPwIdBox.Text);
+                bool badEm = string.IsNullOrWhiteSpace(recCodeTextBox.Text);
+                recPwIdStar.Visibility = badId ? Visibility.Visible : Visibility.Collapsed;
+                recSecretStar.Visibility = badEm ? Visibility.Visible : Visibility.Collapsed;
+                if (badId || badEm)
+                {
+                    recPwStatus.Text = "✗ Enter Stage Name and Email on file (*).";
+                    recPwStatus.Foreground = GetFrozenBrush("#EF4444");
+                    return;
+                }
+                doResetPwBtn.IsEnabled = false;
+                var (emOk, emMsg) = await FriendService.SignalingRelay.RequestResetEmailAsync(recPwIdBox.Text, recCodeTextBox.Text);
+                doResetPwBtn.IsEnabled = true;
+                recPwStatus.Text = emMsg;
+                recPwStatus.Foreground = GetFrozenBrush(emOk ? "#22C55E" : "#EF4444");
+                if (emOk)
+                {
+                    methodCombo.SelectedIndex = 3; // Switch to RST-XXXX-XXXX entry
+                    recCodeTextBox.Text = "";
+                }
+                return;
+            }
             string s1 = m == "questions" ? recA1Box.Text.Trim() : recCodeTextBox.Text.Trim();
             string s2 = m == "questions" ? recA2Box.Text.Trim() : "";
             string np1 = getRecNewPw1().Trim();
@@ -7917,6 +8229,14 @@ public partial class MainWindow : Window
             ShowView("forgot_pw");
         };
         backFromPwBtn.Click += (_, _) => ShowView("signin");
+        openSupportFromRecBtn.Click += (_, _) =>
+        {
+            OpenSupportAndFeedbackDialog(true, recPwIdBox.Text, rst =>
+            {
+                methodCombo.SelectedIndex = 3;
+                recCodeTextBox.Text = rst;
+            });
+        };
 
         ShowView(initialTab == 0 ? "setup" : "signin");
 
@@ -9220,6 +9540,7 @@ public partial class MainWindow : Window
         if (AccountUsernameBox == null) return;
         AccountUsernameBox.Text = AppConfig.Current.Username;
         AccountFriendCodeBox.Text = AppConfig.Current.FriendCode;
+        if (AccountEmailBox != null) AccountEmailBox.Text = AppConfig.Current.Email ?? "";
 
         bool isProtected = !string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
         AccountStatusBadgeText.Text = isProtected ? "✓ Account Protected" : "⚠️ Setup Incomplete — Set a Password";
@@ -9338,7 +9659,13 @@ public partial class MainWindow : Window
                     newUsername: newName,
                     showcaseSong: AppConfig.Current.ShowcaseSongTitle ?? "",
                     avatarB64: AppConfig.Current.AvatarBase64 ?? "",
-                    includeCatalog: true);
+                    includeCatalog: true,
+                    email: AccountEmailBox?.Text?.Trim() ?? "");
+                if (ok && AccountEmailBox != null)
+                {
+                    AppConfig.Current.Email = AccountEmailBox.Text.Trim().ToLowerInvariant();
+                    AppConfig.Save();
+                }
                 AccountUsernameStatusText.Text = msg;
                 AccountUsernameStatusText.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
                 if (ok)

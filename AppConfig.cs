@@ -229,6 +229,9 @@ public class AppConfigData
     public string SecurityAnswer1Protected { get; set; } = "";
     public string SecurityAnswer2Protected { get; set; } = "";
     public string AvatarBase64 { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string SupportTicketId { get; set; } = "";
+    public string SupportTicketTokenProtected { get; set; } = "";
     public List<OfflineQueuedSong> QueuedSongDownloads { get; set; } = new();
 }
 
@@ -765,6 +768,7 @@ public static class AppConfig
             Current.SecurityAnswer1Protected = "";
             Current.SecurityAnswer2Protected = "";
             Current.AvatarBase64 = "";
+            Current.Email = "";
             Current.ShowcaseSongId = "";
             Current.ShowcaseSongTitle = "";
             Current.Username = "Guest_" + Random.Shared.Next(1000, 9999);

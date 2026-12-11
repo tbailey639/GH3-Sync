@@ -19,6 +19,7 @@ namespace GH3_Sync;
 public record RelayHttpResponse(bool Ok, int StatusCode, byte[] Body, Dictionary<string, string> Headers, string? Error = null);
 public record OfflineCatalogSong(string SongId, string Title, string Artist, double Bpm);
 public record AccountSecurityQuestionsInfo(bool Found, string FriendCode, string Username, bool HasPassword, bool HasBackupCodes, bool HasSecurityQuestions, string SecQ1, string SecQ2);
+public record SupportChatMessage(string Id, string SenderRole, string SenderName, string Message, string RstCode, long CreatedAt);
 
 /// <summary>
 /// Dual-Mode P2P Signaling, Persistent Directory & Built-In CGNAT Relay Client:
@@ -135,6 +136,8 @@ public class SignalingRelayService
     public event Action<string>? OnPeerUnfriended;               // (senderCode)
     public event Action<string, string, string, string, int>? OnPeerProfileUpdated; // (code, username, showcase, avatarB64, songCount)
     public event Action<string, string>? OnQueuedSongSyncNotify;  // (requesterCode, requesterName)
+    public event Action<string, string, string, long>? OnSupportReplyReceived; // (ticketId, message, rstCode, createdAt)
+    public event Action<string>? OnGlobalBroadcastUpdated; // (announcement)
 
     public SignalingRelayService(FriendService friends, SyncLogger? logger = null)
     {
@@ -328,6 +331,7 @@ public class SignalingRelayService
                     ["songCount"] = songCount,
                     ["showcaseSong"] = showcase,
                     ["appVersion"] = UpdateService.CurrentAppVersion,
+                    ["usage"] = AppConfig.Current.Usage,
                     ["forceWrite"] = forceWrite
                 };
                 if (!string.IsNullOrEmpty(avatar) || forceWrite)
@@ -1574,6 +1578,20 @@ public class SignalingRelayService
             {
                 OnQueuedSongSyncNotify?.Invoke(NormalizeCode(sCode), sName);
             }
+            else if (type == "SUPPORT_REPLY" || type == "SUPPORT_TICKET_REPLY")
+            {
+                string tId = mr.TryGetProperty("ticketId", out var tip) ? tip.GetString() ?? "" : "";
+                string msgBody = mr.TryGetProperty("message", out var mp) ? mp.GetString() ?? "" : "";
+                string rst = mr.TryGetProperty("rstCode", out var rp) ? rp.GetString() ?? "" : "";
+                long cat = mr.TryGetProperty("createdAt", out var cp) && cp.TryGetInt64(out var cv) ? cv : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (tId == AppConfig.Current.SupportTicketId || type == "SUPPORT_REPLY")
+                    OnSupportReplyReceived?.Invoke(tId, msgBody, rst, cat);
+            }
+            else if (type == "BROADCAST_UPDATED")
+            {
+                string ann = mr.TryGetProperty("announcement", out var ap) ? ap.GetString() ?? "" : "";
+                OnGlobalBroadcastUpdated?.Invoke(ann);
+            }
         }
         catch { }
     }
@@ -1936,7 +1954,8 @@ public class SignalingRelayService
         string secQ1,
         string secA1,
         string secQ2,
-        string secA2)
+        string secA2,
+        string? email = null)
     {
         var cleanName = (stageName ?? "").Trim();
         var cleanPw = (password ?? "").Trim();
@@ -1950,12 +1969,14 @@ public class SignalingRelayService
         string nA1 = NormalizeAnswer(secA1);
         string nA2 = NormalizeAnswer(secA2);
         string sqPair = !string.IsNullOrWhiteSpace(secQ1) && !string.IsNullOrWhiteSpace(nA1) ? $"{nA1}|{nA2}" : "";
+        string cleanEmail = (email ?? "").Trim().ToLowerInvariant();
 
         if (!IsWorkerConfigured())
         {
             AppConfig.Current.Username = cleanName;
             AppConfig.Current.HasClaimedStageName = true;
             AppConfig.Current.IsLegacyUnclaimedAccount = false;
+            AppConfig.Current.Email = cleanEmail;
             AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanPw);
             AppConfig.Current.BackupCodesProtected = AppConfig.ProtectSecret(string.Join("\n", cleanCodes));
             AppConfig.Current.SecurityQuestion1 = secQ1.Trim();
@@ -1985,6 +2006,8 @@ public class SignalingRelayService
                 pubkeySpki = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
                 avatarB64 = AppConfig.Current.AvatarBase64 ?? "",
                 showcaseSong = AppConfig.Current.ShowcaseSongTitle ?? "",
+                email = cleanEmail,
+                usage = AppConfig.Current.Usage,
                 songCount = catalog?.Count ?? 0,
                 catalog,
                 endpoints = CollectNormalizedEndpoints("", eps),
@@ -2012,6 +2035,7 @@ public class SignalingRelayService
             AppConfig.Current.SecurityQuestion2 = secQ2.Trim();
             AppConfig.Current.SecurityAnswer1Protected = AppConfig.ProtectSecret(nA1);
             AppConfig.Current.SecurityAnswer2Protected = AppConfig.ProtectSecret(nA2);
+            AppConfig.Current.Email = cleanEmail;
             AppConfig.Save();
             _ = PublishHeartbeatAsync(normCode, cleanName, "", eps, forceWrite: true);
             return (true, $"Account '{cleanName}' ({normCode}) is ready!");
@@ -2033,7 +2057,8 @@ public class SignalingRelayService
         string? secA1 = null,
         string? secQ2 = null,
         string? secA2 = null,
-        bool includeCatalog = false)
+        bool includeCatalog = false,
+        string? email = null)
     {
         var normCode = NormalizeCode(AppConfig.Current.FriendCode);
         if (!IsWorkerConfigured()) return (false, "Relay service is not configured.");
@@ -2044,6 +2069,8 @@ public class SignalingRelayService
             if (newUsername != null) payload["username"] = newUsername.Trim();
             if (showcaseSong != null) payload["showcaseSong"] = showcaseSong;
             if (avatarB64 != null) payload["avatarB64"] = avatarB64;
+            if (email != null) payload["email"] = email.Trim().ToLowerInvariant();
+            payload["usage"] = AppConfig.Current.Usage;
 
             string activePw = newPassword != null ? newPassword.Trim() : AppConfig.UnprotectSecret(AppConfig.Current.AccountSecretProtected);
             if (!string.IsNullOrWhiteSpace(newPassword))
@@ -2269,6 +2296,7 @@ public class SignalingRelayService
             }
 
             AppConfig.Current.AvatarBase64 = avB64;
+            AppConfig.Current.Email = root.TryGetProperty("email", out var emP) ? emP.GetString() ?? "" : "";
             AppConfig.Current.ShowcaseSongTitle = showcase;
             AppConfig.Current.SecurityQuestion1 = sq1;
             AppConfig.Current.SecurityQuestion2 = sq2;
@@ -2392,6 +2420,134 @@ public class SignalingRelayService
         {
             return (false, $"Recovery error: {ex.Message}", "", 0);
         }
+    }
+
+    public async Task<string> FetchGlobalAnnouncementAsync()
+    {
+        if (!IsWorkerConfigured()) return "";
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var resp = await _http.GetAsync($"{GetWorkerBaseUrl()}/api/announcement", cts.Token);
+            if (!resp.IsSuccessStatusCode) return "";
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            return doc.RootElement.TryGetProperty("announcement", out var ap) ? ap.GetString() ?? "" : "";
+        }
+        catch { return ""; }
+    }
+
+    public async Task<(bool Ok, string Message)> RequestResetEmailAsync(string identifier, string email)
+    {
+        var ident = (identifier ?? "").Trim();
+        var cleanEmail = (email ?? "").Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(ident) || string.IsNullOrWhiteSpace(cleanEmail))
+            return (false, "Enter both your Stage Name and Email on file.");
+        if (!IsWorkerConfigured()) return (false, "Relay service is not configured.");
+        try
+        {
+            var body = JsonSerializer.Serialize(new { identifier = ident, email = cleanEmail });
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/account/request-reset-email")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            using var resp = await _http.SendAsync(req, cts.Token);
+            var txt = await resp.Content.ReadAsStringAsync(cts.Token);
+            if ((int)resp.StatusCode == 404) return (false, "Account not found.");
+            if ((int)resp.StatusCode == 403) return (false, "That email does not match the email on file for this account.");
+            if (!resp.IsSuccessStatusCode) return (false, $"Request failed (HTTP {(int)resp.StatusCode}).");
+            using var doc = JsonDocument.Parse(txt);
+            string msg = doc.RootElement.TryGetProperty("message", out var mp) ? mp.GetString() ?? "Reset request submitted." : "Reset request submitted.";
+            return (true, msg);
+        }
+        catch (Exception ex) { return (false, $"Email reset error: {ex.Message}"); }
+    }
+
+    private static (string TicketId, string TicketToken) EnsureSupportTicketCredentials()
+    {
+        var id = AppConfig.Current.SupportTicketId;
+        var tok = AppConfig.UnprotectSecret(AppConfig.Current.SupportTicketTokenProtected);
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(tok))
+        {
+            id = Guid.NewGuid().ToString("N")[..12];
+            tok = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+            AppConfig.Current.SupportTicketId = id;
+            AppConfig.Current.SupportTicketTokenProtected = AppConfig.ProtectSecret(tok);
+            AppConfig.Save();
+        }
+        return (id, tok);
+    }
+
+    public async Task<(bool Ok, string Message)> SendSupportMessageAsync(
+        string category, string page, string message, string? claimedUsername = null, string? email = null, bool isBetterGh3 = true)
+    {
+        var cleanMsg = (message ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanMsg)) return (false, "Message cannot be empty.");
+        if (!IsWorkerConfigured()) return (false, "Relay service is not configured.");
+        try
+        {
+            var (tId, tTok) = EnsureSupportTicketCredentials();
+            var body = JsonSerializer.Serialize(new
+            {
+                ticketId = tId,
+                ticketToken = tTok,
+                friendCode = AppConfig.Current.HasClaimedStageName ? NormalizeCode(AppConfig.Current.FriendCode) : "",
+                username = !string.IsNullOrWhiteSpace(claimedUsername) ? claimedUsername.Trim() : AppConfig.Current.Username,
+                email = !string.IsNullOrWhiteSpace(email) ? email.Trim().ToLowerInvariant() : (AppConfig.Current.Email ?? ""),
+                category,
+                page,
+                subject = $"{category} ({page})",
+                message = cleanMsg,
+                appVersion = UpdateService.CurrentAppVersion,
+                isBetterGh3
+            });
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/support/send")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var resp = await _http.SendAsync(req, cts.Token);
+            return resp.IsSuccessStatusCode
+                ? (true, "Sent to GH3-Sync Admin!")
+                : (false, $"Failed to send (HTTP {(int)resp.StatusCode}).");
+        }
+        catch (Exception ex) { return (false, $"Support error: {ex.Message}"); }
+    }
+
+    public async Task<(bool Ok, string Status, List<SupportChatMessage> Messages)> FetchSupportThreadAsync()
+    {
+        if (!IsWorkerConfigured()) return (false, "", new List<SupportChatMessage>());
+        var id = AppConfig.Current.SupportTicketId;
+        var tok = AppConfig.UnprotectSecret(AppConfig.Current.SupportTicketTokenProtected);
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(tok))
+            return (true, "Open", new List<SupportChatMessage>());
+        try
+        {
+            var url = $"{GetWorkerBaseUrl()}/api/support/thread?ticketId={Uri.EscapeDataString(id)}&token={Uri.EscapeDataString(tok)}";
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var resp = await _http.GetAsync(url, cts.Token);
+            if (!resp.IsSuccessStatusCode) return (false, "", new List<SupportChatMessage>());
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            var r = doc.RootElement;
+            string status = r.TryGetProperty("status", out var sp) ? sp.GetString() ?? "Open" : "Open";
+            var list = new List<SupportChatMessage>();
+            if (r.TryGetProperty("messages", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in arr.EnumerateArray())
+                {
+                    list.Add(new SupportChatMessage(
+                        m.TryGetProperty("id", out var ip) ? ip.GetString() ?? "" : "",
+                        m.TryGetProperty("senderRole", out var rp) ? rp.GetString() ?? "user" : "user",
+                        m.TryGetProperty("senderName", out var np) ? np.GetString() ?? "" : "",
+                        m.TryGetProperty("message", out var mp) ? mp.GetString() ?? "" : "",
+                        m.TryGetProperty("rstCode", out var rcp) ? rcp.GetString() ?? "" : "",
+                        m.TryGetProperty("createdAt", out var cp) && cp.TryGetInt64(out var cv) ? cv : 0
+                    ));
+                }
+            }
+            return (true, status, list);
+        }
+        catch { return (false, "", new List<SupportChatMessage>()); }
     }
 
     public async Task<(bool Ok, string Username, string AvatarB64, string ShowcaseSong, List<OfflineCatalogSong> Songs)> FetchFriendCatalogAsync(string friendCode)

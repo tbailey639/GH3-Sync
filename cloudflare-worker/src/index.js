@@ -120,11 +120,71 @@ async function ensureSchemaColumns(db) {
     "catalog_json TEXT DEFAULT '[]'",
     "reset_code_hash TEXT DEFAULT ''",
     "reset_expires_at INTEGER DEFAULT 0",
-    "encrypted_friends_json TEXT DEFAULT ''"
+    "encrypted_friends_json TEXT DEFAULT ''",
+    "email TEXT DEFAULT ''",
+    "usage_json TEXT DEFAULT '{}'"
   ]) {
     try { await db.prepare(`ALTER TABLE users ADD COLUMN ${col}`).run(); } catch {}
   }
+  for (const ddl of [
+    `CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY, ticket_token_hash TEXT NOT NULL, friend_code TEXT DEFAULT '', claimed_username TEXT DEFAULT '', email TEXT DEFAULT '', category TEXT DEFAULT 'Support', page TEXT DEFAULT 'General', subject TEXT DEFAULT '', status TEXT DEFAULT 'Open', self_recovered_via TEXT DEFAULT '', app_version TEXT DEFAULT '1.0.0', is_better_gh3 INTEGER DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, sender_role TEXT NOT NULL, sender_name TEXT NOT NULL, message TEXT NOT NULL, rst_code TEXT DEFAULT '', created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS reset_requests (id TEXT PRIMARY KEY, friend_code TEXT NOT NULL, username TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL, delivery_method TEXT DEFAULT '', last_error TEXT DEFAULT '', self_recovered_via TEXT DEFAULT '', created_at INTEGER NOT NULL, sent_at INTEGER DEFAULT 0, expires_at INTEGER DEFAULT 0, updated_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS admin_state (key TEXT PRIMARY KEY, value TEXT DEFAULT '', updated_at INTEGER NOT NULL)`
+  ]) {
+    try { await db.prepare(ddl).run(); } catch {}
+  }
   _schemaColsReady = true;
+}
+
+function verifyAdminSecret(request, env) {
+  const secret = String(env.ADMIN_SECRET || "").trim();
+  if (!secret) return { ok: false, status: 503, error: "admin_secret_not_configured" };
+  const authHdr = request.headers.get("Authorization") || "";
+  const presented = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : "";
+  if (!timingSafeEq(presented, secret)) return { ok: false, status: 403, error: "forbidden" };
+  return { ok: true };
+}
+
+async function notifyAdminWs(env, payload) {
+  try {
+    const id = env.PRESENCE_ROOM.idFromName("global-hub-v1");
+    const stub = env.PRESENCE_ROOM.get(id);
+    await stub.fetch("https://do-internal/broadcast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetCodes: ["__ADMIN__"], payload })
+    });
+  } catch {}
+}
+
+async function broadcastToAllWs(env, payload) {
+  try {
+    const id = env.PRESENCE_ROOM.idFromName("global-hub-v1");
+    const stub = env.PRESENCE_ROOM.get(id);
+    await stub.fetch("https://do-internal/broadcast-all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ payload })
+    });
+  } catch {}
+}
+
+async function issueOneTimeResetForUser(env, user) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const rnd = new Uint8Array(8);
+  crypto.getRandomValues(rnd);
+  let raw = "";
+  for (let i = 0; i < 8; i++) raw += alphabet[rnd[i] % alphabet.length];
+  const resetCode = `RST-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+  const verifier = await sha256Hex(`gh3sync-auth-v1:${resetCode}`);
+  const resetHash = await sha256Hex(`${user.friend_code}:${verifier}`);
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = now + 900;
+  await env.DB.prepare(
+    "UPDATE users SET reset_code_hash = ?, reset_expires_at = ?, updated_at = ? WHERE friend_code = ?"
+  ).bind(resetHash, expiresAt, now, user.friend_code).run();
+  return { resetCode, expiresAt };
 }
 
 async function verifySignedCaller(request, env, claimedCode, bodyText) {
@@ -223,13 +283,35 @@ export default {
     const path = url.pathname;
 
     if (path === "/api/health" && request.method === "GET") {
-      return jsonResp({ ok: true, mode: "cloudflare-d1-do", ts: Date.now() });
+      await ensureSchemaColumns(env.DB);
+      const annRow = await env.DB.prepare("SELECT value, updated_at FROM admin_state WHERE key = 'global_broadcast'").first().catch(() => null);
+      return jsonResp({
+        ok: true,
+        mode: "cloudflare-d1-do",
+        ts: Date.now(),
+        announcement: annRow?.value || "",
+        announcementUpdatedAt: annRow?.updated_at || 0
+      });
+    }
+
+    if (path === "/api/announcement" && request.method === "GET") {
+      await ensureSchemaColumns(env.DB);
+      const annRow = await env.DB.prepare("SELECT value, updated_at FROM admin_state WHERE key = 'global_broadcast'").first().catch(() => null);
+      return jsonResp({ ok: true, announcement: annRow?.value || "", updatedAt: annRow?.updated_at || 0 });
     }
 
     // WebSocket upgrade -> route straight into Durable Object Hub
     if (path === "/ws") {
-      const code = normCode(url.searchParams.get("code"));
-      if (!code) return jsonResp({ error: "code query required" }, 400);
+      const rawCode = String(url.searchParams.get("code") || "").trim();
+      if (rawCode.toUpperCase() === "__ADMIN__") {
+        const secret = String(env.ADMIN_SECRET || "").trim();
+        const presented = String(url.searchParams.get("secret") || "").trim();
+        if (!secret || !timingSafeEq(presented, secret)) {
+          return jsonResp({ error: "forbidden" }, 403);
+        }
+      } else if (!normCode(rawCode)) {
+        return jsonResp({ error: "code query required" }, 400);
+      }
       const id = env.PRESENCE_ROOM.idFromName("global-hub-v1");
       const stub = env.PRESENCE_ROOM.get(id);
       return stub.fetch(request);
@@ -309,10 +391,12 @@ export default {
       const fp = spki ? await computeFingerprint(spki) : "";
       const avatarVal = avatarProvided ? sanitizeAvatarB64(body.avatarB64) : (existingRow?.avatar_b64 || "");
       const catalogVal = catalogProvided ? sanitizeCatalogJson(body.catalog ?? body.catalogJson) : (existingRow?.catalog_json || "[]");
+      const usageProvided = body.usage !== undefined;
+      const usageJson = usageProvided ? JSON.stringify(body.usage).slice(0, 2000) : null;
 
       await env.DB.prepare(`
-        INSERT INTO users (friend_code, username, username_lower, pubkey_spki, pubkey_fp, endpoints_json, activity_status, song_count, showcase_song, app_version, avatar_b64, catalog_json, last_seen_utc, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO users (friend_code, username, username_lower, pubkey_spki, pubkey_fp, endpoints_json, activity_status, song_count, showcase_song, app_version, avatar_b64, catalog_json, usage_json, last_seen_utc, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '{}'), ?, ?)
         ON CONFLICT(friend_code) DO UPDATE SET
           username = excluded.username,
           username_lower = excluded.username_lower,
@@ -325,13 +409,14 @@ export default {
           app_version = excluded.app_version,
           avatar_b64 = excluded.avatar_b64,
           catalog_json = excluded.catalog_json,
+          usage_json = CASE WHEN excluded.usage_json != '{}' THEN excluded.usage_json ELSE users.usage_json END,
           last_seen_utc = excluded.last_seen_utc,
           updated_at = excluded.updated_at
       `).bind(
         code, username, unameLower, spki, fp, endpointsJson,
         activity, songCount, showcase,
         String(body.appVersion || "1.0.0").slice(0, 24),
-        avatarVal, catalogVal, now, now
+        avatarVal, catalogVal, usageJson || "{}", now, now
       ).run();
 
       return jsonResp({ ok: true, friendCode: code, username, lastSeenUtc: now });
@@ -591,7 +676,7 @@ export default {
       }
 
       const existing = await env.DB.prepare(
-        "SELECT recovery_salt, recovery_hash, backup_code_hash, sec_q1, sec_a1_hash, sec_q2, sec_a2_hash, avatar_b64, catalog_json, showcase_song, encrypted_friends_json FROM users WHERE friend_code = ?"
+        "SELECT recovery_salt, recovery_hash, backup_code_hash, sec_q1, sec_a1_hash, sec_q2, sec_a2_hash, avatar_b64, catalog_json, showcase_song, encrypted_friends_json, email, usage_json FROM users WHERE friend_code = ?"
       ).bind(code).first();
 
       const now = Math.floor(Date.now() / 1000);
@@ -636,14 +721,16 @@ export default {
       const avatarB64 = body.avatarB64 !== undefined ? sanitizeAvatarB64(body.avatarB64) : (existing?.avatar_b64 || "");
       const showcaseSong = body.showcaseSong !== undefined ? String(body.showcaseSong || "").slice(0, 128) : (existing?.showcase_song || "");
       const encFriends = body.encryptedFriendsB64 !== undefined ? String(body.encryptedFriendsB64 || "") : (existing?.encrypted_friends_json || "");
+      const email = body.email !== undefined ? String(body.email || "").trim().toLowerCase().slice(0, 120) : (existing?.email || "");
+      const usageJson = body.usage !== undefined ? JSON.stringify(body.usage).slice(0, 2000) : (existing?.usage_json || "{}");
       const endpointsJson = JSON.stringify(Array.isArray(body.endpoints) ? body.endpoints.slice(0, 8) : []);
       const catalogVal = (body.catalog !== undefined || body.catalogJson !== undefined)
         ? sanitizeCatalogJson(body.catalog ?? body.catalogJson)
         : (existing?.catalog_json || "[]");
 
       await env.DB.prepare(`
-        INSERT INTO users (friend_code, username, username_lower, pubkey_spki, pubkey_fp, endpoints_json, activity_status, song_count, showcase_song, app_version, recovery_salt, recovery_hash, backup_code_hash, sec_q1, sec_a1_hash, sec_q2, sec_a2_hash, avatar_b64, catalog_json, encrypted_friends_json, last_seen_utc, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'Online', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO users (friend_code, username, username_lower, pubkey_spki, pubkey_fp, endpoints_json, activity_status, song_count, showcase_song, app_version, recovery_salt, recovery_hash, backup_code_hash, sec_q1, sec_a1_hash, sec_q2, sec_a2_hash, avatar_b64, catalog_json, encrypted_friends_json, email, usage_json, last_seen_utc, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'Online', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(friend_code) DO UPDATE SET
           username = excluded.username,
           username_lower = excluded.username_lower,
@@ -662,6 +749,8 @@ export default {
           avatar_b64 = excluded.avatar_b64,
           catalog_json = excluded.catalog_json,
           encrypted_friends_json = CASE WHEN excluded.encrypted_friends_json != '' THEN excluded.encrypted_friends_json ELSE users.encrypted_friends_json END,
+          email = CASE WHEN excluded.email != '' THEN excluded.email ELSE users.email END,
+          usage_json = CASE WHEN excluded.usage_json != '{}' THEN excluded.usage_json ELSE users.usage_json END,
           last_seen_utc = excluded.last_seen_utc,
           updated_at = excluded.updated_at
       `).bind(
@@ -669,7 +758,7 @@ export default {
         Number(body.songCount || 0), showcaseSong,
         String(body.appVersion || "1.0.0").slice(0, 24),
         salt, pwHash, backupHashJson, secQ1, secA1Hash, secQ2, secA2Hash,
-        avatarB64, catalogVal, encFriends, now, now
+        avatarB64, catalogVal, encFriends, email, usageJson, now, now
       ).run();
 
       await pushPresenceToDo(env, code, "Online", showcaseSong);
@@ -765,6 +854,8 @@ export default {
       const songCount = body.songCount !== undefined ? Number(body.songCount || 0) : Number(user.song_count || 0);
       const catalogJson = body.catalog !== undefined || body.catalogJson !== undefined ? sanitizeCatalogJson(body.catalog ?? body.catalogJson) : (user.catalog_json || "[]");
       const encFriends = body.encryptedFriendsB64 !== undefined ? String(body.encryptedFriendsB64 || "") : (user.encrypted_friends_json || "");
+      const email = body.email !== undefined ? String(body.email || "").trim().toLowerCase().slice(0, 120) : (user.email || "");
+      const usageJson = body.usage !== undefined ? JSON.stringify(body.usage).slice(0, 2000) : (user.usage_json || "{}");
 
       await env.DB.prepare(`
         UPDATE users SET
@@ -782,6 +873,8 @@ export default {
           song_count = ?,
           catalog_json = ?,
           encrypted_friends_json = ?,
+          email = ?,
+          usage_json = ?,
           last_seen_utc = ?,
           updated_at = ?
         WHERE friend_code = ?
@@ -789,7 +882,7 @@ export default {
         newUsername, newUnameLower, salt, pwHash, backupHashJson,
         secQ1, secA1Hash, secQ2, secA2Hash,
         avatarB64, showcaseSong, songCount, catalogJson, encFriends,
-        now, now, code
+        email, usageJson, now, now, code
       ).run();
 
       await pushPresenceToDo(env, code, user.activity_status || "Online", showcaseSong);
@@ -959,10 +1052,33 @@ export default {
 
       await pushPresenceToDo(env, user.friend_code, "Online", user.showcase_song || "");
 
+      // Mark any open reset requests or open support tickets as Used or Self-Recovered
+      try {
+        const recLabel = method === "reset" ? "Used" : `Self-Recovered (${method})`;
+        await env.DB.prepare(`
+          UPDATE reset_requests SET
+            status = ?,
+            self_recovered_via = ?,
+            updated_at = ?
+          WHERE friend_code = ? AND status IN ('Pending (SMTP Fallback)', 'Sent (Apps Script)', 'Sent (Admin SMTP)', 'Failed')
+        `).bind(recLabel, method, now, user.friend_code).run();
+
+        await env.DB.prepare(`
+          UPDATE support_tickets SET
+            status = CASE WHEN status IN ('Open', 'Investigating') AND category = 'Account Recovery' THEN 'Self-Recovered' ELSE status END,
+            self_recovered_via = ?,
+            updated_at = ?
+          WHERE (friend_code = ? OR LOWER(claimed_username) = ?) AND status IN ('Open', 'Investigating')
+        `).bind(method, now, user.friend_code, user.username_lower).run();
+
+        await notifyAdminWs(env, { type: "ADMIN_USER_RECOVERED", friendCode: user.friend_code, username: user.username, method });
+      } catch {}
+
       return jsonResp({
         ok: true,
         friendCode: user.friend_code,
         username: user.username,
+        email: user.email || "",
         avatarB64: user.avatar_b64 || "",
         showcaseSong: user.showcase_song || "",
         secQ1: user.sec_q1 || "",
@@ -973,15 +1089,410 @@ export default {
       });
     }
 
+    // POST /api/account/request-reset-email -> Hybrid Option 1 (Apps Script) -> Option 2 (Admin SMTP Fallback)
+    if (path === "/api/account/request-reset-email" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const rawBody = await request.text();
+      let body;
+      try { body = JSON.parse(rawBody); } catch { return jsonResp({ error: "invalid_json" }, 400); }
+
+      const ident = String(body.identifier || "").trim();
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!ident || !email) return jsonResp({ ok: false, error: "identifier_and_email_required" }, 400);
+
+      const user = await env.DB.prepare(
+        "SELECT friend_code, username, email FROM users WHERE friend_code = ? OR username_lower = ?"
+      ).bind(normCode(ident), ident.toLowerCase()).first();
+
+      if (!user) return jsonResp({ ok: false, error: "account_not_found" }, 404);
+      if (!user.email || user.email.trim().toLowerCase() !== email) {
+        return jsonResp({ ok: false, error: "email_mismatch" }, 403);
+      }
+
+      const now = Math.floor(Date.now() / 1000);
+      const reqId = crypto.randomUUID().slice(0, 12);
+      const webhookUrl = String(env.GMAIL_WEBHOOK_URL || "").trim();
+      const webhookSecret = String(env.GMAIL_WEBHOOK_SECRET || "").trim();
+
+      let status = "Pending (SMTP Fallback)";
+      let methodUsed = "admin_smtp_pending";
+      let lastError = "";
+      let sentAt = 0;
+      let expiresAt = 0;
+
+      if (webhookUrl) {
+        try {
+          const { resetCode, expiresAt: exp } = await issueOneTimeResetForUser(env, user);
+          const hookResp = await fetch(webhookUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              secret: webhookSecret,
+              to: user.email,
+              username: user.username,
+              friendCode: user.friend_code,
+              resetCode,
+              expiresMinutes: 15
+            })
+          });
+          const hookTxt = await hookResp.text().catch(() => "");
+          let hookOk = hookResp.ok;
+          try {
+            const parsed = JSON.parse(hookTxt);
+            if (parsed && parsed.ok === false) hookOk = false;
+            if (parsed && parsed.error) lastError = String(parsed.error);
+          } catch {}
+          if (hookOk) {
+            status = "Sent (Apps Script)";
+            methodUsed = "apps_script";
+            sentAt = now;
+            expiresAt = exp;
+          } else {
+            lastError = lastError || `Apps Script HTTP ${hookResp.status}`;
+            // Clear unused RST until Admin SMTP sends a fresh one
+            await env.DB.prepare("UPDATE users SET reset_code_hash = '', reset_expires_at = 0 WHERE friend_code = ?").bind(user.friend_code).run();
+          }
+        } catch (err) {
+          lastError = String(err?.message || err || "Apps Script unreachable");
+        }
+      } else {
+        lastError = "Apps Script webhook not configured — queued for Admin SMTP";
+      }
+
+      await env.DB.prepare(`
+        INSERT INTO reset_requests (id, friend_code, username, email, status, delivery_method, last_error, created_at, sent_at, expires_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(reqId, user.friend_code, user.username, user.email, status, methodUsed, lastError.slice(0, 240), now, sentAt, expiresAt, now).run();
+
+      await notifyAdminWs(env, { type: "ADMIN_RESET_REQUEST", id: reqId, friendCode: user.friend_code, username: user.username, email: user.email, status, lastError });
+
+      return jsonResp({
+        ok: true,
+        requestId: reqId,
+        status,
+        sentImmediately: status === "Sent (Apps Script)",
+        message: status === "Sent (Apps Script)"
+          ? "A 15-minute Reset Code has been emailed to your address on file."
+          : "Reset email queued for GH3-Sync Admin delivery (or use Backup Codes / Security Questions / Live Support Chat)."
+      });
+    }
+
+    // POST /api/support/send -> User creates or replies to a Feedback / Live Support Chat ticket
+    if (path === "/api/support/send" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const rawBody = await request.text();
+      let body;
+      try { body = JSON.parse(rawBody); } catch { return jsonResp({ error: "invalid_json" }, 400); }
+
+      const ticketId = String(body.ticketId || crypto.randomUUID().slice(0, 12)).trim();
+      const ticketToken = String(body.ticketToken || "").trim();
+      const msgText = String(body.message || "").trim().slice(0, 2000);
+      if (!ticketToken || !msgText) return jsonResp({ ok: false, error: "ticketToken and message required" }, 400);
+
+      const tokenHash = await sha256Hex(`gh3sync-ticket:${ticketToken}`);
+      const now = Math.floor(Date.now() / 1000);
+      const existing = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(ticketId).first();
+
+      if (existing) {
+        if (!timingSafeEq(tokenHash, existing.ticket_token_hash)) {
+          return jsonResp({ ok: false, error: "forbidden_ticket" }, 403);
+        }
+        await env.DB.prepare("UPDATE support_tickets SET status = CASE WHEN status = 'Resolved' THEN 'Open' ELSE status END, updated_at = ? WHERE id = ?")
+          .bind(now, ticketId).run();
+      } else {
+        const fcode = normCode(body.friendCode || "");
+        const claimedName = String(body.username || body.claimedUsername || "Player").trim().slice(0, 48);
+        const email = String(body.email || "").trim().toLowerCase().slice(0, 120);
+        const category = String(body.category || "Support").trim().slice(0, 40);
+        const page = String(body.page || "General").trim().slice(0, 40);
+        const subject = String(body.subject || category).trim().slice(0, 120);
+        const appVersion = String(body.appVersion || "1.0.0").slice(0, 24);
+        const isBetter = body.isBetterGh3 === false ? 0 : 1;
+
+        await env.DB.prepare(`
+          INSERT INTO support_tickets (id, ticket_token_hash, friend_code, claimed_username, email, category, page, subject, status, app_version, is_better_gh3, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, ?, ?)
+        `).bind(ticketId, tokenHash, fcode, claimedName, email, category, page, subject, appVersion, isBetter, now, now).run();
+      }
+
+      const msgId = crypto.randomUUID().slice(0, 12);
+      const senderName = String(body.username || body.claimedUsername || existing?.claimed_username || "Player").trim().slice(0, 48);
+      await env.DB.prepare(`
+        INSERT INTO support_messages (id, ticket_id, sender_role, sender_name, message, rst_code, created_at)
+        VALUES (?, ?, 'user', ?, ?, '', ?)
+      `).bind(msgId, ticketId, senderName, msgText, now).run();
+
+      await notifyAdminWs(env, { type: "ADMIN_SUPPORT_MESSAGE", ticketId, senderName, message: msgText });
+      return jsonResp({ ok: true, ticketId, messageId: msgId, createdAt: now });
+    }
+
+    // GET /api/support/thread?ticketId=...&token=... -> Fetch private support chat thread
+    if (path === "/api/support/thread" && request.method === "GET") {
+      await ensureSchemaColumns(env.DB);
+      const ticketId = String(url.searchParams.get("ticketId") || "").trim();
+      const token = String(url.searchParams.get("token") || "").trim();
+      if (!ticketId || !token) return jsonResp({ ok: false, error: "ticketId and token required" }, 400);
+
+      const ticket = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(ticketId).first();
+      if (!ticket) return jsonResp({ ok: true, found: false, messages: [] });
+      const tokenHash = await sha256Hex(`gh3sync-ticket:${token}`);
+      if (!timingSafeEq(tokenHash, ticket.ticket_token_hash)) return jsonResp({ ok: false, error: "forbidden" }, 403);
+
+      const { results } = await env.DB.prepare(
+        "SELECT id, sender_role, sender_name, message, rst_code, created_at FROM support_messages WHERE ticket_id = ? ORDER BY created_at ASC LIMIT 100"
+      ).bind(ticketId).all();
+
+      return jsonResp({
+        ok: true,
+        found: true,
+        status: ticket.status,
+        messages: (results || []).map(m => ({
+          id: m.id,
+          senderRole: m.sender_role,
+          senderName: m.sender_name,
+          message: m.message,
+          rstCode: m.rst_code || "",
+          createdAt: m.created_at
+        }))
+      });
+    }
+
+    // GET /api/admin/overview -> Global Admin stats, user directory, feature leaderboard, support threads & reset queue
+    if (path === "/api/admin/overview" && request.method === "GET") {
+      await ensureSchemaColumns(env.DB);
+      const adminAuth = verifyAdminSecret(request, env);
+      if (!adminAuth.ok) return jsonResp({ ok: false, error: adminAuth.error }, adminAuth.status);
+
+      const now = Math.floor(Date.now() / 1000);
+      // Flag any sent reset codes older than 15m that were never redeemed as Expired
+      await env.DB.prepare(
+        "UPDATE reset_requests SET status = 'Expired (Unused)', updated_at = ? WHERE status IN ('Sent (Apps Script)', 'Sent (Admin SMTP)') AND expires_at > 0 AND expires_at < ?"
+      ).bind(now, now).run().catch(() => {});
+
+      const [usersRes, friendsCountRow, ticketsRes, msgsRes, resetsRes, annRow, onlineMap] = await Promise.all([
+        env.DB.prepare("SELECT friend_code, username, activity_status, song_count, showcase_song, app_version, recovery_hash, backup_code_hash, sec_q1, email, usage_json, last_seen_utc, updated_at FROM users ORDER BY last_seen_utc DESC LIMIT 1000").all(),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM friendships").first().catch(() => ({ cnt: 0 })),
+        env.DB.prepare("SELECT * FROM support_tickets ORDER BY updated_at DESC LIMIT 200").all(),
+        env.DB.prepare("SELECT * FROM support_messages ORDER BY created_at ASC LIMIT 1000").all(),
+        env.DB.prepare("SELECT * FROM reset_requests ORDER BY created_at DESC LIMIT 100").all(),
+        env.DB.prepare("SELECT value FROM admin_state WHERE key = 'global_broadcast'").first().catch(() => null),
+        getLivePresenceMap(env)
+      ]);
+
+      const usageTotals = { p2pSync: 0, songCreator: 0, saveBackup: 0, saveRestore: 0, importArchive: 0, exportPack: 0, friendsAdded: 0 };
+      const users = (usersRes.results || []).map(u => {
+        const live = onlineMap[u.friend_code];
+        const isOnline = Boolean(live) || ((now - Number(u.last_seen_utc || 0)) < 180);
+        let usage = {};
+        try { usage = JSON.parse(u.usage_json || "{}"); } catch {}
+        usageTotals.p2pSync += Number(usage.P2pSyncCount || usage.p2pSyncCount || 0);
+        usageTotals.songCreator += Number(usage.SongCreatorCount || usage.songCreatorCount || 0);
+        usageTotals.saveBackup += Number(usage.SaveBackupCount || usage.saveBackupCount || 0);
+        usageTotals.saveRestore += Number(usage.SaveRestoreCount || usage.saveRestoreCount || 0);
+        usageTotals.importArchive += Number(usage.ImportArchiveCount || usage.importArchiveCount || 0);
+        usageTotals.exportPack += Number(usage.ExportPackCount || usage.exportPackCount || 0);
+        usageTotals.friendsAdded += Number(usage.FriendsAddedCount || usage.friendsAddedCount || 0);
+        const backupCount = parseBackupHashes(u.backup_code_hash).length;
+        return {
+          friendCode: u.friend_code,
+          username: u.username,
+          email: u.email || "",
+          activityStatus: live?.activityStatus || (isOnline ? (u.activity_status || "Online") : "Offline"),
+          isOnline,
+          songCount: Number(u.song_count || 0),
+          showcaseSong: live?.showcaseSong || u.showcase_song || "",
+          appVersion: u.app_version || "1.0.0",
+          hasPassword: Boolean(u.recovery_hash),
+          backupCodesRemaining: backupCount,
+          hasSecurityQuestions: Boolean(u.sec_q1),
+          lastSeenUtc: Number(u.last_seen_utc || 0)
+        };
+      });
+
+      const msgsByTicket = new Map();
+      for (const m of (msgsRes.results || [])) {
+        if (!msgsByTicket.has(m.ticket_id)) msgsByTicket.set(m.ticket_id, []);
+        msgsByTicket.get(m.ticket_id).push({
+          id: m.id,
+          senderRole: m.sender_role,
+          senderName: m.sender_name,
+          message: m.message,
+          rstCode: m.rst_code || "",
+          createdAt: m.created_at
+        });
+      }
+
+      const tickets = (ticketsRes.results || []).map(t => ({
+        id: t.id,
+        friendCode: t.friend_code || "",
+        claimedUsername: t.claimed_username || "",
+        email: t.email || "",
+        category: t.category || "Support",
+        page: t.page || "General",
+        subject: t.subject || "",
+        status: t.status || "Open",
+        selfRecoveredVia: t.self_recovered_via || "",
+        appVersion: t.app_version || "1.0.0",
+        isBetterGh3: Boolean(t.is_better_gh3),
+        createdAt: t.created_at,
+        updatedAt: t.updated_at,
+        messages: msgsByTicket.get(t.id) || []
+      }));
+
+      const resetRequests = (resetsRes.results || []).map(r => ({
+        id: r.id,
+        friendCode: r.friend_code,
+        username: r.username,
+        email: r.email,
+        status: r.status,
+        deliveryMethod: r.delivery_method || "",
+        lastError: r.last_error || "",
+        selfRecoveredVia: r.self_recovered_via || "",
+        createdAt: r.created_at,
+        sentAt: r.sent_at || 0,
+        expiresAt: r.expires_at || 0
+      }));
+
+      return jsonResp({
+        ok: true,
+        totalUsers: users.length,
+        onlineUsers: users.filter(u => u.isOnline).length,
+        totalFriendships: Number(friendsCountRow?.cnt || 0),
+        totalCustomSongs: users.reduce((s, u) => s + u.songCount, 0),
+        globalBroadcast: annRow?.value || "",
+        usageTotals,
+        users,
+        tickets,
+        resetRequests
+      });
+    }
+
+    // POST /api/admin/broadcast -> Set or clear Global Announcement Banner
+    if (path === "/api/admin/broadcast" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const adminAuth = verifyAdminSecret(request, env);
+      if (!adminAuth.ok) return jsonResp({ ok: false, error: adminAuth.error }, adminAuth.status);
+
+      const body = await request.json().catch(() => ({}));
+      const msg = String(body.message || "").trim().slice(0, 280);
+      const now = Math.floor(Date.now() / 1000);
+      await env.DB.prepare(
+        "INSERT INTO admin_state (key, value, updated_at) VALUES ('global_broadcast', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+      ).bind(msg, now).run();
+
+      await broadcastToAllWs(env, { type: "BROADCAST_UPDATED", announcement: msg, updatedAt: now });
+      return jsonResp({ ok: true, announcement: msg });
+    }
+
+    // POST /api/admin/support/reply -> Admin reply (with optional 15m RST code delivery)
+    if (path === "/api/admin/support/reply" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const adminAuth = verifyAdminSecret(request, env);
+      if (!adminAuth.ok) return jsonResp({ ok: false, error: adminAuth.error }, adminAuth.status);
+
+      const body = await request.json().catch(() => ({}));
+      const ticketId = String(body.ticketId || "").trim();
+      let replyText = String(body.message || "").trim().slice(0, 2000);
+      const issueReset = Boolean(body.issueReset);
+      if (!ticketId || (!replyText && !issueReset)) return jsonResp({ ok: false, error: "ticketId and message required" }, 400);
+
+      const ticket = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(ticketId).first();
+      if (!ticket) return jsonResp({ ok: false, error: "ticket_not_found" }, 404);
+
+      let rstCode = "";
+      if (issueReset) {
+        const targetIdent = ticket.friend_code || ticket.claimed_username;
+        const user = await env.DB.prepare(
+          "SELECT friend_code, username FROM users WHERE friend_code = ? OR username_lower = ?"
+        ).bind(normCode(targetIdent), String(targetIdent || "").toLowerCase()).first();
+        if (!user) return jsonResp({ ok: false, error: "account_not_found" }, 404);
+        const issued = await issueOneTimeResetForUser(env, user);
+        rstCode = issued.resetCode;
+        if (!replyText) replyText = `Here is your 15-minute one-time Reset Code: ${rstCode}`;
+      }
+
+      const now = Math.floor(Date.now() / 1000);
+      const msgId = crypto.randomUUID().slice(0, 12);
+      await env.DB.prepare(
+        "INSERT INTO support_messages (id, ticket_id, sender_role, sender_name, message, rst_code, created_at) VALUES (?, ?, 'admin', 'GH3-Sync Admin', ?, ?, ?)"
+      ).bind(msgId, ticketId, replyText, rstCode, now).run();
+
+      const nextStatus = String(body.status || (issueReset ? "Resolved" : "Investigating"));
+      await env.DB.prepare("UPDATE support_tickets SET status = ?, updated_at = ? WHERE id = ?")
+        .bind(nextStatus, now, ticketId).run();
+
+      if (ticket.friend_code) {
+        await broadcastToTargets(env, [ticket.friend_code], {
+          type: "SUPPORT_REPLY",
+          ticketId,
+          message: replyText,
+          rstCode,
+          createdAt: now
+        });
+      }
+      await broadcastToAllWs(env, { type: "SUPPORT_TICKET_REPLY", ticketId, message: replyText, rstCode, createdAt: now });
+      return jsonResp({ ok: true, messageId: msgId, rstCode, status: nextStatus });
+    }
+
+    // POST /api/admin/support/status -> Update ticket status
+    if (path === "/api/admin/support/status" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const adminAuth = verifyAdminSecret(request, env);
+      if (!adminAuth.ok) return jsonResp({ ok: false, error: adminAuth.error }, adminAuth.status);
+
+      const body = await request.json().catch(() => ({}));
+      const ticketId = String(body.ticketId || "").trim();
+      const status = String(body.status || "Resolved").trim();
+      await env.DB.prepare("UPDATE support_tickets SET status = ?, updated_at = ? WHERE id = ?")
+        .bind(status, Math.floor(Date.now() / 1000), ticketId).run();
+      return jsonResp({ ok: true, ticketId, status });
+    }
+
+    // POST /api/admin/reset-requests/report -> Report SMTP failover send result from GH3-Sync-Admin
+    if (path === "/api/admin/reset-requests/report" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const adminAuth = verifyAdminSecret(request, env);
+      if (!adminAuth.ok) return jsonResp({ ok: false, error: adminAuth.error }, adminAuth.status);
+
+      const body = await request.json().catch(() => ({}));
+      const requestId = String(body.requestId || "").trim();
+      const ok = Boolean(body.ok);
+      const errMsg = String(body.error || "").slice(0, 240);
+      const expiresAt = Number(body.expiresAt || 0);
+      const now = Math.floor(Date.now() / 1000);
+
+      const nextStatus = ok ? "Sent (Admin SMTP)" : "Failed";
+      await env.DB.prepare(`
+        UPDATE reset_requests SET
+          status = ?,
+          delivery_method = 'admin_smtp',
+          last_error = ?,
+          sent_at = CASE WHEN ? = 'Sent (Admin SMTP)' THEN ? ELSE sent_at END,
+          expires_at = CASE WHEN ? > 0 THEN ? ELSE expires_at END,
+          updated_at = ?
+        WHERE id = ?
+      `).bind(nextStatus, ok ? "" : errMsg, nextStatus, now, expiresAt, expiresAt, now, requestId).run();
+
+      return jsonResp({ ok: true });
+    }
+
+    // POST /api/admin/cleanup-guests -> Purge leftover anonymous/unverified guest clutter
+    if (path === "/api/admin/cleanup-guests" && request.method === "POST") {
+      await ensureSchemaColumns(env.DB);
+      const adminAuth = verifyAdminSecret(request, env);
+      if (!adminAuth.ok) return jsonResp({ ok: false, error: adminAuth.error }, adminAuth.status);
+
+      const res = await env.DB.prepare(
+        "DELETE FROM users WHERE COALESCE(recovery_hash, '') = '' AND (username_lower LIKE 'guest\\_%' ESCAPE '\\' OR username_lower LIKE 'player\\_%' ESCAPE '\\' OR username_lower = 'player')"
+      ).run();
+      return jsonResp({ ok: true, deleted: res.meta?.changes || 0 });
+    }
+
     // POST /api/admin/issue-reset -> Owner fallback one-time 15-minute reset code (requires Cloudflare ADMIN_SECRET)
     if (path === "/api/admin/issue-reset" && request.method === "POST") {
       await ensureSchemaColumns(env.DB);
-      const secret = String(env.ADMIN_SECRET || "").trim();
-      if (!secret) return jsonResp({ ok: false, error: "admin_secret_not_configured" }, 503);
-
-      const authHdr = request.headers.get("Authorization") || "";
-      const presented = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : "";
-      if (!timingSafeEq(presented, secret)) return jsonResp({ ok: false, error: "forbidden" }, 403);
+      const adminAuth = verifyAdminSecret(request, env);
+      if (!adminAuth.ok) return jsonResp({ ok: false, error: adminAuth.error }, adminAuth.status);
 
       const body = await request.json().catch(() => ({}));
       const ident = String(body.identifier || "").trim();
@@ -990,21 +1501,7 @@ export default {
       ).bind(normCode(ident), ident.toLowerCase()).first();
       if (!user) return jsonResp({ ok: false, error: "account_not_found" }, 404);
 
-      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      const rnd = new Uint8Array(8);
-      crypto.getRandomValues(rnd);
-      let raw = "";
-      for (let i = 0; i < 8; i++) raw += alphabet[rnd[i] % alphabet.length];
-      const resetCode = `RST-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
-
-      const verifier = await sha256Hex(`gh3sync-auth-v1:${resetCode}`);
-      const resetHash = await sha256Hex(`${user.friend_code}:${verifier}`);
-      const expiresAt = Math.floor(Date.now() / 1000) + 900;
-
-      await env.DB.prepare(
-        "UPDATE users SET reset_code_hash = ?, reset_expires_at = ?, updated_at = ? WHERE friend_code = ?"
-      ).bind(resetHash, expiresAt, Math.floor(Date.now() / 1000), user.friend_code).run();
-
+      const { resetCode, expiresAt } = await issueOneTimeResetForUser(env, user);
       return jsonResp({ ok: true, friendCode: user.friend_code, username: user.username, resetCode, expiresAt });
     }
 
@@ -1041,7 +1538,7 @@ export class PresenceRoom {
   }
 
   getSocketForCode(code) {
-    const clean = normCode(code);
+    const clean = String(code || "").toUpperCase() === "__ADMIN__" ? "__ADMIN__" : normCode(code);
     for (const ws of this.state.getWebSockets()) {
       try {
         const meta = ws.deserializeAttachment();
@@ -1057,7 +1554,7 @@ export class PresenceRoom {
     for (const ws of this.state.getWebSockets()) {
       try {
         const meta = ws.deserializeAttachment();
-        if (meta && meta.code) {
+        if (meta && meta.code && meta.code !== "__ADMIN__") {
           const prev = this.presenceMap.get(meta.code) || {};
           out[meta.code] = {
             activityStatus: prev.activityStatus || meta.activityStatus || "Online",
@@ -1081,12 +1578,15 @@ export class PresenceRoom {
     const url = new URL(request.url);
 
     if (request.headers.get("Upgrade") === "websocket") {
-      const code = normCode(url.searchParams.get("code"));
+      const rawCode = String(url.searchParams.get("code") || "").trim();
+      const code = rawCode.toUpperCase() === "__ADMIN__" ? "__ADMIN__" : normCode(rawCode);
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.state.acceptWebSocket(server);
       server.serializeAttachment({ code, connectedAt: Date.now(), activityStatus: "Online" });
-      this.presenceMap.set(code, { activityStatus: "Online", showcaseSong: "", lastSeen: Date.now() });
+      if (code !== "__ADMIN__") {
+        this.presenceMap.set(code, { activityStatus: "Online", showcaseSong: "", lastSeen: Date.now() });
+      }
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -1119,6 +1619,18 @@ export class PresenceRoom {
             delivered++;
           } catch {}
         }
+      }
+      return jsonResp({ ok: true, delivered });
+    }
+
+    if (url.pathname === "/broadcast-all" && request.method === "POST") {
+      const data = await request.json().catch(() => ({}));
+      let delivered = 0;
+      for (const ws of this.state.getWebSockets()) {
+        try {
+          ws.send(JSON.stringify({ kind: "signal", payload: data.payload }));
+          delivered++;
+        } catch {}
       }
       return jsonResp({ ok: true, delivered });
     }

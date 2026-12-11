@@ -120,6 +120,7 @@
 
                     <Button x:Name="StreamerPrivacyBtn" Content="👁 Privacy" Style="{StaticResource OutlineButton}" Padding="10,7" Margin="0,0,6,0" Click="StreamerPrivacyBtn_Click" ToolTip="Streamer Privacy Mode — instantly hides IPs, PINs, Friend Codes &amp; Tunnel URLs on screen"/>
                     <Button x:Name="QuickPaletteBtn" Content="⚡ Ctrl+K" Style="{StaticResource OutlineButton}" Padding="10,7" Margin="0,0,6,0" Click="QuickPaletteBtn_Click" ToolTip="Open Spotlight Quick-Command Palette (Ctrl+K)"/>
+                    <Button x:Name="HeaderSupportBtn" Content="💬 Support" Style="{StaticResource OutlineButton}" Padding="10,7" Margin="0,0,6,0" Click="OpenSupportBtn_Click" ToolTip="Send Feedback, Report an Issue, or Live Chat with Admin"/>
                     <Button x:Name="HeaderSignUpBtn" Content="✨ Sign Up" Style="{StaticResource FlameButton}" Padding="11,7" Margin="0,0,6,0" Visibility="Collapsed" Click="OpenAccountSignUpBtn_Click"/>
                     <Button x:Name="HeaderSignInBtn" Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="11,7" Margin="0,0,6,0" Visibility="Collapsed" Click="OpenAccountSignInBtn_Click"/>
                     <Button Content="▶ Launch GH3" Style="{StaticResource GreenButton}" Padding="13,7" Margin="0,0,8,0" Click="LaunchGh3Btn_Click"/>
@@ -165,6 +166,23 @@
                     <TextBlock x:Name="WhatsNewSubtitleText" Text="• Built-In Custom Song Studio &amp; Stem Tools • Clone Hero Converter • Global Friend Directory, Offline Requests &amp; P2P Setlist Sync • OpenSpy Ready" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
                 </StackPanel>
                 <Button Grid.Column="2" Content="✕" Style="{StaticResource OutlineButton}" Padding="10,4" VerticalAlignment="Center" Click="DismissWhatsNewBanner_Click" ToolTip="Dismiss What's New"/>
+            </Grid>
+        </Border>
+
+        <!-- ==================== GLOBAL ADMIN BROADCAST BANNER ==================== -->
+        <Border x:Name="GlobalBroadcastBanner" Grid.Row="2" Visibility="Collapsed"
+                Background="#0F1B2E" BorderBrush="#38BDF8" BorderThickness="0,0,0,1" Padding="18,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Background="#38BDF8" CornerRadius="4" Padding="7,2" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBlock Text="NOTICE" FontSize="10" FontWeight="Black" Foreground="#000000"/>
+                </Border>
+                <TextBlock x:Name="GlobalBroadcastText" Grid.Column="1" Text="" FontSize="12.5" FontWeight="SemiBold" Foreground="#E0F2FE" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                <Button Grid.Column="2" Content="✕" Style="{StaticResource OutlineButton}" Padding="9,3" VerticalAlignment="Center" Click="DismissGlobalBroadcast_Click"/>
             </Grid>
         </Border>
 
@@ -2259,7 +2277,10 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <TextBlock Text="Favorite / Signature Song (Shown to Friends)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,4"/>
+                                    <TextBlock Text="Email (Optional — Recommended for Password Reset &amp; Support)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="AccountEmailBox" Margin="0,0,0,10"/>
+
+                                    <TextBlock Text="Favorite / Signature Song (Shown to Friends)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,4"/>
                                     <DockPanel Margin="0,0,0,12">
                                         <Button x:Name="AccountPreviewShowcaseBtn" DockPanel.Dock="Right" Content="▶ Preview" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="8,0,0,0" Click="PreviewShowcaseBtn_Click"/>
                                         <ComboBox x:Name="AccountShowcaseCombo" SelectionChanged="AccountShowcaseCombo_SelectionChanged"/>
