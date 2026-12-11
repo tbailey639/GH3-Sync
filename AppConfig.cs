@@ -207,6 +207,8 @@ public class AppConfigData
     public bool UseBuiltInRelay { get; set; } = true;
     public bool UseOpenSpyMultiplayer { get; set; } = false;
     public Dictionary<string, long> UnfriendedTimestampsUtc { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool HasClaimedStageName { get; set; } = false;
+    public string AccountSecretProtected { get; set; } = "";
 }
 
 public static class AppConfig
@@ -277,6 +279,12 @@ public static class AppConfig
                         {
                             Current.WorkerRelayUrl = AppConfigData.DefaultWorkerRelayUrl;
                             migratedRelay = true;
+                        }
+                        if (!Current.HasClaimedStageName &&
+                            !string.IsNullOrWhiteSpace(Current.Username) &&
+                            !Current.Username.StartsWith("Player_", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Current.HasClaimedStageName = true;
                         }
                         EnsureSeedCreatedSongs();
                         if (migratedRelay) Save();

@@ -289,7 +289,7 @@ public class FriendService
         return new FriendLookupResult
         {
             Found = false,
-            Error = $"No player found with Stage Name or Friend Code '{q}'. Make sure your friend has GH3-Sync open online!"
+            Error = $"No player found with Stage Name or Friend Code '{q}'. Make sure they've launched GH3-Sync v1.0.0+ at least once to join the directory."
         };
     }
 
@@ -554,7 +554,7 @@ public class FriendService
         {
             Found = false,
             FriendCode = cleanCode,
-            Error = $"Player with Friend Code {cleanCode} not found online. Make sure your friend has GH3-Sync open!"
+            Error = $"Player with Friend Code {cleanCode} was not found in the directory yet. Make sure they've launched GH3-Sync v1.0.0+ at least once."
         };
     }
 

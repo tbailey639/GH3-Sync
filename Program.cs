@@ -2588,13 +2588,20 @@ else
                 wpfApp.MainWindow = mainWin;
                 mainWin.Closed += (_, _) => wpfApp.Shutdown();
 
-                // Smoothly fade out splash screen before displaying MainWindow to guarantee zero white background flash
-                try { await splash.FadeOutAndCloseAsync(); } catch { try { splash.Close(); } catch { } }
-
+                // Pre-render the dark MainWindow GPU frame behind the Topmost SplashWindow BEFORE revealing it (zero white flash)
+                mainWin.ShowInTaskbar = false;
+                mainWin.Opacity = 0.001;
+                mainWin.WindowState = System.Windows.WindowState.Normal;
                 mainWin.Visibility = System.Windows.Visibility.Visible;
-                mainWin.Opacity = 1;
                 mainWin.Show();
+                await mainWin.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+                await Task.Delay(120);
+
+                mainWin.ShowInTaskbar = true;
+                mainWin.Opacity = 1;
                 mainWin.Activate();
+
+                try { await splash.FadeOutAndCloseAsync(); } catch { try { splash.Close(); } catch { } }
                 _ = gpuInitTask.ContinueWith(_ =>
                     mainWin.Dispatcher.BeginInvoke(() => mainWin.RefreshGpuTelemetryDisplay()),
                     TaskScheduler.Default);

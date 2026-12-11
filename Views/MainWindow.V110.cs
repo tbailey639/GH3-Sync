@@ -116,7 +116,6 @@ public partial class MainWindow
             ("🎯 Audio / Video Lag Calibration", "12-beat hardware latency calibration mini-game", () => CalibrateLagBtn_Click(this, new RoutedEventArgs())),
             ("🛡️ Run Live Security Self-Test", "Probe local lockdown, CSRF shield, HMAC & DPAPI vault", () => { NavSettings.IsChecked = true; SettingsSubTab_Click(TabSetSecurityBtn, new RoutedEventArgs()); RunSecuritySelfTestBtn_Click(this, new RoutedEventArgs()); }),
             ("🎰 Spin Encore Roulette", "Pick a random installed custom song", () => SpinRouletteBtn_Click(this, new RoutedEventArgs())),
-            ("🌐 Toggle HTTPS Quick Tunnel", "Zero-config Cloudflare HTTPS tunnel for CGNAT P2P", () => { NavP2P.IsChecked = true; ToggleTunnelBtn_Click(this, new RoutedEventArgs()); }),
             ("🎸 Concert Medley Builder", "Stitch 2–4 songs into one continuous Concert Medley", () => MedleyBuilderBtn_Click(this, new RoutedEventArgs())),
             ("⚖️ Chart Quality Scorecard", "Compare Note Count, Peak NPS, HOPO%, Grades & Tiers", () => CompareChartsBtn_Click(this, new RoutedEventArgs())),
             ("🏆 Tour Stats & Trophies Wall", "View lifetime notes hit, FCs & unlocked trophies", () => TrophiesWallBtn_Click(this, new RoutedEventArgs())),

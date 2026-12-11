@@ -10,7 +10,10 @@ CREATE TABLE IF NOT EXISTS users (
     activity_status TEXT DEFAULT 'Online',
     song_count INTEGER DEFAULT 0,
     showcase_song TEXT DEFAULT '',
-    app_version TEXT DEFAULT '1.6.0',
+    app_version TEXT DEFAULT '1.0.0',
+    recovery_salt TEXT DEFAULT '',
+    recovery_hash TEXT DEFAULT '',
+    encrypted_friends_json TEXT DEFAULT '',
     last_seen_utc INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );

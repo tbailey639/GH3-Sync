@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -1613,6 +1614,227 @@ public class SignalingRelayService
                     HandleSignalJson(msgProp.GetString() ?? "", id);
                 }
             }
+        }
+        catch { }
+    }
+
+    // ==================== LIGHTWEIGHT STAGE NAME CLAIM & ACCOUNT RECOVERY ====================
+    public static string GenerateRecoveryKey()
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        Span<char> buf = stackalloc char[12];
+        for (int i = 0; i < 12; i++)
+            buf[i] = chars[RandomNumberGenerator.GetInt32(chars.Length)];
+        return $"ROCK-{new string(buf[..4])}-{new string(buf[4..8])}-{new string(buf[8..12])}";
+    }
+
+    public static string ComputeAccountVerifierHex(string secret)
+    {
+        var raw = Encoding.UTF8.GetBytes("gh3sync-auth-v1:" + (secret ?? "").Trim());
+        return Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
+    }
+
+    public static string BuildEncryptedFriendsSnapshot(string secret)
+    {
+        var cleanSecret = (secret ?? "").Trim();
+        if (string.IsNullOrEmpty(cleanSecret)) return "";
+        try
+        {
+            var minimal = (AppConfig.Current.Friends ?? new List<FriendEntry>())
+                .Select(f => new { f.FriendCode, f.Username, f.LastAddress, f.IsTrusted, f.AddedAt })
+                .ToList();
+            var jsonBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(minimal));
+            return Convert.ToBase64String(SecurityService.EncryptWithPassphrase(jsonBytes, cleanSecret));
+        }
+        catch { return ""; }
+    }
+
+    public async Task<(bool Ok, bool Available, string OwnerCode)> CheckUsernameAvailabilityAsync(string username)
+    {
+        var clean = (username ?? "").Trim();
+        if (!IsWorkerConfigured() || clean.Length < 2)
+            return (false, clean.Length >= 2, "");
+        try
+        {
+            var url = $"{GetWorkerBaseUrl()}/api/check-username?username={Uri.EscapeDataString(clean)}&friendCode={Uri.EscapeDataString(NormalizeCode(AppConfig.Current.FriendCode))}";
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var resp = await _http.GetAsync(url, cts.Token);
+            if (!resp.IsSuccessStatusCode) return (false, false, "");
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            bool avail = doc.RootElement.TryGetProperty("available", out var ap) && ap.GetBoolean();
+            string owner = doc.RootElement.TryGetProperty("ownerCode", out var op) ? op.GetString() ?? "" : "";
+            return (true, avail, owner);
+        }
+        catch { return (false, false, ""); }
+    }
+
+    public async Task<(bool Ok, string Message)> ClaimStageNameAccountAsync(string stageName, string recoveryOrPassphrase)
+    {
+        var cleanName = (stageName ?? "").Trim();
+        var cleanSecret = (recoveryOrPassphrase ?? "").Trim();
+        if (cleanName.Length < 2) return (false, "Stage Name must be at least 2 characters.");
+        if (cleanSecret.Length < 4) return (false, "Recovery Key or Passphrase must be at least 4 characters.");
+
+        var normCode = NormalizeCode(AppConfig.Current.FriendCode);
+        if (!IsWorkerConfigured())
+        {
+            AppConfig.Current.Username = cleanName;
+            AppConfig.Current.HasClaimedStageName = true;
+            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
+            AppConfig.Save();
+            return (true, $"Stage Name '{cleanName}' saved locally.");
+        }
+
+        try
+        {
+            var payloadJson = JsonSerializer.Serialize(new
+            {
+                friendCode = normCode,
+                username = cleanName,
+                authVerifier = ComputeAccountVerifierHex(cleanSecret),
+                pubkeySpki = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
+                encryptedFriendsB64 = BuildEncryptedFriendsSnapshot(cleanSecret),
+                appVersion = UpdateService.CurrentAppVersion
+            });
+
+            using var req = BuildSignedWorkerPost("/api/account/claim", payloadJson, normCode);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var resp = await _http.SendAsync(req, cts.Token);
+            var bodyTxt = await resp.Content.ReadAsStringAsync(cts.Token);
+
+            if ((int)resp.StatusCode == 409)
+                return (false, $"Stage Name '{cleanName}' is already claimed by another player. Try a different Stage Name or recover it with your Recovery Key.");
+
+            if (!resp.IsSuccessStatusCode)
+                return (false, $"Could not claim Stage Name (HTTP {(int)resp.StatusCode}): {bodyTxt}");
+
+            AppConfig.Current.Username = cleanName;
+            AppConfig.Current.HasClaimedStageName = true;
+            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
+            AppConfig.Save();
+            _ = PublishHeartbeatAsync(normCode, cleanName, "");
+            return (true, $"Stage Name '{cleanName}' claimed and protected with Recovery Key!");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Claim error: {ex.Message}");
+        }
+    }
+
+    public async Task<(bool Ok, string Message, string RestoredUsername, string RestoredCode, int RestoredFriendsCount)> RecoverAccountAsync(
+        string stageNameOrCode, string recoveryOrPassphrase)
+    {
+        var ident = (stageNameOrCode ?? "").Trim();
+        var cleanSecret = (recoveryOrPassphrase ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(ident) || string.IsNullOrWhiteSpace(cleanSecret))
+            return (false, "Enter both your Stage Name (or Friend Code) and Recovery Key / Passphrase.", "", "", 0);
+
+        if (!IsWorkerConfigured())
+            return (false, "Relay service is not configured.", "", "", 0);
+
+        try
+        {
+            var eps = BestEndpointsProvider?.Invoke() ?? new List<string>();
+            var payloadJson = JsonSerializer.Serialize(new
+            {
+                identifier = ident,
+                authVerifier = ComputeAccountVerifierHex(cleanSecret),
+                newPubkeySpki = SecurityServiceInstance?.HostPublicKeyBase64 ?? "",
+                endpoints = CollectNormalizedEndpoints("", eps)
+            });
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{GetWorkerBaseUrl()}/api/account/recover")
+            {
+                Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
+            };
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var resp = await _http.SendAsync(req, cts.Token);
+            var bodyTxt = await resp.Content.ReadAsStringAsync(cts.Token);
+
+            if ((int)resp.StatusCode == 404)
+                return (false, $"No account found for '{ident}'.", "", "", 0);
+            if ((int)resp.StatusCode == 403)
+                return (false, "Incorrect Recovery Key or Passphrase (or no recovery was saved on that account).", "", "", 0);
+            if (!resp.IsSuccessStatusCode)
+                return (false, $"Recovery failed (HTTP {(int)resp.StatusCode}).", "", "", 0);
+
+            using var doc = JsonDocument.Parse(bodyTxt);
+            var root = doc.RootElement;
+            string restoredCode = NormalizeCode(root.TryGetProperty("friendCode", out var fcP) ? fcP.GetString() ?? "" : "");
+            string restoredName = root.TryGetProperty("username", out var unP) ? unP.GetString() ?? ident : ident;
+            string encFriendsB64 = root.TryGetProperty("encryptedFriendsB64", out var efP) ? efP.GetString() ?? "" : "";
+
+            if (string.IsNullOrWhiteSpace(restoredCode))
+                return (false, "Server returned invalid account record.", "", "", 0);
+
+            AppConfig.Current.FriendCode = restoredCode;
+            AppConfig.Current.Username = restoredName;
+            AppConfig.Current.HasClaimedStageName = true;
+            AppConfig.Current.AccountSecretProtected = AppConfig.ProtectSecret(cleanSecret);
+            AppConfig.Current.Friends ??= new List<FriendEntry>();
+
+            int restoredFriends = 0;
+            if (!string.IsNullOrWhiteSpace(encFriendsB64))
+            {
+                try
+                {
+                    var plain = SecurityService.DecryptWithPassphrase(Convert.FromBase64String(encFriendsB64), cleanSecret);
+                    using var fDoc = JsonDocument.Parse(plain);
+                    if (fDoc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in fDoc.RootElement.EnumerateArray())
+                        {
+                            var fCode = NormalizeCode(el.TryGetProperty("FriendCode", out var c) ? c.GetString() ?? "" : "");
+                            if (string.IsNullOrWhiteSpace(fCode) || fCode.Equals(restoredCode, StringComparison.OrdinalIgnoreCase)) continue;
+                            var fName = el.TryGetProperty("Username", out var u) ? u.GetString() ?? "Player" : "Player";
+                            var fAddr = el.TryGetProperty("LastAddress", out var a) ? a.GetString() ?? "" : "";
+                            bool fTrusted = el.TryGetProperty("IsTrusted", out var t) && t.GetBoolean();
+                            if (!AppConfig.Current.Friends.Any(x => x.FriendCode.Equals(fCode, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                AppConfig.Current.Friends.Add(new FriendEntry
+                                {
+                                    FriendCode = fCode,
+                                    Username = fName,
+                                    LastAddress = fAddr,
+                                    IsTrusted = fTrusted,
+                                    TrustToken = fTrusted ? FriendService.DeriveSharedSecret(restoredCode, fCode) : ""
+                                });
+                                restoredFriends++;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            AppConfig.Save();
+            Stop();
+            Start();
+            _ = PublishHeartbeatAsync(restoredCode, restoredName, "");
+            return (true, $"Recovered '{restoredName}' ({restoredCode}) with {restoredFriends} restored friend(s)!", restoredName, restoredCode, restoredFriends);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Recovery error: {ex.Message}", "", "", 0);
+        }
+    }
+
+    public async Task BackupEncryptedFriendsToWorkerAsync()
+    {
+        if (!IsWorkerConfigured() || string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected)) return;
+        var secret = AppConfig.UnprotectSecret(AppConfig.Current.AccountSecretProtected);
+        if (string.IsNullOrWhiteSpace(secret)) return;
+        try
+        {
+            var normCode = NormalizeCode(AppConfig.Current.FriendCode);
+            var payload = JsonSerializer.Serialize(new
+            {
+                friendCode = normCode,
+                encryptedFriendsB64 = BuildEncryptedFriendsSnapshot(secret)
+            });
+            using var req = BuildSignedWorkerPost("/api/account/backup-friends", payload, normCode);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var _ = await _http.SendAsync(req, cts.Token);
         }
         catch { }
     }

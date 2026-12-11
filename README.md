@@ -1,70 +1,67 @@
 # GH3-Sync
 
-**Created by Mad Scientist ([tbailey639](https://github.com/tbailey639))**
-
-**GH3-Sync** is a companion application, custom song creator, Clone Hero converter, and P2P setlist synchronizer for **Guitar Hero III PC / BetterGH3**.
+A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets players sync custom songs peer-to-peer, manage friends, create new playable charts, convert Clone Hero tracks, and protect career save files.
 
 ---
 
-## Features
+## Core Features
 
-### 1. P2P Song Sync, Trusted Network & Temporary Lobby Sessions
-* **Trusted-Friends-Only Downloads:** Only verified **Trusted Friends** can download custom song packages from your library. Regular friends using a Session PIN can view your setlist only.
-* **Temporary Lobby Session Mode:** Sync friends' songs temporarily for a multiplayer session — GH3-Sync snapshots your pre-session `customs.pak.xen` and saves, lets you click **Keep Song** on any track you want to keep, and automatically removes temporary files and restores `customs.pak.xen` when `GH3.exe` closes (or on **End Session & Clean Up**).
-* **Active Lobby Setlist (10-Song Auto-Sync Cap):** Tag up to **10** custom songs (configurable 1–25) in **My Customs** to auto-sync on connect so large libraries never flood a friend's drive. Includes a **Trusted Friend Quick-Select** dropdown and a **100% Lobby Matched** readiness indicator.
-* **Smart `customs.pak.xen` Songlist Merging:** Synced and imported songs merge cleanly into your existing `DATA\customs.pak.xen` without overwriting your installed customs or resetting an active custom save.
-* **Security & Privacy:** End-to-end AES-256-GCM encryption, headers-only auth (`X-GH3-Trust-Token` / `X-GH3-PIN`), Windows DPAPI encryption for stored Trust Tokens, SHA-256 verification on synced songs and app updates, per-IP rate limiting, concurrent download limits, and an **Online/Offline P2P** toggle that immediately closes UPnP port `7373`.
+### Peer-to-Peer Song Library Sync
+- **Side-by-Side Comparison**: Connect with a friend to compare installed Guitar Hero III custom songs and see what is missing on either side.
+- **Direct & Relayed Transfers**: Transfers songs directly over your local network or UPnP/NAT traversal when available, falling back automatically to an encrypted WebSocket relay when peers are behind strict NATs.
+- **Library Management**: Scan `DATA\SONGS`, inspect `.sgh` setlists, remove duplicate or unwanted custom tracks, and launch batch actions directly from your song list.
 
-### 2. ONOGAMI Song Creator & Bundled Compiler
-* **Built-In Compilation:** Bundles Honeycomb/GH-Toolkit-Core and FFmpeg directly into GH3-Sync so `.pak.xen` charts and `.fsb.xen` / `.dat.xen` soundbanks compile directly into BetterGH3 with zero leftover temporary files or duplicated binaries.
-* **Dynamic Variable Tempo Maps:** Measure-by-measure beat tracking in `[SyncTrack]` keeps fretboard beat lines, lighting, and band animations synced even on live recordings.
-* **Pitch-Mapped Auto-Charting:** Generates 4-difficulty charts (`Easy`, `Medium`, `Hard`, `Expert`) with **Casual / Standard / Shredder** chart feel and **Guitar / Bass / Vocals** instrument focus.
-* **6-Stem Separation (Demucs `htdemucs_6s` + Basic Pitch):** 1-click installer under **Tools & Stems** isolates `guitar.wav`, `bass.wav`, `drums.wav`, `vocals.wav`, and `piano.wav` into `%APPDATA%\GH3-Sync\tools\ai` (including cached model weights via `TORCH_HOME`), preserved automatically across updates and selectable to keep or remove during uninstall.
-* **Batch Song Queue:** Queue multiple songs and compile them in a single run.
+### Stage Names, Friends & Offline Requests
+- **Claimed Stage Names**: Reserve a unique Stage Name with a generated Recovery Key and optional passphrase so you can restore your identity and encrypted friends list on any PC.
+- **Offline Friend Search & Requests**: Look up friends by Stage Name or Friend Code even when they are offline, and deliver pending requests as soon as they open the app.
+- **Cryptographic Friend Verification**: Peer connections verify mutual friendship and public-key signatures before sharing setlists or files.
 
-### 3. 1-Click Clone Hero / YARG Converter & Archive Import
-* Import any **Clone Hero / YARG** song folder or `.zip` (`song.ini`, `notes.chart` / `notes.mid`, and `.ogg` / `.mp3` / `.wav` stems) with zip-bomb and file-type security scanning.
-* Import `.gh3song` / `.gh3pack` archives cleanly into your existing `DATA\customs.pak.xen` while preserving creator attribution (`Made with GH3-Sync` vs `Imported (Clone Hero)`).
-* Supports **drag-and-drop** anywhere on the window.
+### Onogami Song Creator
+- **Audio to Playable GH3 Song**: Turn an MP3, OGG, WAV, or FLAC file into a ready-to-play Guitar Hero III custom song installed directly into your game directory.
+- **Stem Isolation & Charting**: Separates guitar, bass, rhythm, drums, vocals, and crowd chanting tracks, detects BPM/beatgrids, and charts sustained notes, chords, and solos across Expert, Hard, Medium, and Easy difficulties.
+- **Re-Chart & Batch Mode**: Queue multiple songs from your library to re-chart or refresh crowd audio together.
+- **Practice & Preview Highway**: Preview notes scrolling down the five-fret highway in real time before building.
 
-### 4. Settings, Custom Themes & Component Compatibility
-* **Dedicated Tabbed Settings Page:**
-  * **General & Paths:** Game/songs paths, Online/Offline P2P toggle, minimize-on-launch, Lobby Setlist cap, and a **1-Click Clean Duplicate & Temp Files** maintenance tool.
-  * **Appearance:** Instant live switching between **Dark GH3 Theme** *(Legends of Rock Stage)* and **Light GH3 Theme** *(Backstage Amp & Steel)*.
-  * **Updates & Compatibility:** Checks GH3-Sync, Honeycomb, BetterGH3, FFmpeg, and Demucs/Basic Pitch versions, runs a **5-Point Compatibility Self-Test**, and supports automatic rollback if a stem package update fails verification.
-  * **About, Credits & Logs:** Version info, credits, known limitations, and diagnostic log viewer.
-* **Library Management & QoL:** Launch GH3 button, single-instance window restore from tray, built-in Audio & Guitar Stem Preview Player, Edit Song Info & Volume Mixer, Favorites, Sorting, Selective Pack Export, and individual song deletion that automatically strips entries from `DATA\customs.pak.xen`.
+### Clone Hero Converter
+- **One-Click & Batch Conversion**: Import Clone Hero `.chart` or `.mid` song folders and compile them into Guitar Hero III PC format with album art, audio stems, and setlist entries.
 
-### 5. Paired Career Save Profiles & First-Time Detection
-* Automatically detects on first launch whether your Guitar Hero III custom save (`Honeycomb}{Honeycomb`) has been set up yet and offers a 1-click vanilla career save backup.
-* Saves named snapshots pairing your career save (`s000.d`, `toc.dat`) **together with its matching `DATA\customs.pak.xen`** so restoring a profile works cleanly without corrupt-save errors.
-
----
-
-## Known Limitations
-* The first time custom songs are added to a vanilla Guitar Hero III save, the game prompts for a one-time save reset. After that initial custom profile is created, additional songs merge cleanly into `DATA\customs.pak.xen`. Back up your vanilla profile in **Career Saves** first if you want to preserve it.
-* Restoring a Career Save snapshot rolls back both your career save file and your custom song list together so they remain matched.
+### Career Saves & Online Setup
+- **Save Backups & Repair**: Back up `.sgh` career progress files locally and repair common save corruption issues.
+- **OpenSpy Patcher**: Configure Guitar Hero III PC to connect to community OpenSpy servers with automatic hosts restoration.
 
 ---
 
 ## Installation
-Download and run **`GH3-Sync-Setup.exe`** from the [Latest Release](https://github.com/tbailey639/GH3-Sync/releases/latest). Existing users on `v1.0.0` can click **Check Updates → Update Now** inside the app.
+
+1. Download **`GH3-Sync-Setup.exe`** from the [Latest Release](https://github.com/tbailey639/GH3-Sync/releases/latest).
+2. *(Optional, removes Windows publisher prompt on first run)* Download `MadScientist.cer` and run `Install-Certificate.bat` as Administrator to trust the `Mad Scientist` code-signing certificate in your local Trusted Root & Trusted Publishers store.
+3. Run **`GH3-Sync-Setup.exe`** and launch **GH3-Sync**.
+4. Choose your **Stage Name**, click **Claim & Protect Name** if you want a Recovery Key, and point the app to your **Guitar Hero III** installation folder if it was not detected automatically.
 
 ---
 
-## Credits & Acknowledgments
-Developed by **Mad Scientist** ([github.com/tbailey639](https://github.com/tbailey639)).
+## Building from Source
 
-Built with gratitude to the open-source projects and Guitar Hero modding community:
-* **[Honeycomb-GUI & GH-Toolkit-Core](https://github.com/AddyMills/Honeycomb-GUI)** — AddyMills & Neversoft modding community
-* **[Demucs (`htdemucs_6s`)](https://github.com/facebookresearch/demucs)** — Alexandre Défossez et al. (Meta AI Research)
-* **[Basic Pitch](https://github.com/spotify/basic-pitch)** — Spotify Audio Intelligence Lab
-* **[BetterGH3](https://github.com/marchellodev/BetterGH3)** — Marchello & the BetterGH3 Team
-* **[FFmpeg](https://ffmpeg.org/)**, **[FMOD](https://www.fmod.com/)**, **[NAudio](https://github.com/naudio/NAudio)**, **[DryWetMidi](https://github.com/melanchall/drywetmidi)**, **[python-build-standalone](https://github.com/astral-sh/python-build-standalone)**
+Requirements on Windows x64:
+- **.NET 10 SDK** (`net10.0-windows`)
+- **Inno Setup 6** (`ISCC.exe`) for building `GH3-Sync-Setup.exe`
 
-See [CREDITS.md](CREDITS.md) for full notices.
+```powershell
+dotnet publish GH3-Sync.csproj -c Release -r win-x64 --self-contained true
+powershell -NoProfile -ExecutionPolicy Bypass -File dist\build_and_sign.ps1
+bin\Release\net10.0-windows\win-x64\publish\GH3-Sync.exe --self-test
+```
+
+---
+
+## Credits
+
+- Created by **Mad Scientist**
+- Charting and conversion workflow powered by **Onogami**, **Onyx** (`onyxite-customs`), **Demucs**, **Basic Pitch**, and **FFmpeg**
+- Relay and directory signaling backed by **Cloudflare Workers & D1**
 
 ---
 
 ## License
-Licensed under the **PolyForm Noncommercial License 1.0.0**. Free for personal and community gaming use. Commercial use is prohibited.
+
+Released under the [MIT License](LICENSE).

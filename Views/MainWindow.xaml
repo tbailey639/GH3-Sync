@@ -13,6 +13,11 @@
         AllowDrop="True"
         Visibility="Hidden"
         Opacity="1"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        RenderOptions.BitmapScalingMode="HighQuality"
         Drop="Window_Drop"
         DragOver="Window_DragOver"
         PreviewKeyDown="Window_PreviewKeyDown">
@@ -71,7 +76,7 @@
                             <TextBlock Text="GH3" FontSize="21" FontWeight="Black" Foreground="{DynamicResource TextPrimary}"/>
                             <TextBlock Text="-SYNC" FontSize="21" FontWeight="Black" Foreground="{DynamicResource FlameGradient}"/>
                             <Border Background="{DynamicResource VersionBadgeBg}" BorderBrush="{DynamicResource VersionBadgeBorder}" BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.6.1" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.0.0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
                             </Border>
                         </StackPanel>
                         <TextBlock Text="Guitar Hero III Companion  •  Studio Edition  •  by Mad Scientist" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
@@ -154,8 +159,8 @@
                     <TextBlock Text="WHAT'S NEW" FontSize="10.5" FontWeight="Black" Foreground="#000000"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.6.1: Built-In Global Relay, Chunked Sync &amp; Snappy Tray/UI Engine" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
-                    <TextBlock x:Name="WhatsNewSubtitleText" Text="• Built-In Cloudflare D1/WS Relay Active Out-of-the-Box • Multi-Chunk Relay Song Sync • Zero-Lag Tab &amp; Tray Engine" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.0.0 — Custom Song Studio &amp; P2P Multiplayer Companion" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
+                    <TextBlock x:Name="WhatsNewSubtitleText" Text="• Built-In Custom Song Studio &amp; Stem Tools • Clone Hero Converter • Global Friend Directory, Offline Requests &amp; P2P Setlist Sync • OpenSpy Ready" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
                 </StackPanel>
                 <Button Grid.Column="2" Content="✕" Style="{StaticResource OutlineButton}" Padding="10,4" VerticalAlignment="Center" Click="DismissWhatsNewBanner_Click" ToolTip="Dismiss What's New"/>
             </Grid>
@@ -257,20 +262,31 @@
             <!-- CONTENT PAGES + AMBIENT STAGE SPOTLIGHTS -->
             <Grid Grid.Column="1" ClipToBounds="True">
                 <!-- Drifting Ambient Concert Stage Spotlights (toggleable via UI Animations setting) -->
-                <Canvas x:Name="StageSpotlightOverlay" IsHitTestVisible="False" Opacity="0.34">
-                    <Ellipse x:Name="StageSpot1" Width="520" Height="520" Canvas.Left="60" Canvas.Top="-140">
+                <Canvas x:Name="StageSpotlightOverlay" IsHitTestVisible="False" Opacity="0.85">
+                    <Ellipse x:Name="StageSpot1" Width="680" Height="680" Canvas.Left="40" Canvas.Top="-180">
                         <Ellipse.Fill>
                             <RadialGradientBrush>
-                                <GradientStop Color="#44F97316" Offset="0"/>
+                                <GradientStop Color="#8CF97316" Offset="0"/>
+                                <GradientStop Color="#38F97316" Offset="0.45"/>
                                 <GradientStop Color="#00F97316" Offset="1"/>
                             </RadialGradientBrush>
                         </Ellipse.Fill>
                     </Ellipse>
-                    <Ellipse x:Name="StageSpot2" Width="540" Height="540" Canvas.Left="520" Canvas.Top="240">
+                    <Ellipse x:Name="StageSpot2" Width="700" Height="700" Canvas.Left="460" Canvas.Top="180">
                         <Ellipse.Fill>
                             <RadialGradientBrush>
-                                <GradientStop Color="#383B82F6" Offset="0"/>
+                                <GradientStop Color="#783B82F6" Offset="0"/>
+                                <GradientStop Color="#303B82F6" Offset="0.45"/>
                                 <GradientStop Color="#003B82F6" Offset="1"/>
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Ellipse x:Name="StageSpot3" Width="560" Height="560" Canvas.Left="300" Canvas.Top="-120">
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop Color="#5CEAB308" Offset="0"/>
+                                <GradientStop Color="#22F59E0B" Offset="0.45"/>
+                                <GradientStop Color="#00F59E0B" Offset="1"/>
                             </RadialGradientBrush>
                         </Ellipse.Fill>
                     </Ellipse>
@@ -1044,10 +1060,31 @@
                                            FontSize="12.5" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,0"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="AccountClaimMenuBtn" Content="🔑 Account &amp; Recovery" Style="{StaticResource BlueButton}" Padding="12,6" Margin="0,0,8,0" Click="OpenAccountClaimBtn_Click" ToolTip="Claim a permanent Stage Name with a Recovery Key or sign in on a new PC"/>
                                 <Button x:Name="ViewMyProfileBtn" Content="👤 My Profile" Style="{StaticResource OutlineButton}" Padding="12,6" Margin="0,0,8,0" Click="ViewMyProfileBtn_Click" ToolTip="View your full Rockstar Profile, Achievements, and Showcase Track"/>
                                 <Button x:Name="NotificationsBtn" Content="🔔 Notifications (0)" Style="{StaticResource OutlineButton}" Padding="12,6" Click="NotificationsBtn_Click" ToolTip="Friend requests, play-together invites, and unlocked achievements"/>
                             </StackPanel>
                         </Grid>
+
+                        <!-- Claim Stage Name & Recovery Banner (Shown until player claims Stage Name) -->
+                        <Border x:Name="ClaimAccountBanner" Visibility="Collapsed" Style="{StaticResource GhCard}"
+                                Background="#131926" BorderBrush="#38BDF8" BorderThickness="1.5" Margin="0,0,0,12" Padding="14">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="🎸 Claim Your Stage Name or Recover an Existing Account" FontSize="14.5" FontWeight="Bold" Foreground="#7DD3FC"/>
+                                    <TextBlock Text="Reserve your unique Stage Name in the global directory and get a Recovery Key so you never lose your name or friends if you change PCs."
+                                               FontSize="12" Foreground="#CBD5E1" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <Button Content="✨ Claim Stage Name" Style="{StaticResource FlameButton}" Padding="13,6" Margin="0,0,8,0" Click="OpenAccountClaimBtn_Click"/>
+                                    <Button Content="🔑 Sign In / Recover" Style="{StaticResource OutlineButton}" Padding="12,6" Click="OpenAccountRecoverBtn_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
 
                         <!-- Notifications Center Panel (Toggled via NotificationsBtn) -->
                         <Border x:Name="NotificationsPanel" Visibility="Collapsed" Style="{StaticResource GhCard}"
@@ -1144,21 +1181,13 @@
                         <StackPanel x:Name="FriendsListPanel"/>
 
                         <!-- Advanced Network / Offline LAN Expander (Collapsed by default) -->
-                        <Expander Header="⚙️ Advanced Network Settings (Optional / Offline LAN Only)"
+                        <Expander Header="⚙️ Advanced Network Settings (Optional / Direct LAN Only)"
                                   Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,16,0,0" IsExpanded="False">
                             <Border Style="{StaticResource GhCard}" Padding="12" Margin="0,6,0,0">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,8">
-                                        <TextBlock Text="Direct Host/IP: " Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBox x:Name="DirectAddressBox" ToolTip="e.g. 192.168.1.50:7373 or my-ddns.org:7373" FontFamily="Consolas"/>
-                                    </DockPanel>
-                                    <StackPanel Orientation="Horizontal" Visibility="Collapsed">
-                                        <Button x:Name="FriendsStartTunnelBtn" Content="🌐 Restart Internet Tunnel" Style="{StaticResource BlueButton}" Padding="10,5" Margin="0,0,8,0" Click="FriendsToggleTunnelBtn_Click"/>
-                                        <TextBlock x:Name="FriendsTunnelHeadline" Text="Tunnel: Automatic" FontSize="11" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="FriendsTunnelStatusIcon" Text="" Visibility="Collapsed"/>
-                                        <TextBlock x:Name="FriendsTunnelDetail" Text="" Visibility="Collapsed"/>
-                                    </StackPanel>
-                                </StackPanel>
+                                <DockPanel>
+                                    <TextBlock Text="Direct Host/IP: " Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="DirectAddressBox" ToolTip="e.g. 192.168.1.50:7373" FontFamily="Consolas"/>
+                                </DockPanel>
                             </Border>
                         </Expander>
                     </StackPanel>
@@ -1452,14 +1481,10 @@
                                 <StackPanel>
                                     <TextBlock Text="Network Diagnostic Status" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource CardInfoTitle}" Margin="0,0,0,4"/>
                                     <TextBlock x:Name="P2pNetworkSummary" Text="Public IP &amp; NAT Status..." FontSize="11.5" Foreground="{DynamicResource TextSecondary}"/>
-                                    <TextBlock x:Name="P2pPinSummary" Text="Session Pairing PIN: ------" FontSize="11.5" Foreground="{DynamicResource CardWarnTitle}" FontFamily="Consolas" Margin="0,2,0,4"/>
-                                    <TextBlock x:Name="MeshNetworkSummaryText" Text="Mesh Interface Status..." FontSize="11" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,2"/>
-                                    <TextBlock x:Name="TunnelStatusText" Text="HTTPS Tunnel Status..." FontSize="11" FontFamily="Consolas" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,8" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="P2pPinSummary" Text="Session Pairing PIN: ------" FontSize="11.5" Foreground="{DynamicResource CardWarnTitle}" FontFamily="Consolas" Margin="0,2,0,8"/>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                         <Button Content="Refresh NAT / UPnP" Style="{StaticResource OutlineButton}" Padding="8,4" Margin="0,0,6,0" Click="RefreshNatBtn_Click"/>
-                                        <Button x:Name="StartTunnelBtn" Content="🌐 Restart HTTPS Tunnel" Style="{StaticResource BlueButton}" Padding="8,4" Margin="0,0,6,0" Click="ToggleTunnelBtn_Click" Visibility="Collapsed"/>
-                                        <Button Content="Rescan Mesh" Style="{StaticResource OutlineButton}" Padding="8,4" Margin="0,0,6,0" Click="RescanMeshBtn_Click"/>
                                         <Button x:Name="CopyLobbyInviteBtn" Content="Copy Invite String" Style="{StaticResource OutlineButton}" Padding="8,4" Margin="0,0,6,0" Click="CopyLobbyInviteBtn_Click"/>
                                         <CheckBox x:Name="ExpiringInviteChk" Content="4-Hour Expiring Token" FontSize="11" VerticalAlignment="Center"/>
                                     </StackPanel>
@@ -1601,13 +1626,10 @@
                                     </DockPanel>
 
                                     <TextBlock Text="Custom Songs Project Directory" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                    <DockPanel Margin="0,0,0,12">
+                                    <DockPanel Margin="0,0,0,14">
                                         <Button DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="SettingsBrowseSongsPath_Click"/>
                                         <TextBox x:Name="SettingsSongsPathBox"/>
                                     </DockPanel>
-
-                                    <TextBlock Text="Custom Compiler Path (Leave blank to use bundled Honeycomb engine)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="SettingsHoneycombPathBox" Margin="0,0,0,14"/>
 
                                     <TextBlock Text="Behavior &amp; P2P Privacy" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,10"/>
                                     <CheckBox x:Name="SettingsDirectInstallChk" Content="Install imported and synced songs directly into Guitar Hero III" Margin="0,0,0,8"/>
@@ -2078,7 +2100,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock x:Name="CreditsVersionTitle" Text="GH3-Sync v1.6.1 — Created by Mad Scientist" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                        <TextBlock x:Name="CreditsVersionTitle" Text="GH3-Sync v1.0.0 — Created by Mad Scientist" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
                                             <TextBlock Text="GitHub: " FontSize="12.5" Foreground="{DynamicResource TextMuted}"/>
                                             <TextBlock FontSize="12.5">
@@ -2089,7 +2111,7 @@
                                                 <Hyperlink NavigateUri="https://github.com/tbailey639/GH3-Sync" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource CardInfoTitle}">GH3-Sync Repository</Hyperlink>
                                             </TextBlock>
                                         </StackPanel>
-                                        <TextBlock x:Name="AboutUpdateStatus" Text="Version 1.6.1 (Built-In Global Relay, Chunked CGNAT Song Sync &amp; Snappy UI/Tray)" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock x:Name="AboutUpdateStatus" Text="Version 1.0.0 — Guitar Hero III Custom Song Studio &amp; P2P Multiplayer Companion" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="Check for Updates" Style="{StaticResource FlameButton}" VerticalAlignment="Center" Click="CheckUpdatesBtn_Click"/>
                                 </Grid>
@@ -2315,7 +2337,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock x:Name="UpdateGuitarTitle" Text="Installing Update" FontSize="20" FontWeight="Black" Foreground="#F8FAFC"/>
                                 <Border Background="#172554" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="12,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="UpdateGuitarVersionBadge" Text="v1.4.4" FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC" FontFamily="Consolas"/>
+                                    <TextBlock x:Name="UpdateGuitarVersionBadge" Text="v1.0.0" FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC" FontFamily="Consolas"/>
                                 </Border>
                             </StackPanel>
                             <TextBlock x:Name="UpdateGuitarStatusText" Text="Preparing silent update with your existing configuration..."

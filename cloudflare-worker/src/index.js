@@ -68,6 +68,33 @@ function jsonResp(obj, status = 200) {
   });
 }
 
+async function sha256Hex(str) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str || "")));
+  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEq(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  if (sa.length === 0 || sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  return diff === 0;
+}
+
+let _recoveryColsReady = false;
+async function ensureRecoveryColumns(db) {
+  if (_recoveryColsReady) return;
+  for (const col of [
+    "recovery_salt TEXT DEFAULT ''",
+    "recovery_hash TEXT DEFAULT ''",
+    "encrypted_friends_json TEXT DEFAULT ''"
+  ]) {
+    try { await db.prepare(`ALTER TABLE users ADD COLUMN ${col}`).run(); } catch {}
+  }
+  _recoveryColsReady = true;
+}
+
 async function verifySignedCaller(request, env, claimedCode, bodyText) {
   const code = normCode(claimedCode);
   if (!code) return { ok: false, error: "missing_code" };
@@ -175,7 +202,7 @@ export default {
         String(body.activityStatus || "Online").slice(0, 64),
         Number(body.songCount || 0),
         String(body.showcaseSong || "").slice(0, 128),
-        String(body.appVersion || "1.6.0").slice(0, 24),
+        String(body.appVersion || "1.0.0").slice(0, 24),
         now, now
       ).run();
 
@@ -344,6 +371,131 @@ export default {
         await env.DB.prepare("DELETE FROM inbox_events WHERE id = ? AND target_code = ?").bind(String(id), code).run();
       }
       return jsonResp({ ok: true, acked: ids.length });
+    }
+
+    // GET /api/check-username?username=...&friendCode=... -> Live Stage Name availability check
+    if (path === "/api/check-username" && request.method === "GET") {
+      const uname = String(url.searchParams.get("username") || "").trim();
+      const myCode = normCode(url.searchParams.get("friendCode"));
+      if (uname.length < 2) return jsonResp({ ok: true, available: false, reason: "too_short" });
+      const row = await env.DB.prepare(
+        "SELECT friend_code FROM users WHERE username_lower = ?"
+      ).bind(uname.toLowerCase()).first();
+      const available = !row || (myCode && row.friend_code === myCode);
+      return jsonResp({ ok: true, available, ownerCode: row?.friend_code || "" });
+    }
+
+    // POST /api/account/claim -> Claim permanent Stage Name + Recovery/Passphrase hash + E2EE friends backup
+    if (path === "/api/account/claim" && request.method === "POST") {
+      await ensureRecoveryColumns(env.DB);
+      const rawBody = await request.text();
+      let body;
+      try { body = JSON.parse(rawBody); } catch { return jsonResp({ error: "invalid_json" }, 400); }
+
+      const code = normCode(body.friendCode);
+      const username = String(body.username || "").trim().slice(0, 48);
+      const authVerifier = String(body.authVerifier || "").trim();
+      if (!code || username.length < 2) return jsonResp({ error: "friendCode and valid username required" }, 400);
+
+      const auth = await verifySignedCaller(request, env, code, rawBody);
+      if (!auth.ok) return jsonResp({ error: auth.error }, 403);
+
+      const unameLower = username.toLowerCase();
+      const taken = await env.DB.prepare(
+        "SELECT friend_code FROM users WHERE username_lower = ? AND friend_code != ?"
+      ).bind(unameLower, code).first();
+      if (taken) {
+        return jsonResp({ ok: false, error: "username_taken", ownerCode: taken.friend_code }, 409);
+      }
+
+      const now = Math.floor(Date.now() / 1000);
+      const spki = body.pubkeySpki || auth.pubkeySpki || "";
+      const fp = spki ? await computeFingerprint(spki) : "";
+      let salt = "";
+      let recHash = "";
+      if (authVerifier.length >= 16) {
+        const saltBytes = new Uint8Array(16);
+        crypto.getRandomValues(saltBytes);
+        salt = Array.from(saltBytes).map(b => b.toString(16).padStart(2, "0")).join("");
+        recHash = await sha256Hex(`${salt}:${authVerifier}`);
+      }
+      const encFriends = String(body.encryptedFriendsB64 || "");
+
+      await env.DB.prepare(`
+        INSERT INTO users (friend_code, username, username_lower, pubkey_spki, pubkey_fp, endpoints_json, activity_status, song_count, showcase_song, app_version, recovery_salt, recovery_hash, encrypted_friends_json, last_seen_utc, updated_at)
+        VALUES (?, ?, ?, ?, ?, '[]', 'Online', 0, '', ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(friend_code) DO UPDATE SET
+          username = excluded.username,
+          username_lower = excluded.username_lower,
+          pubkey_spki = CASE WHEN users.pubkey_spki = '' THEN excluded.pubkey_spki ELSE users.pubkey_spki END,
+          pubkey_fp = CASE WHEN users.pubkey_fp = '' THEN excluded.pubkey_fp ELSE users.pubkey_fp END,
+          recovery_salt = CASE WHEN excluded.recovery_salt != '' THEN excluded.recovery_salt ELSE users.recovery_salt END,
+          recovery_hash = CASE WHEN excluded.recovery_hash != '' THEN excluded.recovery_hash ELSE users.recovery_hash END,
+          encrypted_friends_json = CASE WHEN excluded.encrypted_friends_json != '' THEN excluded.encrypted_friends_json ELSE users.encrypted_friends_json END,
+          last_seen_utc = excluded.last_seen_utc,
+          updated_at = excluded.updated_at
+      `).bind(code, username, unameLower, spki, fp, String(body.appVersion || "1.0.0").slice(0, 24), salt, recHash, encFriends, now, now).run();
+
+      return jsonResp({ ok: true, friendCode: code, username });
+    }
+
+    // POST /api/account/recover -> Recover account on new PC & rotate D1 pubkey_spki to new machine key
+    if (path === "/api/account/recover" && request.method === "POST") {
+      await ensureRecoveryColumns(env.DB);
+      const rawBody = await request.text();
+      let body;
+      try { body = JSON.parse(rawBody); } catch { return jsonResp({ error: "invalid_json" }, 400); }
+
+      const ident = String(body.identifier || "").trim();
+      const authVerifier = String(body.authVerifier || "").trim();
+      const newSpki = String(body.newPubkeySpki || "").trim();
+      if (!ident || !authVerifier || !newSpki) return jsonResp({ error: "identifier, authVerifier, and newPubkeySpki required" }, 400);
+
+      const identCode = normCode(ident);
+      const identLower = ident.toLowerCase();
+      const user = await env.DB.prepare(
+        "SELECT friend_code, username, recovery_salt, recovery_hash, encrypted_friends_json FROM users WHERE friend_code = ? OR username_lower = ?"
+      ).bind(identCode, identLower).first();
+
+      if (!user) return jsonResp({ ok: false, error: "account_not_found" }, 404);
+      if (!user.recovery_salt || !user.recovery_hash) return jsonResp({ ok: false, error: "no_recovery_configured" }, 403);
+
+      const candidateHash = await sha256Hex(`${user.recovery_salt}:${authVerifier}`);
+      if (!timingSafeEq(candidateHash, user.recovery_hash)) {
+        return jsonResp({ ok: false, error: "invalid_recovery_credentials" }, 403);
+      }
+
+      const now = Math.floor(Date.now() / 1000);
+      const fp = await computeFingerprint(newSpki);
+      const endpointsJson = JSON.stringify(Array.isArray(body.endpoints) ? body.endpoints.slice(0, 8) : []);
+
+      await env.DB.prepare(
+        "UPDATE users SET pubkey_spki = ?, pubkey_fp = ?, endpoints_json = ?, last_seen_utc = ?, updated_at = ? WHERE friend_code = ?"
+      ).bind(newSpki, fp, endpointsJson, now, now, user.friend_code).run();
+
+      return jsonResp({
+        ok: true,
+        friendCode: user.friend_code,
+        username: user.username,
+        encryptedFriendsB64: user.encrypted_friends_json || ""
+      });
+    }
+
+    // POST /api/account/backup-friends -> Update encrypted friends backup in D1 (ECDSA-signed)
+    if (path === "/api/account/backup-friends" && request.method === "POST") {
+      await ensureRecoveryColumns(env.DB);
+      const rawBody = await request.text();
+      let body;
+      try { body = JSON.parse(rawBody); } catch { return jsonResp({ error: "invalid_json" }, 400); }
+
+      const code = normCode(body.friendCode);
+      const auth = await verifySignedCaller(request, env, code, rawBody);
+      if (!auth.ok) return jsonResp({ error: auth.error }, 403);
+
+      const enc = String(body.encryptedFriendsB64 || "");
+      await env.DB.prepare("UPDATE users SET encrypted_friends_json = ?, updated_at = ? WHERE friend_code = ?")
+        .bind(enc, Math.floor(Date.now() / 1000), code).run();
+      return jsonResp({ ok: true });
     }
 
     return jsonResp({ error: "not_found" }, 404);

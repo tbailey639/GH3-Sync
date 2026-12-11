@@ -160,6 +160,17 @@ public partial class MainWindow : Window
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateSolidBrush(uint crColor);
 
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr hDC, ref Win32Rect lprc, IntPtr hbr);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hWnd, out Win32Rect lpRect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Rect { public int Left, Top, Right, Bottom; }
+
+    private IntPtr _darkBgBrush;
+
     private static IntPtr SetClassLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong)
     {
         if (IntPtr.Size == 8)
@@ -322,11 +333,11 @@ public partial class MainWindow : Window
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
             {
-                // Set Win32 window background brush to dark #090A0F to prevent any default white brush flash
-                var darkBrush = CreateSolidBrush(0x000F0A09); // BGR for #090A0F
-                if (darkBrush != IntPtr.Zero)
+                // Paint Win32 background #090A0F immediately so no white frame can ever appear
+                _darkBgBrush = CreateSolidBrush(0x000F0A09); // BGR for #090A0F
+                if (_darkBgBrush != IntPtr.Zero)
                 {
-                    SetClassLongPtr(hwnd, -10 /* GCLP_HBRBACKGROUND */, darkBrush);
+                    SetClassLongPtr(hwnd, -10 /* GCLP_HBRBACKGROUND */, _darkBgBrush);
                 }
 
                 var source = HwndSource.FromHwnd(hwnd);
@@ -339,9 +350,10 @@ public partial class MainWindow : Window
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_ERASEBKGND = 0x0014;
-        if (msg == WM_ERASEBKGND)
+        if (msg == WM_ERASEBKGND && _darkBgBrush != IntPtr.Zero && wParam != IntPtr.Zero)
         {
-            // Suppress default Win32 white brush erase during window creation & redraw
+            if (GetClientRect(hwnd, out var rc))
+                FillRect(wParam, ref rc, _darkBgBrush);
             handled = true;
             return (IntPtr)1;
         }
@@ -357,6 +369,11 @@ public partial class MainWindow : Window
             int dark = string.Equals(AppConfig.Current.ThemeMode, "Light", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
             DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int)); // Windows 10 1809-1909
+            if (dark == 1)
+            {
+                int capColor = 0x000F0A09; // DWMWA_CAPTION_COLOR (#090A0F)
+                DwmSetWindowAttribute(hwnd, 35, ref capColor, sizeof(int));
+            }
             int cornerPref = 2;
             DwmSetWindowAttribute(hwnd, 33, ref cornerPref, sizeof(int));
         }
@@ -419,7 +436,7 @@ public partial class MainWindow : Window
             if (AppConfig.Current.LastSeenWhatsNewVersion != UpdateService.CurrentAppVersion)
             {
                 WhatsNewBanner.Visibility = Visibility.Visible;
-                if (WhatsNewTitleText != null) WhatsNewTitleText.Text = $"🎸 GH3-Sync v{UpdateService.CurrentAppVersion}: Onogami Studio v3, Full-Song Chants & OpenSpy Multi-Path P2P";
+                if (WhatsNewTitleText != null) WhatsNewTitleText.Text = $"🎸 GH3-Sync v{UpdateService.CurrentAppVersion} — Custom Song Studio & P2P Multiplayer Companion";
             }
             else
             {
@@ -427,42 +444,48 @@ public partial class MainWindow : Window
             }
         }
 
+        if (ClaimAccountBanner != null)
+            ClaimAccountBanner.Visibility = AppConfig.Current.HasClaimedStageName ? Visibility.Collapsed : Visibility.Visible;
+
         RefreshAllUiState();
         _ = RefreshOpenSpyReadinessAsync();
 
-        // First-time custom song save setup check (only prompts if Honeycomb}{Honeycomb save doesn't exist yet!)
-        if (!AppConfig.Current.HasAcknowledgedFirstTimeSaveNotice && _gh3.IsDetected && _gh3.IsFirstTimeCustomSetupNeeded())
+        // Defer first-time setup prompt & update check cleanly until first frame is rendered
+        _ = Dispatcher.BeginInvoke(new Action(async () =>
         {
-            var choice = WpfMessageBox.Show(
-                "First-Time Custom Songs Save Notice\n\n" +
-                "GH3-Sync detected that this Guitar Hero III installation has not yet completed the one-time custom songs save setup.\n\n" +
-                "The first time you add a custom song, Guitar Hero III will prompt you to reset your save file to create your custom profile. " +
-                "After that one-time reset, all future custom songs, imports, and P2P synced songs merge cleanly without resetting your saves again.\n\n" +
-                "Would you like GH3-Sync to back up your current vanilla career save right now?",
-                "GH3-Sync — First-Time Save Protection",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Information);
-
-            if (choice == MessageBoxResult.Yes)
+            if (!AppConfig.Current.HasAcknowledgedFirstTimeSaveNotice && _gh3.IsDetected && _gh3.IsFirstTimeCustomSetupNeeded())
             {
-                try
+                var choice = WpfMessageBox.Show(
+                    "First-Time Custom Songs Save Notice\n\n" +
+                    "GH3-Sync detected that this Guitar Hero III installation has not yet completed the one-time custom songs save setup.\n\n" +
+                    "The first time you add a custom song, Guitar Hero III will prompt you to reset your save file to create your custom profile. " +
+                    "After that one-time reset, all future custom songs, imports, and P2P synced songs merge cleanly without resetting your saves again.\n\n" +
+                    "Would you like GH3-Sync to back up your current vanilla career save right now?",
+                    "GH3-Sync — First-Time Save Protection",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (choice == MessageBoxResult.Yes)
                 {
-                    var snap = _saves.BackupCurrentSaves("Vanilla Career Backup (First Launch)", "Vanilla Career Backup", _gh3.GamePath);
-                    RefreshSaveBackups();
-                    WpfMessageBox.Show($"Backed up your vanilla career save ('{snap.ProfileName}', {snap.FileCount} files) to Career Saves!",
-                        "Backup Created", MessageBoxButton.OK, MessageBoxImage.Information);
+                    try
+                    {
+                        var snap = _saves.BackupCurrentSaves("Vanilla Career Backup (First Launch)", "Vanilla Career Backup", _gh3.GamePath);
+                        RefreshSaveBackups();
+                        WpfMessageBox.Show($"Backed up your vanilla career save ('{snap.ProfileName}', {snap.FileCount} files) to Career Saves!",
+                            "Backup Created", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    catch { }
                 }
-                catch { }
+
+                AppConfig.Current.HasAcknowledgedFirstTimeSaveNotice = true;
+                AppConfig.Save();
             }
 
-            AppConfig.Current.HasAcknowledgedFirstTimeSaveNotice = true;
-            AppConfig.Save();
-        }
-
-        if (AppConfig.Current.AutoCheckUpdates)
-        {
-            await RunUpdateCheckAsync(silentIfUpToDate: true);
-        }
+            if (AppConfig.Current.AutoCheckUpdates)
+            {
+                await RunUpdateCheckAsync(silentIfUpToDate: true);
+            }
+        }), DispatcherPriority.ApplicationIdle);
     }
 
     private void DismissWhatsNewBanner_Click(object sender, RoutedEventArgs e)
@@ -656,10 +679,15 @@ public partial class MainWindow : Window
         // 2. Softly drifting concert stage spotlights
         if (StageSpot1 != null && StageSpot2 != null)
         {
-            Canvas.SetLeft(StageSpot1, 80 + Math.Sin(_animPhase * 0.28) * 140);
-            Canvas.SetTop(StageSpot1, -130 + Math.Cos(_animPhase * 0.22) * 55);
-            Canvas.SetLeft(StageSpot2, Math.Max(300, ActualWidth * 0.45) + Math.Cos(_animPhase * 0.24) * 130);
-            Canvas.SetTop(StageSpot2, 220 + Math.Sin(_animPhase * 0.30) * 65);
+            Canvas.SetLeft(StageSpot1, 40 + Math.Sin(_animPhase * 0.28) * 160);
+            Canvas.SetTop(StageSpot1, -160 + Math.Cos(_animPhase * 0.22) * 65);
+            Canvas.SetLeft(StageSpot2, Math.Max(280, ActualWidth * 0.42) + Math.Cos(_animPhase * 0.24) * 140);
+            Canvas.SetTop(StageSpot2, 160 + Math.Sin(_animPhase * 0.30) * 75);
+            if (StageSpot3 != null)
+            {
+                Canvas.SetLeft(StageSpot3, Math.Max(160, ActualWidth * 0.24) + Math.Sin(_animPhase * 0.19) * 120);
+                Canvas.SetTop(StageSpot3, -120 + Math.Cos(_animPhase * 0.25) * 45);
+            }
         }
 
         // 3. Rising "Lou's Inferno" Concert Stage Embers & Floating 5-Fret Sparks
@@ -5401,119 +5429,32 @@ public partial class MainWindow : Window
         AudioWaveformAndSfxService.PlayStarPowerChime();
     }
 
-    private async void CopyOnlineInviteBtn_Click(object sender, RoutedEventArgs e)
+    private void CopyOnlineInviteBtn_Click(object sender, RoutedEventArgs e)
     {
         string addr = "";
-        if (_tunnel.IsTunnelActive && !string.IsNullOrWhiteSpace(_tunnel.ActiveTunnelUrl))
+        var meshUrl = _tunnel.GetPreferredMeshUrl();
+        if (!string.IsNullOrWhiteSpace(meshUrl))
         {
-            addr = _tunnel.ActiveTunnelUrl!;
+            addr = meshUrl;
+        }
+        else if (!string.IsNullOrWhiteSpace(AppConfig.Current.CustomPublicAddress))
+        {
+            addr = AppConfig.Current.CustomPublicAddress.Trim();
         }
         else
         {
-            var meshUrl = _tunnel.GetPreferredMeshUrl();
-            if (!string.IsNullOrWhiteSpace(meshUrl))
-            {
-                addr = meshUrl;
-            }
-            else if (!string.IsNullOrWhiteSpace(AppConfig.Current.CustomPublicAddress))
-            {
-                addr = AppConfig.Current.CustomPublicAddress.Trim();
-            }
-            else
-            {
-                bool isGh3Running = Process.GetProcessesByName("GH3").Length > 0;
-                var result = isGh3Running ? MessageBoxResult.Yes : WpfMessageBox.Show(
-                    "To invite a friend across the internet (different houses/Wi-Fi), GH3-Sync can start a free, encrypted Cloudflare HTTPS Quick Tunnel with zero router port forwarding.\n\nStart Internet Tunnel now?",
-                    "Start Internet Tunnel for Online Invite?",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-
-                if (result == MessageBoxResult.Yes)
-                {
-                    if (FriendsStartTunnelBtn != null)
-                    {
-                        FriendsStartTunnelBtn.IsEnabled = false;
-                        FriendsStartTunnelBtn.Content = "Starting Tunnel...";
-                    }
-                    try
-                    {
-                        var (ok, urlOrErr) = await _tunnel.StartQuickTunnelAsync(step => Dispatcher.Invoke(() => {
-                            if (FriendsTunnelDetail != null) FriendsTunnelDetail.Text = step;
-                        }));
-                        RefreshMeshAndTunnelStatus();
-                        if (ok && !string.IsNullOrWhiteSpace(_tunnel.ActiveTunnelUrl))
-                        {
-                            addr = _tunnel.ActiveTunnelUrl;
-                        }
-                        else
-                        {
-                            if (!isGh3Running)
-                            {
-                                WpfMessageBox.Show($"Could not start tunnel: {urlOrErr}\nFalling back to public IP.", "Tunnel Notice", MessageBoxButton.OK, MessageBoxImage.Warning);
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        if (FriendsStartTunnelBtn != null) FriendsStartTunnelBtn.IsEnabled = true;
-                        RefreshMeshAndTunnelStatus();
-                    }
-                }
-
-                if (string.IsNullOrEmpty(addr))
-                {
-                    addr = !string.IsNullOrEmpty(_nat.PublicIp) ? $"{_nat.PublicIp}:{_nat.ExternalPort ?? _port}" : $"127.0.0.1:{_port}";
-                }
-            }
+            addr = !string.IsNullOrEmpty(_nat.PublicIp) ? $"{_nat.PublicIp}:{_nat.ExternalPort ?? _port}" : $"127.0.0.1:{_port}";
         }
 
         if (!addr.StartsWith("http://") && !addr.StartsWith("https://"))
         {
-            addr = (addr.Contains(".trycloudflare.com", StringComparison.OrdinalIgnoreCase) || addr.EndsWith(":443")) ? "https://" + addr : "http://" + addr;
+            addr = addr.EndsWith(":443") ? "https://" + addr : "http://" + addr;
         }
 
         var invite = $"{_friends.Profile.FriendCode}@{addr}";
         System.Windows.Clipboard.SetText(invite);
         ShowStageToast("📋 ONLINE INVITE COPIED!", $"{_friends.Profile.Username} • {invite}", "#22C55E");
         AudioWaveformAndSfxService.PlayStarPowerChime();
-    }
-
-    private async void FriendsToggleTunnelBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_tunnel.IsTunnelActive)
-        {
-            _tunnel.StopTunnel();
-            RefreshMeshAndTunnelStatus();
-            ShowStageToast("INTERNET TUNNEL STOPPED", "Cloudflare Quick Tunnel disconnected cleanly.", "#EAB308");
-            return;
-        }
-
-        if (FriendsStartTunnelBtn != null)
-        {
-            FriendsStartTunnelBtn.IsEnabled = false;
-            FriendsStartTunnelBtn.Content = "Starting Tunnel...";
-        }
-        try
-        {
-            var (ok, urlOrErr) = await _tunnel.StartQuickTunnelAsync(step => Dispatcher.Invoke(() => {
-                if (FriendsTunnelDetail != null) FriendsTunnelDetail.Text = step;
-            }));
-            RefreshMeshAndTunnelStatus();
-            if (ok)
-            {
-                ShowStageToast("⚡ INTERNET TUNNEL READY!", $"Zero-config encrypted URL: {MaskIfPrivate(urlOrErr)}", "#22C55E");
-                AudioWaveformAndSfxService.PlayStarPowerChime();
-            }
-            else
-            {
-                WpfMessageBox.Show(urlOrErr, "Internet Tunnel", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-        finally
-        {
-            if (FriendsStartTunnelBtn != null) FriendsStartTunnelBtn.IsEnabled = true;
-            RefreshMeshAndTunnelStatus();
-        }
     }
 
     private void PasteFriendOnlineInviteBtn_Click(object sender, RoutedEventArgs e)
@@ -5586,10 +5527,12 @@ public partial class MainWindow : Window
             if (res.Found)
             {
                 _detectedFriendResult = res;
-                AutoDetectStatusIcon.Text = res.IsOnline ? "🟢" : "🔴";
-                AutoDetectStatusText.Text = $"✓ Player Found: \"{res.Username}\" ({res.FriendCode}) — {(res.IsOnline ? "Online" : "Offline")}";
+                AutoDetectStatusIcon.Text = res.IsOnline ? "🟢" : "🔵";
+                AutoDetectStatusText.Text = res.IsOnline
+                    ? $"✓ Player Found: \"{res.Username}\" ({res.FriendCode}) — Online Now"
+                    : $"✓ Player Found: \"{res.Username}\" ({res.FriendCode}) — Offline (Directory Indexed — Request delivers when they open GH3-Sync)";
                 SearchProfileViewBtn.Visibility = Visibility.Visible;
-                ShowStageToast("✓ PLAYER FOUND", $"Found rockstar '{res.Username}' on the network!", "#22C55E");
+                ShowStageToast("✓ PLAYER FOUND", $"Found '{res.Username}' ({(res.IsOnline ? "Online" : "Offline — ready to add")})", "#22C55E");
                 AudioWaveformAndSfxService.PlayStarPowerChime();
             }
             else
@@ -7102,94 +7045,146 @@ public partial class MainWindow : Window
         return await http.SendAsync(fallbackReq);
     }
 
-    private void RefreshMeshAndTunnelStatus()
+    private void OpenAccountClaimBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(0);
+    private void OpenAccountRecoverBtn_Click(object sender, RoutedEventArgs e) => OpenAccountClaimOrRecoveryDialog(1);
+
+    private void OpenAccountClaimOrRecoveryDialog(int initialTab = 0)
     {
-        if (MeshNetworkSummaryText == null || TunnelStatusText == null || StartTunnelBtn == null) return;
-        var meshes = _tunnel.DetectMeshInterfaces();
-        if (meshes.Count > 0)
+        var dlg = new Window
         {
-            var summary = string.Join("  •  ", meshes.Select(m => $"{m.Provider}: {MaskIfPrivate(m.SyncUrl)}"));
-            MeshNetworkSummaryText.Text = $"✓ Mesh VPN Detected (Zero Port-Forwarding!): {summary}";
-            MeshNetworkSummaryText.Foreground = (WpfBrush)FindResource("CardSuccessTitle");
-        }
-        else
-        {
-            MeshNetworkSummaryText.Text = "No Tailscale / ZeroTier mesh adapter detected. Use UPnP or start an HTTPS Quick Tunnel below for strict CGNAT routers.";
-            MeshNetworkSummaryText.Foreground = (WpfBrush)FindResource("TextSecondary");
-        }
+            Title = "Stage Name & Account Recovery",
+            Width = 500,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = GetFrozenBrush("#0D111A"),
+            Foreground = System.Windows.Media.Brushes.White
+        };
 
-        if (_tunnel.IsTunnelActive && !string.IsNullOrWhiteSpace(_tunnel.ActiveTunnelUrl))
-        {
-            TunnelStatusText.Text = $"✓ HTTPS Quick Tunnel Active: {MaskIfPrivate(_tunnel.ActiveTunnelUrl)}";
-            TunnelStatusText.Foreground = (WpfBrush)FindResource("CardSuccessTitle");
-            StartTunnelBtn.Content = "⏹ Stop HTTPS Tunnel";
-            StartTunnelBtn.Style = (Style)FindResource("DangerButton");
+        var root = new StackPanel { Margin = new Thickness(18) };
+        var tabHdr = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+        var claimTabBtn = new System.Windows.Controls.Button { Content = "✨ Claim Stage Name", Style = (Style)FindResource("FlameButton"), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0) };
+        var recoverTabBtn = new System.Windows.Controls.Button { Content = "🔑 Sign In / Recover", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(12, 6, 12, 6) };
+        tabHdr.Children.Add(claimTabBtn);
+        tabHdr.Children.Add(recoverTabBtn);
+        root.Children.Add(tabHdr);
 
-            if (FriendsTunnelHeadline != null) FriendsTunnelHeadline.Text = $"Internet Sync Ready: {MaskIfPrivate(_tunnel.ActiveTunnelUrl)}";
-            if (FriendsTunnelHeadline != null) FriendsTunnelHeadline.Foreground = (WpfBrush)FindResource("CardSuccessTitle");
-            if (FriendsTunnelStatusIcon != null) FriendsTunnelStatusIcon.Text = "⚡";
-            if (FriendsTunnelDetail != null) FriendsTunnelDetail.Text = "Tunnel is active! Friends across the internet can connect instantly. Click '📋 Copy Online Invite' above and send it to them.";
-            if (FriendsStartTunnelBtn != null)
-            {
-                FriendsStartTunnelBtn.Content = "⏹ Stop Internet Tunnel";
-                FriendsStartTunnelBtn.Style = (Style)FindResource("DangerButton");
-            }
-        }
-        else
-        {
-            TunnelStatusText.Text = $"HTTPS Quick Tunnel: {_tunnel.TunnelStatusMessage}";
-            TunnelStatusText.Foreground = (WpfBrush)FindResource("TextMuted");
-            StartTunnelBtn.Content = "🌐 Start HTTPS Quick Tunnel";
-            StartTunnelBtn.Style = (Style)FindResource("BlueButton");
+        // Panel 1: Claim Stage Name + Recovery Key / Passphrase
+        var claimPanel = new StackPanel();
+        claimPanel.Children.Add(new TextBlock { Text = "Choose a permanent Stage Name so friends can find and add you even when you're offline.", FontSize = 12, Foreground = GetFrozenBrush("#94A3B8"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        claimPanel.Children.Add(new TextBlock { Text = "Stage Name", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        var claimNameBox = new System.Windows.Controls.TextBox { Text = AppConfig.Current.Username.StartsWith("Player_", StringComparison.OrdinalIgnoreCase) ? "" : AppConfig.Current.Username, Margin = new Thickness(0, 0, 0, 6) };
+        claimPanel.Children.Add(claimNameBox);
+        var availLabel = new TextBlock { Text = "", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 10) };
+        claimPanel.Children.Add(availLabel);
 
-            if (FriendsTunnelHeadline != null) FriendsTunnelHeadline.Text = "Internet Sync: Local Wi-Fi Ready";
-            if (FriendsTunnelHeadline != null) FriendsTunnelHeadline.Foreground = (WpfBrush)new BrushConverter().ConvertFromString("#38BDF8")!;
-            if (FriendsTunnelStatusIcon != null) FriendsTunnelStatusIcon.Text = "🌐";
-            if (FriendsTunnelDetail != null) FriendsTunnelDetail.Text = "If your friend is in another house or on different Wi-Fi, click 'Start Free Internet Tunnel' below so you can connect across the internet with zero router setup.";
-            if (FriendsStartTunnelBtn != null)
-            {
-                FriendsStartTunnelBtn.Content = "🌐 Start Free Internet Tunnel";
-                FriendsStartTunnelBtn.Style = (Style)FindResource("BlueButton");
-            }
-        }
-    }
-
-    private async void ToggleTunnelBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_tunnel.IsTunnelActive)
+        string generatedKey = SignalingRelayService.GenerateRecoveryKey();
+        claimPanel.Children.Add(new TextBlock { Text = "Recovery Key or Custom Passphrase (save this to recover your name & friends on any PC)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+        var secretDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var copyKeyBtn = new System.Windows.Controls.Button { Content = "📋 Copy", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4) };
+        DockPanel.SetDock(copyKeyBtn, Dock.Right);
+        secretDock.Children.Add(copyKeyBtn);
+        var claimSecretBox = new System.Windows.Controls.TextBox { Text = generatedKey, FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontWeight = FontWeights.Bold };
+        secretDock.Children.Add(claimSecretBox);
+        claimPanel.Children.Add(secretDock);
+        copyKeyBtn.Click += (_, _) =>
         {
-            _tunnel.StopTunnel();
-            RefreshMeshAndTunnelStatus();
-            ShowStageToast("HTTPS TUNNEL STOPPED", "Cloudflare Quick Tunnel disconnected cleanly.", "#EAB308");
-            return;
-        }
+            System.Windows.Clipboard.SetText(claimSecretBox.Text.Trim());
+            availLabel.Text = "✓ Recovery Key copied to clipboard!";
+            availLabel.Foreground = GetFrozenBrush("#22C55E");
+        };
 
-        StartTunnelBtn.IsEnabled = false;
-        StartTunnelBtn.Content = "Starting Tunnel...";
-        try
+        var checkAvailBtn = new System.Windows.Controls.Button { Content = "Check Availability", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(0, 0, 8, 0) };
+        var saveClaimBtn = new System.Windows.Controls.Button { Content = "✨ Claim Stage Name", Style = (Style)FindResource("FlameButton") };
+        var claimBtnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
+        claimBtnRow.Children.Add(checkAvailBtn);
+        claimBtnRow.Children.Add(saveClaimBtn);
+        claimPanel.Children.Add(claimBtnRow);
+
+        checkAvailBtn.Click += async (_, _) =>
         {
-            var (ok, urlOrErr) = await _tunnel.StartQuickTunnelAsync(step => Dispatcher.Invoke(() => TunnelStatusText.Text = step));
-            RefreshMeshAndTunnelStatus();
+            if (FriendService.SignalingRelay == null) return;
+            var (ok, avail, _) = await FriendService.SignalingRelay.CheckUsernameAvailabilityAsync(claimNameBox.Text);
+            if (!ok) { availLabel.Text = "Enter at least 2 characters."; availLabel.Foreground = GetFrozenBrush("#F59E0B"); return; }
+            availLabel.Text = avail ? "✓ Stage Name is available!" : "✗ Already claimed by another player.";
+            availLabel.Foreground = GetFrozenBrush(avail ? "#22C55E" : "#EF4444");
+        };
+        saveClaimBtn.Click += async (_, _) =>
+        {
+            if (FriendService.SignalingRelay == null) return;
+            saveClaimBtn.IsEnabled = false;
+            var (ok, msg) = await FriendService.SignalingRelay.ClaimStageNameAccountAsync(claimNameBox.Text, claimSecretBox.Text);
+            saveClaimBtn.IsEnabled = true;
+            availLabel.Text = msg;
+            availLabel.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
             if (ok)
             {
-                ShowStageToast("⚡ HTTPS TUNNEL READY!", $"Zero-config encrypted URL: {MaskIfPrivate(urlOrErr)}", "#22C55E");
+                ProfileUsernameBox.Text = AppConfig.Current.Username;
+                SidebarProfileName.Text = AppConfig.Current.Username;
+                if (ClaimAccountBanner != null) ClaimAccountBanner.Visibility = Visibility.Collapsed;
+                RefreshFriendsList();
+                ShowStageToast("✓ STAGE NAME CLAIMED", msg, "#22C55E");
+                dlg.Close();
             }
-            else
-            {
-                WpfMessageBox.Show(urlOrErr, "HTTPS Quick Tunnel", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-        finally
+        };
+
+        // Panel 2: Sign In / Recover on New PC
+        var recoverPanel = new StackPanel { Visibility = Visibility.Collapsed };
+        recoverPanel.Children.Add(new TextBlock { Text = "Restore your claimed Stage Name, Friend Code, and encrypted Friends List on a new PC or Windows install.", FontSize = 12, Foreground = GetFrozenBrush("#94A3B8"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        recoverPanel.Children.Add(new TextBlock { Text = "Stage Name or Friend Code (GH3-XXXX-XXXX)", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        var recIdBox = new System.Windows.Controls.TextBox { Margin = new Thickness(0, 0, 0, 10) };
+        recoverPanel.Children.Add(recIdBox);
+        recoverPanel.Children.Add(new TextBlock { Text = "Recovery Key or Passphrase", FontSize = 12, Foreground = GetFrozenBrush("#CBD5E1"), Margin = new Thickness(0, 0, 0, 4) });
+        var recSecretBox = new System.Windows.Controls.TextBox { FontFamily = new System.Windows.Media.FontFamily("Consolas"), Margin = new Thickness(0, 0, 0, 8) };
+        recoverPanel.Children.Add(recSecretBox);
+        var recStatus = new TextBlock { Text = "", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+        recoverPanel.Children.Add(recStatus);
+        var doRecoverBtn = new System.Windows.Controls.Button { Content = "🔑 Recover Account", Style = (Style)FindResource("BlueButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        recoverPanel.Children.Add(doRecoverBtn);
+
+        doRecoverBtn.Click += async (_, _) =>
         {
-            StartTunnelBtn.IsEnabled = true;
-            RefreshMeshAndTunnelStatus();
+            if (FriendService.SignalingRelay == null) return;
+            doRecoverBtn.IsEnabled = false;
+            var (ok, msg, _, _, _) = await FriendService.SignalingRelay.RecoverAccountAsync(recIdBox.Text, recSecretBox.Text);
+            doRecoverBtn.IsEnabled = true;
+            recStatus.Text = msg;
+            recStatus.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
+            if (ok)
+            {
+                if (ClaimAccountBanner != null) ClaimAccountBanner.Visibility = Visibility.Collapsed;
+                RefreshAllUiState();
+                ShowStageToast("🔑 ACCOUNT RECOVERED", msg, "#22C55E");
+                dlg.Close();
+            }
+        };
+
+        void SelectTab(int idx)
+        {
+            claimPanel.Visibility = idx == 0 ? Visibility.Visible : Visibility.Collapsed;
+            recoverPanel.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+            claimTabBtn.Style = (Style)FindResource(idx == 0 ? "FlameButton" : "OutlineButton");
+            recoverTabBtn.Style = (Style)FindResource(idx == 1 ? "FlameButton" : "OutlineButton");
         }
+        claimTabBtn.Click += (_, _) => SelectTab(0);
+        recoverTabBtn.Click += (_, _) => SelectTab(1);
+        SelectTab(initialTab);
+
+        root.Children.Add(claimPanel);
+        root.Children.Add(recoverPanel);
+        dlg.Content = root;
+        dlg.ShowDialog();
     }
 
-    private void RescanMeshBtn_Click(object sender, RoutedEventArgs e)
+    private void RefreshMeshAndTunnelStatus()
     {
-        RefreshMeshAndTunnelStatus();
-        ShowStageToast("MESH SCAN COMPLETE", MeshNetworkSummaryText.Text, "#38BDF8");
+        if (MeshVpnBadgeText != null)
+        {
+            var meshes = _tunnel.DetectMeshInterfaces();
+            MeshVpnBadgeText.Text = meshes.Count > 0 ? $"Mesh: {meshes[0].Provider} Ready" : "Mesh: Auto / Built-In Relay";
+            MeshVpnBadgeText.Foreground = GetFrozenBrush(meshes.Count > 0 ? "#6EE7B7" : "#94A3B8");
+        }
     }
 
     private void RefreshNetworkSummary()
@@ -8835,7 +8830,6 @@ public partial class MainWindow : Window
     {
         SettingsGamePathBox.Text = _gh3.GamePath;
         SettingsSongsPathBox.Text = SongCreatorService.ResolveSongsDirectory();
-        SettingsHoneycombPathBox.Text = AppConfig.Current.HoneycombPath;
         SettingsDirectInstallChk.IsChecked = AppConfig.Current.DirectInstallToGame;
         if (SettingsMinToTrayChk != null) SettingsMinToTrayChk.IsChecked = AppConfig.Current.MinimizeToTray;
         SettingsMinLaunchChk.IsChecked = AppConfig.Current.MinimizeOnGameLaunch;
@@ -9171,7 +9165,6 @@ public partial class MainWindow : Window
         bool wasOnline = AppConfig.Current.P2pOnlineEnabled;
         AppConfig.Current.GamePath = SettingsGamePathBox.Text.Trim();
         AppConfig.Current.CustomSongsPath = SettingsSongsPathBox.Text.Trim();
-        AppConfig.Current.HoneycombPath = SettingsHoneycombPathBox.Text.Trim();
         AppConfig.Current.DirectInstallToGame = SettingsDirectInstallChk.IsChecked == true;
         if (SettingsMinToTrayChk != null) AppConfig.Current.MinimizeToTray = SettingsMinToTrayChk.IsChecked == true;
         AppConfig.Current.MinimizeOnGameLaunch = SettingsMinLaunchChk.IsChecked == true;
