@@ -381,7 +381,7 @@ export default {
       const row = await env.DB.prepare(
         "SELECT friend_code FROM users WHERE username_lower = ?"
       ).bind(uname.toLowerCase()).first();
-      const available = !row || (myCode && row.friend_code === myCode);
+      const available = Boolean(!row || (myCode && row.friend_code === myCode));
       return jsonResp({ ok: true, available, ownerCode: row?.friend_code || "" });
     }
 
