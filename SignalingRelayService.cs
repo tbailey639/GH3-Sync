@@ -2007,6 +2007,9 @@ public class SignalingRelayService
                 avatarB64 = AppConfig.Current.AvatarBase64 ?? "",
                 showcaseSong = AppConfig.Current.ShowcaseSongTitle ?? "",
                 email = cleanEmail,
+                welcomePayload = (!string.IsNullOrWhiteSpace(cleanEmail) && cleanEmail.Contains('@'))
+                    ? new { password = cleanPw, backupCodes = cleanCodes }
+                    : null,
                 usage = AppConfig.Current.Usage,
                 songCount = catalog?.Count ?? 0,
                 catalog,
