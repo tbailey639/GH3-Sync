@@ -21,7 +21,7 @@
 
 ---
 
-## 🤖 Audio & AI Engines
+## Audio & Charting Engines
 
 ### 4. [Demucs](https://github.com/facebookresearch/demucs) (Deep Extractor for Music Sources — `htdemucs_6s`)
 * **Authors:** Alexandre Défossez, Nicolas Usunier, Gabriel Synnaeve, Yossi Adi (*Meta AI Research*)
@@ -54,17 +54,17 @@
 * **Maintainer:** Astral (Gregory Szorc & contributors)
 * **Usage in GH3-Sync:** Powers the 1-click zero-setup portable Python 3.11 runtime installed inside `%APPDATA%\GH3-Sync\tools\ai\` for Demucs & Basic Pitch.
 
-### 8. [NAudio](https://github.com/naudio/NAudio)
+### 10. [NAudio](https://github.com/naudio/NAudio)
 * **Author:** Mark Heath
 * **License:** MIT License
 * **Usage in GH3-Sync:** Audio playback, resampling, and format transcoding.
 
-### 9. [DryWetMidi](https://github.com/melanchall/drywetmidi)
+### 11. [DryWetMidi](https://github.com/melanchall/drywetmidi)
 * **Author:** Maxim Dobroselsky
 * **License:** .NET Foundation / MIT
 * **Usage in GH3-Sync:** High-precision MIDI parsing and Guitar Hero note track serialization.
 
-### 10. [FFMpegCore](https://github.com/rosenbjerg/FFMpegCore)
+### 12. [FFMpegCore](https://github.com/rosenbjerg/FFMpegCore)
 * **Author:** Malte Rosenbjerg
 * **License:** MIT License
 * **Usage in GH3-Sync:** High-level async FFmpeg process runner in C#.

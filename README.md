@@ -65,4 +65,4 @@ bin\Release\net10.0-windows\win-x64\publish\GH3-Sync.exe --self-test
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [PolyForm Noncommercial License 1.0.0](LICENSE).
