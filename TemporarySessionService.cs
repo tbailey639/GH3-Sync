@@ -26,6 +26,8 @@ public class TempSessionState
     public DateTime StartedAtUtc { get; set; } = DateTime.UtcNow;
     public string PeerAddress { get; set; } = "";
     public string PreSessionCustomsPakBackup { get; set; } = "";
+    public bool CleanupPending { get; set; }
+    public string GamePath { get; set; } = "";
     public bool AutoCleanOnGameExit { get; set; } = true;
     public List<TempSessionSong> Songs { get; set; } = new();
 }
@@ -88,27 +90,40 @@ public class TemporarySessionService
         return new TempSessionState();
     }
 
+    private static void WriteState(TempSessionState state)
+    {
+        Directory.CreateDirectory(AppDataDir);
+        var pending = SessionFilePath + ".tmp";
+        File.WriteAllText(pending, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(pending, SessionFilePath, overwrite: true);
+    }
+
     private void SaveState()
     {
-        try
-        {
-            Directory.CreateDirectory(AppDataDir);
-            File.WriteAllText(SessionFilePath, JsonSerializer.Serialize(CurrentState, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch { }
+        try { WriteState(CurrentState); }
+        catch (Exception ex) { _logger.LogWarn($"[TEMP SESSION] Could not save session: {ex.Message}"); }
     }
 
     public void BeginSessionIfNeeded(string peerAddress, bool autoCleanOnGameExit = true)
     {
         lock (_lock)
         {
-            if (CurrentState.Active) return;
+            if (CurrentState.CleanupPending)
+                throw new InvalidOperationException("Retry the previous lobby cleanup before syncing more temporary songs.");
+            if (CurrentState.Active)
+            {
+                if (!OriginalGameDetected()) throw new IOException("Select the original GH3 installation.");
+                return;
+            }
+            if (!_gh3.IsDetected) throw new InvalidOperationException("Select a GH3 installation before starting a temporary session.");
 
             Directory.CreateDirectory(AppDataDir);
             string backupPak = "";
             if (_gh3.IsDetected && File.Exists(_gh3.CustomsPakPath))
             {
-                File.Copy(_gh3.CustomsPakPath, PreSessionPakPath, overwrite: true);
+                if (File.Exists(PreSessionPakPath))
+                    File.Move(PreSessionPakPath, PreSessionPakPath + "." + Guid.NewGuid().ToString("N") + ".bak");
+                File.Copy(_gh3.CustomsPakPath, PreSessionPakPath);
                 backupPak = PreSessionPakPath;
             }
 
@@ -118,21 +133,52 @@ public class TemporarySessionService
             }
             catch { }
 
-            CurrentState = new TempSessionState
+            var session = new TempSessionState
             {
                 Active = true,
                 StartedAtUtc = DateTime.UtcNow,
                 PeerAddress = peerAddress,
+                GamePath = _gh3.GamePath,
                 PreSessionCustomsPakBackup = backupPak,
                 AutoCleanOnGameExit = autoCleanOnGameExit,
                 Songs = new List<TempSessionSong>()
             };
-            SaveState();
+            WriteState(session);
+            CurrentState = session;
             _logger.LogInfo($"[TEMP SESSION] Started Temporary Lobby Session for peer {peerAddress} (pre-session customs.pak.xen backed up).");
         }
     }
 
-    public void RegisterTempSong(CustomSongInfo song)
+    private bool OriginalGameDetected() => _gh3.IsDetected &&
+        (string.IsNullOrEmpty(CurrentState.GamePath) || Path.TrimEndingDirectorySeparator(CurrentState.GamePath)
+            .Equals(Path.TrimEndingDirectorySeparator(_gh3.GamePath), StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<string> SongFiles(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new IOException("Invalid session song ID.");
+        yield return Path.Combine(_gh3.SongsPath, id + "_song.pak.xen");
+        yield return Path.Combine(_gh3.SongsPath, id + "_song.pab.xen");
+        foreach (var suffix in new[] { ".fsb.xen", ".dat.xen", "_preview.fsb.xen", "_preview.dat.xen" })
+            yield return Path.Combine(_gh3.MusicPath, id + suffix);
+    }
+
+    // Serialize the install with cleanup. A re-sync must never mark an existing local song for deletion.
+    public void InstallTemporarySong(string peer, CustomSongInfo song, Action install)
+    {
+        lock (_lock)
+        {
+            if (CurrentState.CleanupPending) throw new InvalidOperationException("Retry the previous lobby cleanup first.");
+            if (!SongFiles(song.SongId).Any(File.Exists))
+            {
+                BeginSessionIfNeeded(peer);
+                RegisterTempSong(song);
+            }
+            install();
+        }
+    }
+
+    private void RegisterTempSong(CustomSongInfo song)
     {
         lock (_lock)
         {
@@ -150,7 +196,12 @@ public class TemporarySessionService
                 Album = song.Album,
                 Kept = false
             });
-            SaveState();
+            try { WriteState(CurrentState); }
+            catch
+            {
+                CurrentState.Songs.RemoveAt(CurrentState.Songs.Count - 1);
+                throw;
+            }
         }
     }
 
@@ -158,6 +209,7 @@ public class TemporarySessionService
     {
         lock (_lock)
         {
+            if (CurrentState.CleanupPending) return false;
             var s = CurrentState.Songs.FirstOrDefault(x => x.SongId.Equals(songId, StringComparison.OrdinalIgnoreCase));
             if (s != null)
             {
@@ -174,7 +226,7 @@ public class TemporarySessionService
     {
         lock (_lock)
         {
-            if (!CurrentState.Active && CurrentState.Songs.Count == 0) return 0;
+            if (CurrentState.CleanupPending || !CurrentState.Active) return 0;
             int count = 0;
             foreach (var s in CurrentState.Songs)
             {
@@ -207,81 +259,90 @@ public class TemporarySessionService
                 return (0, 0, "No active temporary lobby session.");
             }
 
-            int removedCount = 0;
             var toRemove = CurrentState.Songs.Where(s => !s.Kept && !AppConfig.IsKeptFriendSong(s.SongId)).ToList();
-            var toKeep = CurrentState.Songs.Where(s => s.Kept || AppConfig.IsKeptFriendSong(s.SongId)).ToList();
-
-            foreach (var song in toRemove)
+            var toKeep = CurrentState.Songs.Except(toRemove).ToList();
+            var backup = CurrentState.PreSessionCustomsPakBackup;
+            string message;
+            try
             {
-                try
-                {
-                    var pak = Path.Combine(_gh3.SongsPath, $"{song.SongId}_song.pak.xen");
-                    var pab = Path.Combine(_gh3.SongsPath, $"{song.SongId}_song.pab.xen");
-                    var fsb = Path.Combine(_gh3.MusicPath, $"{song.SongId}.fsb.xen");
-                    var dat = Path.Combine(_gh3.MusicPath, $"{song.SongId}.dat.xen");
-                    var prevFsb = Path.Combine(_gh3.MusicPath, $"{song.SongId}_preview.fsb.xen");
-                    var prevDat = Path.Combine(_gh3.MusicPath, $"{song.SongId}_preview.dat.xen");
+                if (!OriginalGameDetected())
+                    throw new IOException("Select the original GH3 installation.");
+                CurrentState.CleanupPending = true;
+                WriteState(CurrentState);
+                if (CurrentState.Songs.Count > 0)
+                    RestoreSessionSongs(toRemove, toKeep, backup);
 
-                    foreach (var f in new[] { pak, pab, fsb, dat, prevFsb, prevDat })
-                    {
-                        if (File.Exists(f)) File.Delete(f);
-                    }
-                    removedCount++;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarn($"[TEMP SESSION] Could not remove temp file for {song.SongId}: {ex.Message}");
-                }
+                var finished = new TempSessionState();
+                WriteState(finished);
+                CurrentState = finished;
+                message = $"Session ended. Cleared {toRemove.Count} temporary song(s), kept {toKeep.Count}.";
+            }
+            catch (Exception ex)
+            {
+                CurrentState.CleanupPending = true;
+                SaveState();
+                message = $"Cleanup incomplete. {ex.Message} Retry End Session & Clean Up.";
+                _logger.LogWarn($"[TEMP SESSION] {message}");
+                SessionCleanedUp?.Invoke(message);
+                return (0, 0, message);
             }
 
-            // Restore pre-session customs.pak.xen cleanly, then re-merge any songs promoted via "Keep"
-            if (!string.IsNullOrWhiteSpace(CurrentState.PreSessionCustomsPakBackup) &&
-                File.Exists(CurrentState.PreSessionCustomsPakBackup) &&
-                _gh3.IsDetected)
+            if (!string.IsNullOrEmpty(backup))
             {
-                try
-                {
-                    File.Copy(CurrentState.PreSessionCustomsPakBackup, _gh3.CustomsPakPath, overwrite: true);
-                    foreach (var kept in toKeep)
-                    {
-                        CustomsPakService.MergeSongIntoCustomsPak(
-                            _gh3.GamePath, kept.SongId, kept.Title, kept.Artist, kept.Charter, kept.Year, kept.Album, _logger);
-                    }
-                    try { File.Delete(CurrentState.PreSessionCustomsPakBackup); } catch { }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarn($"[TEMP SESSION] Could not restore pre-session customs.pak.xen: {ex.Message}");
-                }
+                try { File.Delete(backup); }
+                catch (Exception ex) { _logger.LogWarn($"[TEMP SESSION] Backup retained: {ex.Message}"); }
             }
-            else
+            _logger.LogInfo($"[TEMP SESSION] {message}");
+            SessionCleanedUp?.Invoke(message);
+            return (toRemove.Count, toKeep.Count, message);
+        }
+    }
+
+    private void RestoreSessionSongs(List<TempSessionSong> remove, List<TempSessionSong> keep, string backup)
+    {
+        foreach (var song in CurrentState.Songs)
+            if (string.IsNullOrWhiteSpace(song.SongId) || song.SongId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                throw new IOException("Invalid session song ID.");
+
+        foreach (var song in keep)
+            if (!File.Exists(Path.Combine(_gh3.SongsPath, song.SongId + "_song.pak.xen")) ||
+                !File.Exists(Path.Combine(_gh3.MusicPath, song.SongId + ".fsb.xen")))
+                throw new IOException($"Missing chart or audio for kept song {song.SongId}.");
+
+        // Restore the index before removing files. Any error leaves the snapshot available for retry.
+        if (!string.IsNullOrWhiteSpace(backup))
+        {
+            if (new FileInfo(backup).Length == 0) throw new IOException("The session backup is empty.");
+            var staging = _gh3.CustomsPakPath + ".restore";
+            File.Copy(backup, staging, overwrite: true);
+            File.Move(staging, _gh3.CustomsPakPath, overwrite: true);
+        }
+        else
+        {
+            foreach (var song in remove)
+                if (!CustomsPakService.RemoveSongFromCustomsPak(_gh3.GamePath, song.SongId, _logger))
+                    throw new IOException($"Could not remove {song.SongId} from the setlist.");
+        }
+
+        foreach (var song in keep)
+            if (!CustomsPakService.MergeSongIntoCustomsPak(_gh3.GamePath, song.SongId, song.Title,
+                song.Artist, song.Charter, song.Year, song.Album, _logger))
+                throw new IOException($"Could not restore {song.SongId} to the setlist.");
+
+        if (keep.Count > 0)
+        {
+            var entries = CustomsPakService.ReadSongMetadataMap(_gh3.GamePath);
+            foreach (var song in keep)
+                if (!entries.ContainsKey(song.SongId)) throw new IOException($"Could not verify {song.SongId}.");
+        }
+
+        foreach (var song in remove)
+        {
+            foreach (var file in SongFiles(song.SongId))
             {
-                // Fallback: strip each removed song directly from current customs.pak.xen
-                foreach (var song in toRemove)
-                {
-                    CustomsPakService.RemoveSongFromCustomsPak(_gh3.GamePath, song.SongId, _logger);
-                }
+                File.Delete(file); // Already-removed files are safe to retry.
+                if (File.Exists(file)) throw new IOException($"Could not remove {Path.GetFileName(file)}.");
             }
-
-            // Automated Verification Audit: Confirm all temp tracks are purged and kept tracks remain intact
-            var postCheck = _gh3.GetInstalledCustomSongs();
-            int postOrphans = 0;
-            foreach (var song in toRemove)
-            {
-                if (postCheck.Any(x => x.SongId.Equals(song.SongId, StringComparison.OrdinalIgnoreCase)))
-                {
-                    postOrphans++;
-                    CustomsPakService.RemoveSongFromCustomsPak(_gh3.GamePath, song.SongId, _logger);
-                }
-            }
-
-            CurrentState = new TempSessionState { Active = false };
-            SaveState();
-
-            var msg = $"Temporary lobby session ended: removed {removedCount} temp song(s), kept {toKeep.Count} permanent song(s). Pre-sync library verified clean.";
-            _logger.LogInfo($"[TEMP SESSION] {msg}");
-            SessionCleanedUp?.Invoke(msg);
-            return (removedCount, toKeep.Count, msg);
         }
     }
 
@@ -296,21 +357,11 @@ public class TemporarySessionService
             if (CurrentState.Active)
             {
                 _logger.LogInfo("[TEMP SESSION] Active temporary lobby session detected on startup (unclean exit/crash recovery). Restoring clean pre-session library state...");
-                var (removed, kept, _) = EndSessionAndCleanup();
-                cleaned += removed;
+                return EndSessionAndCleanup();
             }
-            // 2. Check if an abandoned temp session backup exists from a previous crash/close
-            else if (File.Exists(PreSessionPakPath))
-            {
-                _logger.LogInfo("[TEMP SESSION] Lingering pre-session backup detected from prior session. Running automated library reconciliation...");
-                try
-                {
-                    File.Copy(PreSessionPakPath, _gh3.CustomsPakPath, overwrite: true);
-                    File.Delete(PreSessionPakPath);
-                    cleaned++;
-                }
-                catch { }
-            }
+            // A snapshot without an active session may be stale. Never overwrite a newer library with it.
+            if (File.Exists(PreSessionPakPath))
+                _logger.LogWarn("[TEMP SESSION] Unclaimed backup retained for manual recovery.");
 
             var localSongs = _gh3.GetInstalledCustomSongs();
             var keptIds = AppConfig.Current.KeptFriendSongIds ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -321,13 +372,13 @@ public class TemporarySessionService
                 var match = localSongs.FirstOrDefault(s => s.SongId.Equals(keptId, StringComparison.OrdinalIgnoreCase));
                 if (match != null)
                 {
-                    CustomsPakService.MergeSongIntoCustomsPak(
-                        _gh3.GamePath, match.SongId, match.Title, match.Artist, match.Charter, match.Year, match.Album, _logger);
-                    remerged++;
+                    if (CustomsPakService.MergeSongIntoCustomsPak(
+                        _gh3.GamePath, match.SongId, match.Title, match.Artist, match.Charter, match.Year, match.Album, _logger))
+                        remerged++;
                 }
             }
 
-            var msg = $"Library integrity verified: {cleaned} temporary item(s) cleaned, {remerged} kept friend song(s) preserved.";
+            var msg = $"Library reconciliation finished. Restored {remerged} of {keptIds.Count} kept friend song(s).";
             return (cleaned, remerged, msg);
         }
     }

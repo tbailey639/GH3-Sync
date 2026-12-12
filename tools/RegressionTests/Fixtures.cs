@@ -1,0 +1,62 @@
+namespace GH3_Sync;
+
+// This project links only the two services under test. No WPF startup, network or real save files.
+internal static class Environment
+{
+    public enum SpecialFolder { ApplicationData }
+    public static string Root { get; } = Directory.CreateTempSubdirectory("gh3-tests-").FullName;
+    public static string GetFolderPath(SpecialFolder _) => Root;
+}
+
+public class LibraryManifest
+{
+    public List<CustomSongInfo> Songs = [];
+    public List<string> LobbySetlistIds = [];
+    public int MaxLobbyAutoSyncSongs = 10;
+}
+
+public class CustomSongInfo(string id)
+{
+    public string SongId = id, Title = id, Artist = "", Charter = "", Year = "", Album = "";
+    public bool IsInLobbySetlist;
+}
+
+public class Gh3Service
+{
+    public bool IsDetected = true;
+    public string GamePath = Environment.Root;
+    public string CustomsPakPath => Path.Combine(GamePath, "index");
+    public string SongsPath => GamePath;
+    public string MusicPath => GamePath;
+    public List<CustomSongInfo> GetInstalledCustomSongs() => [];
+}
+
+public class SaveManager { public void BackupCurrentSaves(string reason) { } }
+public class SyncLogger
+{
+    public void LogInfo(string text) { }
+    public void LogWarn(string text) { }
+}
+
+public class AppConfig
+{
+    public static AppConfig Current = new();
+    public HashSet<string> KeptFriendSongIds = [];
+    public static void MarkSongAsKept(string id) => Current.KeptFriendSongIds.Add(id);
+    public static bool IsKeptFriendSong(string id) => Current.KeptFriendSongIds.Contains(id);
+}
+
+public static class CustomsPakService
+{
+    public static bool FailMerge;
+    public static bool RemoveSongFromCustomsPak(string path, string id, SyncLogger logger) => true;
+    public static bool MergeSongIntoCustomsPak(string path, string id, string title, string artist,
+        string charter, string year, string album, SyncLogger logger)
+    {
+        if (FailMerge) return false;
+        File.AppendAllText(Path.Combine(path, "index"), "\n" + id);
+        return true;
+    }
+    public static Dictionary<string, string> ReadSongMetadataMap(string path) =>
+        File.ReadAllLines(Path.Combine(path, "index")).ToDictionary(id => id);
+}

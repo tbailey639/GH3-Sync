@@ -271,7 +271,8 @@ public partial class MainWindow : Window
         {
             RefreshSongsList();
             RefreshTempSessionBanner();
-            _trayIcon?.ShowBalloonTip(3000, "Temporary Lobby Session Cleaned", msg, WinForms.ToolTipIcon.Info);
+            _trayIcon?.ShowBalloonTip(3000, "Temporary Lobby Session", msg,
+                _tempSession.CurrentState.Active ? WinForms.ToolTipIcon.Warning : WinForms.ToolTipIcon.Info);
         });
 
         _friends.OnFriendRequestReceived += req => Dispatcher.BeginInvoke(() =>
@@ -7161,7 +7162,13 @@ public partial class MainWindow : Window
     {
         var st = _tempSession.CurrentState;
         int tempCount = st.Active ? st.Songs.Count(s => !s.Kept) : 0;
-        if (st.Active && tempCount > 0)
+        if (st.CleanupPending)
+        {
+            TempSessionBanner.Visibility = CustomsTempSessionBanner.Visibility = Visibility.Visible;
+            TempSessionTitle.Text = "Cleanup incomplete";
+            TempSessionSubtitle.Text = CustomsTempSessionText.Text = "Close GH3 and retry End Session & Clean Up. Recovery information retained.";
+        }
+        else if (st.Active && tempCount > 0)
         {
             TempSessionBanner.Visibility = Visibility.Visible;
             CustomsTempSessionBanner.Visibility = Visibility.Visible;
@@ -7178,6 +7185,11 @@ public partial class MainWindow : Window
 
     private void KeepAllTempSongsBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_tempSession.CurrentState.CleanupPending)
+        {
+            ShowStageToast("CLEANUP INCOMPLETE", "Retry cleanup before keeping songs.", "#F59E0B");
+            return;
+        }
         int kept = _tempSession.KeepAllSongsPermanently();
         RefreshSongsList();
         RefreshTempSessionBanner();
@@ -7192,7 +7204,8 @@ public partial class MainWindow : Window
         RefreshSongsList();
         RefreshTempSessionBanner();
         if (_lastPeerManifest != null) RenderPeerLibrary();
-        WpfMessageBox.Show(msg, "Temporary Session Cleaned", MessageBoxButton.OK, MessageBoxImage.Information);
+        WpfMessageBox.Show(msg, "Temporary Session", MessageBoxButton.OK,
+            _tempSession.CurrentState.Active ? MessageBoxImage.Warning : MessageBoxImage.Information);
     }
 
     /// <summary>
@@ -8757,62 +8770,40 @@ public partial class MainWindow : Window
         if (_lastPeerManifest != null) RenderPeerLibrary();
     }
 
-    private List<CustomSongInfo> GetPeerLobbySongs(LibraryManifest remote)
-    {
-        int cap = Math.Clamp(remote.MaxLobbyAutoSyncSongs > 0 ? remote.MaxLobbyAutoSyncSongs : 10, 1, 25);
-        var tagged = remote.Songs.Where(s => s.IsInLobbySetlist || (remote.LobbySetlistIds?.Contains(s.SongId, StringComparer.OrdinalIgnoreCase) == true)).Take(cap).ToList();
-        return tagged.Count > 0 ? tagged : remote.Songs.Take(cap).ToList();
-    }
+    private LobbyComparison ComparePeer(LibraryManifest remote) =>
+        new(_gh3.GetInstalledCustomSongs(), remote, ShowFullPeerLibChk.IsChecked == true);
 
     private void RenderPeerLibrary()
     {
         if (_lastPeerManifest == null) return;
         PeerSongsPanel.Children.Clear();
 
-        var localSongs = _gh3.GetInstalledCustomSongs();
-        var localIds = localSongs.Select(s => s.SongId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var lobbySongs = GetPeerLobbySongs(_lastPeerManifest);
-        var missingLobby = lobbySongs.Where(s => !localIds.Contains(s.SongId)).ToList();
-        var peerAllIds = _lastPeerManifest.Songs.Select(s => s.SongId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var peerMissingFromLocal = localSongs.Where(s => !peerAllIds.Contains(s.SongId)).ToList();
-
+        var comparison = ComparePeer(_lastPeerManifest);
+        var localIds = comparison.LocalIds;
+        var missing = comparison.Missing;
+        var scope = ShowFullPeerLibChk.IsChecked == true ? "Library" : "Lobby";
+        var tone = comparison.SameIds ? "CardSuccess" : "CardWarn";
         LobbyMatchBanner.Visibility = Visibility.Visible;
-        if (missingLobby.Count == 0 && peerMissingFromLocal.Count == 0)
-        {
-            LobbyMatchBanner.Background = (WpfBrush)FindResource("CardSuccessBg");
-            LobbyMatchBanner.BorderBrush = (WpfBrush)FindResource("CardSuccessBorder");
-            LobbyMatchTitle.Text = $"100% Setlist & Slot Matched ({localIds.Count} songs) — Ready for BetterGH3 Online!";
-            LobbyMatchTitle.Foreground = (WpfBrush)FindResource("CardSuccessTitle");
-            LobbyMatchSub.Text = $"Both you and {_lastPeerManifest.MachineName} have identical custom songs in matching slots. Any custom song can be picked online with zero loading freezes!";
-            AutoSyncLobbyBtn.Visibility = Visibility.Collapsed;
-        }
-        else if (missingLobby.Count == 0 && peerMissingFromLocal.Count > 0)
-        {
-            LobbyMatchBanner.Background = (WpfBrush)FindResource("CardWarnBg");
-            LobbyMatchBanner.BorderBrush = (WpfBrush)FindResource("CardWarnBorder");
-            LobbyMatchTitle.Text = $"⚠️ Asymmetric Libraries: {_lastPeerManifest.MachineName} is missing {peerMissingFromLocal.Count} of your songs ({localIds.Count} vs {_lastPeerManifest.Songs.Count})";
-            LobbyMatchTitle.Foreground = (WpfBrush)FindResource("CardWarnTitle");
-            LobbyMatchSub.Text = $"You have all {_lastPeerManifest.Songs.Count} of {_lastPeerManifest.MachineName}'s songs, but their game does NOT have your {peerMissingFromLocal.Count} customs. In BetterGH3, picking a custom song slot your friend doesn't have will freeze their loading screen! Either ask {_lastPeerManifest.MachineName} to sync your songs, or click '🪞 Mirror Friend's Setlist' below to match their {_lastPeerManifest.Songs.Count} songs for this session.";
-            AutoSyncLobbyBtn.Visibility = Visibility.Visible;
-            AutoSyncLobbyBtn.Content = "🪞 Mirror Friend's Setlist (Temp Match)";
-        }
-        else
-        {
-            double missingMb = missingLobby.Sum(s => s.TotalSizeBytes) / (1024.0 * 1024.0);
-            LobbyMatchBanner.Background = (WpfBrush)FindResource("CardWarnBg");
-            LobbyMatchBanner.BorderBrush = (WpfBrush)FindResource("CardWarnBorder");
-            LobbyMatchTitle.Text = _isLastPeerOfflineCatalog
-                ? $"📀 Offline Catalog: {missingLobby.Count} Missing Track(s)"
-                : $"{missingLobby.Count} Lobby Song(s) Missing ({missingMb:F1} MB)";
-            LobbyMatchTitle.Foreground = (WpfBrush)FindResource("CardWarnTitle");
-            LobbyMatchSub.Text = _isLastPeerOfflineCatalog
-                ? $"{_lastPeerManifest.MachineName} is currently offline. Browse their library and queue any missing songs — GH3-Sync will auto-download them as soon as {_lastPeerManifest.MachineName} opens the app!"
-                : $"Auto-Sync only transfers {_lastPeerManifest.MachineName}'s active Lobby Setlist (capped at {lobbySongs.Count} songs — skipping {_lastPeerManifest.Songs.Count - lobbySongs.Count} other tracks).";
-            AutoSyncLobbyBtn.Visibility = Visibility.Visible;
-            AutoSyncLobbyBtn.Content = _isLastPeerOfflineCatalog
-                ? $"📥 Queue {missingLobby.Count} Song(s)"
-                : $"Auto-Sync {missingLobby.Count} Lobby Song(s)";
-        }
+        LobbyMatchBanner.Background = (WpfBrush)FindResource(tone + "Bg");
+        LobbyMatchBanner.BorderBrush = (WpfBrush)FindResource(tone + "Border");
+        LobbyMatchTitle.Foreground = (WpfBrush)FindResource(tone + "Title");
+        var prefix = _isLastPeerOfflineCatalog ? "Offline catalog • " : "";
+        LobbyMatchTitle.Text = prefix + (comparison.Selection.Count == 0
+            ? "No songs in this catalog"
+            : missing.Count > 0
+                ? $"{scope} • {missing.Count} missing ({missing.Sum(s => s.TotalSizeBytes) / 1048576.0:F1} MB)"
+                : comparison.SameIds
+                    ? $"Library IDs match ({localIds.Count} songs)"
+                    : $"All {comparison.Selection.Count} {scope.ToLowerInvariant()} IDs found locally");
+        LobbyMatchSub.Text = comparison.SameIds
+            ? "Chart versions, audio and slot order have not been verified."
+            : $"Full libraries by song ID • Only on your PC: {comparison.LocalOnly} • Only in their catalog: {comparison.PeerOnly}";
+        if (comparison.PeerOnly > missing.Count)
+            LobbyMatchSub.Text += " • Select Browse Full Library to see the rest.";
+        AutoSyncLobbyBtn.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutoSyncLobbyBtn.Content = _isLastPeerOfflineCatalog
+            ? $"📥 Queue {missing.Count} {scope} Song(s)"
+            : $"Auto-Sync {missing.Count} {scope} Song(s)";
 
         Gh3NotebookOuter.Visibility = Visibility.Visible;
         Gh3TierHeader.Text = $"4. {_lastPeerManifest.MachineName.ToUpperInvariant()}'S SETLIST";
@@ -8826,13 +8817,13 @@ public partial class MainWindow : Window
         Gh3FriendBadgeBorder.BorderBrush = isTrusted ? (WpfBrush)new BrushConverter().ConvertFromString("#F59E0B")! : (WpfBrush)new BrushConverter().ConvertFromString("#D1D5DB")!;
         Gh3FriendBadge.Foreground = isTrusted ? (WpfBrush)new BrushConverter().ConvertFromString("#92400E")! : (WpfBrush)new BrushConverter().ConvertFromString("#4B5563")!;
 
-        var displayList = ShowFullPeerLibChk.IsChecked == true ? _lastPeerManifest.Songs : lobbySongs;
+        var displayList = comparison.Selection;
         if (FilterMissingOnlyChk?.IsChecked == true)
         {
             displayList = displayList.Where(s => !localIds.Contains(s.SongId)).ToList();
         }
         PeerCompareStatus.Text = ShowFullPeerLibChk.IsChecked == true
-            ? $"Showing all {displayList.Count} songs from {_lastPeerManifest.MachineName}:"
+            ? $"Showing {displayList.Count} songs from {_lastPeerManifest.MachineName}:"
             : $"Showing {_lastPeerManifest.MachineName}'s Active Lobby Setlist ({displayList.Count} songs):";
 
         int songRowIdx = 0;
@@ -9013,7 +9004,11 @@ public partial class MainWindow : Window
                             }
                         }
 
-                        _tempSession.KeepSongPermanently(s.SongId);
+                        if (!_tempSession.KeepSongPermanently(s.SongId))
+                        {
+                            ShowStageToast("CLEANUP INCOMPLETE", "Retry cleanup before keeping songs.", "#F59E0B");
+                            return;
+                        }
                         ShowStageToast("⭐ SONG KEPT PERMANENTLY", $"'{s.Title}' saved permanently to your library!", "#22C55E");
                         AudioWaveformAndSfxService.PlayStarPowerChime();
                         RefreshSongsList();
@@ -9093,13 +9088,10 @@ public partial class MainWindow : Window
     {
         try
         {
-            var (removed, kept, msg) = _tempSession.EndSessionAndCleanup();
-            AudioWaveformAndSfxService.PlayStarPowerChime();
-            ShowStageToast("⏹ LOBBY SYNC ENDED", $"Restored original library safely! {removed} temp song(s) cleared, {kept} kept song(s) preserved.", "#10B981");
-
-            RefreshSongsList();
-            RefreshTempSessionBanner();
-            RenderPeerLibrary();
+            var (_, _, msg) = _tempSession.EndSessionAndCleanup();
+            bool pending = _tempSession.CurrentState.Active;
+            if (!pending) AudioWaveformAndSfxService.PlayStarPowerChime();
+            ShowStageToast(pending ? "CLEANUP INCOMPLETE" : "LOBBY SYNC ENDED", msg, pending ? "#F59E0B" : "#10B981");
             RefreshSongsList();
             RefreshTempSessionBanner();
             RenderPeerLibrary();
@@ -9113,19 +9105,11 @@ public partial class MainWindow : Window
     private async void AutoSyncLobbyBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_lastPeerManifest == null) return;
-        var localIds = _gh3.GetInstalledCustomSongs().Select(s => s.SongId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var peerLobbySongs = (_isLastPeerOfflineCatalog || ShowFullPeerLibChk?.IsChecked == true)
-            ? _lastPeerManifest.Songs
-            : GetPeerLobbySongs(_lastPeerManifest);
-        var missing = peerLobbySongs.Where(s => !localIds.Contains(s.SongId)).ToList();
-
+        var missing = ComparePeer(_lastPeerManifest).Missing;
         if (missing.Count == 0)
         {
-            PageP2P_StageHud.Finish("All lobby songs are already installed in your library!");
-            ShowStageToast("✅ ALREADY MATCHED!", $"All lobby songs from {_lastPeerManifest.MachineName} are already installed in your library! You are 100% ready for online multiplayer.", "#22C55E");
-            WpfMessageBox.Show(
-                $"All {peerLobbySongs.Count} Lobby Setlist songs from {_lastPeerManifest.MachineName} are already installed in your local Guitar Hero III library!\n\nYour library is fully intact and you can launch Guitar Hero III to rock out together.",
-                "Lobby Already Synced", MessageBoxButton.OK, MessageBoxImage.Information);
+            RenderPeerLibrary();
+            PageP2P_StageHud.Finish("No missing song IDs in this selection.");
             return;
         }
 
@@ -9158,11 +9142,7 @@ public partial class MainWindow : Window
         bool tempMode = true;
         AutoSyncLobbyBtn.IsEnabled = false;
         PageP2P_StageHud.Report(10, "STARTING LOBBY SYNC", $"Preparing transfer of {missing.Count} track(s)...");
-        if (tempMode)
-            _tempSession.BeginSessionIfNeeded(_lastPeerBaseUrl, autoCleanOnGameExit: true);
-        else
-            _saves.BackupCurrentSaves($"Before-Lobby-Sync-{_lastPeerManifest.MachineName}");
-
+        // Each download starts the session inside its error handler before writing files.
         int installed = 0;
         string lastErr = "";
         for (int i = 0; i < missing.Count; i++)
@@ -9180,23 +9160,19 @@ public partial class MainWindow : Window
         RefreshSongsList();
         RefreshTempSessionBanner();
         RenderPeerLibrary();
-        if (installed > 0)
+        if (installed == missing.Count)
         {
-            PageP2P_StageHud.Finish($"Lobby synchronized! {installed}/{missing.Count} songs ready for battle.");
-            WpfMessageBox.Show(
-                tempMode
-                    ? $"Temporary-synced {installed} / {missing.Count} Lobby song(s) from {_lastPeerManifest.MachineName}!\n\nThese songs will auto-clean when GH3 exits unless you click 'Keep Song'."
-                    : $"Synced {installed} / {missing.Count} Lobby Setlist song(s) cleanly into your customs.pak.xen!",
+            PageP2P_StageHud.Finish($"Transferred {installed} songs.");
+            WpfMessageBox.Show(AppConfig.Current.DirectInstallToGame
+                    ? $"Synced {installed} song(s). Choose Keep Song before GH3 exits to keep temporary songs."
+                    : $"Transferred {installed} song(s) to the staging folder.",
                 "Lobby Sync Complete", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        else if (!string.IsNullOrEmpty(lastErr))
-        {
-            PageP2P_StageHud.SetError("LOBBY SYNC FAILED", lastErr);
-            WpfMessageBox.Show($"Sync could not complete: {lastErr}", "Lobby Sync", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         else
         {
-            PageP2P_StageHud.Reset();
+            var summary = $"Transferred {installed} of {missing.Count}. Check the missing songs and retry. {lastErr}";
+            PageP2P_StageHud.SetError("SYNC INCOMPLETE", summary);
+            WpfMessageBox.Show(summary, "Lobby Sync Incomplete", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -9204,9 +9180,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (temporaryMode)
-                _tempSession.BeginSessionIfNeeded(_lastPeerBaseUrl, autoCleanOnGameExit: true);
-
+            var peer = _lastPeerBaseUrl;
             using var resp = await SendChallengeHmacGetAsync(_lastPeerBaseUrl, $"/api/download/{Uri.EscapeDataString(song.SongId)}", _lastPeerSecret, TimeSpan.FromMinutes(5));
             if (resp.StatusCode == System.Net.HttpStatusCode.Forbidden)
                 return (false, "Access Denied (403): Only Trusted Friends or active Expiring Invites can download songs.");
@@ -9220,13 +9194,21 @@ public partial class MainWindow : Window
                 return (false, $"Security Block: {binErr}");
 
             // If recipient doesn't have DATA\customs.pak.xen yet, pull initial template before merging
-            if (!File.Exists(_gh3.CustomsPakPath))
+            bool direct = AppConfig.Current.DirectInstallToGame;
+            if (direct && !File.Exists(_gh3.CustomsPakPath))
+            {
+                if (temporaryMode) _tempSession.BeginSessionIfNeeded(peer);
                 await PullPeerCustomsPakAsync();
+                if (!File.Exists(_gh3.CustomsPakPath)) return (false, "Could not prepare the GH3 setlist.");
+            }
+            if (direct != AppConfig.Current.DirectInstallToGame)
+                return (false, "Install settings changed during transfer. Please retry.");
 
-            _gh3.InstallSongPackage(zipBytes, _logger, song.PakHash, song.FsbHash, mergeIntoCustomsPak: true);
-
-            if (temporaryMode)
-                _tempSession.RegisterTempSong(song);
+            void Install() => _gh3.InstallSongPackage(zipBytes, _logger, song.PakHash, song.FsbHash, mergeIntoCustomsPak: true);
+            if (temporaryMode && direct)
+                _tempSession.InstallTemporarySong(peer, song, Install);
+            else
+                Install();
 
             return (true, "");
         }

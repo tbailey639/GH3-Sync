@@ -1,0 +1,33 @@
+namespace GH3_Sync;
+
+// Compare catalog IDs only. The local UI scan does not compute file hashes or slot order.
+public sealed class LobbyComparison
+{
+    public HashSet<string> LocalIds { get; }
+    public List<CustomSongInfo> Selection { get; }
+    public List<CustomSongInfo> Missing { get; }
+    public int LocalOnly { get; }
+    public int PeerOnly { get; }
+    public bool SameIds => LocalOnly == 0 && PeerOnly == 0 && LocalIds.Count > 0;
+
+    public LobbyComparison(IEnumerable<CustomSongInfo> local, LibraryManifest remote, bool fullLibrary)
+    {
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        LocalIds = local.Select(s => s.SongId).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(comparer);
+        var songs = remote.Songs.Where(s => !string.IsNullOrWhiteSpace(s.SongId))
+            .DistinctBy(s => s.SongId, comparer).ToList();
+        var ids = songs.Select(s => s.SongId).ToHashSet(comparer);
+        LocalOnly = LocalIds.Count(id => !ids.Contains(id));
+        PeerOnly = ids.Count(id => !LocalIds.Contains(id));
+
+        Selection = songs;
+        if (!fullLibrary)
+        {
+            int cap = Math.Clamp(remote.MaxLobbyAutoSyncSongs > 0 ? remote.MaxLobbyAutoSyncSongs : 10, 1, 25);
+            var tags = new HashSet<string>(remote.LobbySetlistIds ?? [], comparer);
+            var tagged = songs.Where(s => s.IsInLobbySetlist || tags.Contains(s.SongId)).Take(cap).ToList();
+            Selection = tagged.Count > 0 ? tagged : songs.Take(cap).ToList();
+        }
+        Missing = Selection.Where(s => !LocalIds.Contains(s.SongId)).ToList();
+    }
+}
