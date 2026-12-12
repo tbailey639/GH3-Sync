@@ -11,9 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
     <Product>GH3-Sync</Product>
     <Authors>Mad Scientist (tbailey639)</Authors>
     <Company>Mad Scientist</Company>
@@ -33,4 +33,7 @@
     <None Remove="tools\**" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="tools\compiler\*.*;tools\compiler\QBDebug\keys.txt;tools\compiler\List Files\*;tools\compiler\Other\*;tools\compiler\MIDI\*;tools\compiler\Replacements\**\*;tools\compiler\Audio\Blank Audio\*;tools\compiler\Resources\**\*;tools\compiler\Templates\**\*" Condition="Exists('tools\compiler\ffmpeg.exe')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
 </Project>

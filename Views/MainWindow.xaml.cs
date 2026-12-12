@@ -420,6 +420,7 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        CaptureCaptions(this);
         InitializeDashboard();
         RestoreStudioQueue();
         InitializeDrafts();
@@ -491,6 +492,7 @@ public partial class MainWindow : Window
                 : Visibility.Collapsed;
 
         RefreshAllUiState();
+        _ = ScanSetupAsync(false);
         _ = RefreshOpenSpyReadinessAsync();
         if (FriendService.SignalingRelay != null)
         {
@@ -542,6 +544,7 @@ public partial class MainWindow : Window
                 AppConfig.Save();
             }
 
+            ShowFirstVisit();
             if (AppConfig.Current.AutoCheckUpdates)
             {
                 await RunUpdateCheckAsync(silentIfUpToDate: true);
@@ -562,11 +565,9 @@ public partial class MainWindow : Window
         {
             if (GpuTelemetryNameText != null)
                 GpuTelemetryNameText.Text = GpuAccelerationService.GpuName;
-            if (GpuTelemetryDriverText != null)
-                GpuTelemetryDriverText.Text = string.IsNullOrWhiteSpace(GpuAccelerationService.GpuDriverVersion)
-                    ? $"Direct3D Tier {GpuAccelerationService.WpfRenderTier}"
-                    : $"Driver {GpuAccelerationService.GpuDriverVersion} • Direct3D Tier {GpuAccelerationService.WpfRenderTier} • Demucs CUDA Active";
-            if (SettingsGpuToggle != null)
+            GpuTelemetryStatusBadge.Text = GpuAccelerationService.GetStatusBadge();
+            GpuTelemetryDriverText.Text = $"Driver {GpuAccelerationService.GpuDriverVersion} • {GpuAccelerationService.ComputeStatus}";
+            if (SettingsGpuToggle.IsChecked != AppConfig.Current.EnableGpuAcceleration)
                 SettingsGpuToggle.IsChecked = AppConfig.Current.EnableGpuAcceleration;
             if (SettingsGpuStatusLabel != null)
                 SettingsGpuStatusLabel.Text = GpuAccelerationService.GetStatusBadge();
@@ -1043,6 +1044,13 @@ public partial class MainWindow : Window
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
+        if (e.Key == System.Windows.Input.Key.F11 || (_fullscreen && e.Key == System.Windows.Input.Key.Escape &&
+            HomeBell.IsChecked != true && !CommandPaletteOverlay.IsVisible && System.Windows.Input.Keyboard.FocusedElement is not System.Windows.Controls.ComboBox { IsDropDownOpen: true }))
+        {
+            if (!e.IsRepeat) Fullscreen_Click(this, e);
+            e.Handled = true;
+            return;
+        }
         if (ctrl && e.Key == System.Windows.Input.Key.B)
         {
             SidebarColumn.Width = new GridLength(SidebarColumn.ActualWidth > 0 ? 0 : 228);
@@ -1065,6 +1073,7 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == System.Windows.Input.Key.Escape && HomeBell.IsChecked == true && !CommandPaletteOverlay.IsVisible) { CloseNotices(sender, e); e.Handled = true; return; }
         if (e.Key == System.Windows.Input.Key.Escape && CommandPaletteOverlay != null && CommandPaletteOverlay.Visibility == Visibility.Visible)
         {
             CloseCommandPalette();
@@ -1392,6 +1401,7 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
 
         PageScroll.ScrollToTop();
+        if (NavHome.IsChecked != true) { HomeBell.IsChecked = false; StopSample(); }
         PageHome.Visibility = NavHome.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (NavHome.IsChecked == true) { UpdateHome(); _ = RefreshSongsListAsync(); }
         PageCustoms.Visibility = NavCustoms.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -1654,6 +1664,7 @@ public partial class MainWindow : Window
 
     private void PlayAudioPreviewUrl(string audioUrl, string title, string artist)
     {
+        StopSample();
         if (string.IsNullOrWhiteSpace(audioUrl)) return;
         _previewRequest++;
         try
@@ -2231,19 +2242,21 @@ public partial class MainWindow : Window
         leftTools.Children.Add(selChk);
         leftTools.Children.Add(favBtn);
 
-        if (!string.IsNullOrWhiteSpace(song.AlbumArtPath) && File.Exists(song.AlbumArtPath))
+        var artPath = AppConfig.Current.LocalCoverPaths.TryGetValue(song.SongId, out var customArt) && File.Exists(customArt)
+            ? customArt : song.AlbumArtPath;
+        if (File.Exists(artPath))
         {
             try
             {
                 if (_albumThumbCache.Count > 300) _albumThumbCache.Clear();
-                string artKey = $"{song.AlbumArtPath}|{File.GetLastWriteTimeUtc(song.AlbumArtPath).Ticks}";
+                string artKey = $"{artPath}|{File.GetLastWriteTimeUtc(artPath).Ticks}";
                 var cachedThumb = _albumThumbCache.GetOrAdd(artKey, _ =>
                 {
                     var bmp = new System.Windows.Media.Imaging.BitmapImage();
                     bmp.BeginInit();
                     bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
                     bmp.DecodePixelWidth = 88;
-                    bmp.UriSource = new Uri(song.AlbumArtPath, UriKind.Absolute);
+                    bmp.UriSource = new Uri(artPath, UriKind.Absolute);
                     bmp.EndInit();
                     bmp.Freeze();
                     return bmp;
@@ -2286,6 +2299,8 @@ public partial class MainWindow : Window
 
         // Compact badge row for special status
         var badgeRow = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
+        if (!song.IsCompiled)
+            badgeRow.Children.Add(MakeBadge("⚠️ Not Compiled", "#7F1D1D", "#FCA5A5"));
         if (song.IsInLobbySetlist)
             badgeRow.Children.Add(MakeBadge("Lobby Sync", "#431407", "#FDBA74"));
         if (song.IsTemporarySessionSong)
@@ -2519,6 +2534,7 @@ public partial class MainWindow : Window
             });
         }
 
+        AddItem("Song details & cover art", () => ShowSongDetails(song));
         AddItem("🎨 Album Art Studio (Update Cover)", async () =>
         {
             await FetchSongCoverArtAsync(song, null);
@@ -2577,6 +2593,13 @@ public partial class MainWindow : Window
             });
         }
 
+        if (hasProject && !song.IsCompiled)
+        {
+            AddItem("🔨 Compile & Install into GH3", async () =>
+            {
+                await CompileSongFromMenuAsync(song);
+            });
+        }
         if (hasProject)
         {
             AddItem("📁 Open Song Folder in Explorer", () =>
@@ -3237,7 +3260,38 @@ public partial class MainWindow : Window
         stack.Children.Add(btns);
 
         dlg.Content = stack;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
+    }
+
+    private void ExperimentalOption_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        WpfMessageBox.Show(
+            "This option is experimental and may not work as expected.",
+            "Experimental Option",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+    }
+
+    private async Task CompileSongFromMenuAsync(CustomSongInfo song)
+    {
+        var target = !string.IsNullOrWhiteSpace(song.GhprojPath) ? song.GhprojPath : song.ProjectDirectory;
+        if (string.IsNullOrWhiteSpace(target)) return;
+
+        PageCustoms_StageHud.Report(25, "COMPILING CUSTOM SONG", $"Compiling '{song.Title}' into Guitar Hero III...");
+        var res = await _compiler.CompileSongProjectAsync(target);
+        if (res.Success)
+        {
+            PageCustoms_StageHud.Finish($"Compiled & installed '{song.Title}'!");
+            WpfMessageBox.Show($"Compiled & installed '{song.Title}' directly into Guitar Hero III.", "Compilation Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            RefreshSongsList();
+        }
+        else
+        {
+            PageCustoms_StageHud.SetError("COMPILATION FAILED", res.Message);
+            WpfMessageBox.Show($"Compilation failed:\n{res.Message}", "Compiler Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async Task CompileSongCardAsync(CustomSongInfo song, System.Windows.Controls.Button btn)
@@ -3302,7 +3356,7 @@ public partial class MainWindow : Window
         var win = new HighwayPreviewWindow(title, artist, chartPath, audioPath, projectDir, _chartDoctor, songId, _studioTools) { Owner = this };
         win.SongRecompiled += () => Dispatcher.Invoke(() => { _sparklineCache.Remove(chartPath); RefreshSongsList(); });
         win.ScoreRecorded += () => Dispatcher.Invoke(RefreshSongsList);
-        win.PreviewRunRecorded += () => { if (NavHome.IsChecked == true) RefreshTour(); };
+        win.PreviewRunRecorded += () => { if (NavHome.IsChecked == true) { RefreshTour(); RefreshPractice(); RefreshShelf(); } };
         win.Show();
     }
 
@@ -3323,6 +3377,7 @@ public partial class MainWindow : Window
             song => { var a = Gh3Service.FindSongAudioPath(song); if (!string.IsNullOrEmpty(a)) PlayAudioPreview(a, song.Title, song); },
             song => { var ch = ChartDoctorService.FindChartFileInProject(song.ProjectDirectory); if (!string.IsNullOrEmpty(ch)) OpenHighwayPreview(song.Title, song.Artist, ch, Gh3Service.FindSongAudioPath(song), song.ProjectDirectory, song.SongId); })
         { Owner = this };
+        EnableDialogPad(win);
         win.ShowDialog();
     }
 
@@ -3493,6 +3548,7 @@ public partial class MainWindow : Window
         doneBtn.Click += (_, _) => dlg.Close();
         sp.Children.Add(doneBtn);
         dlg.Content = sp;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
         RenderSongs();
     }
@@ -3568,6 +3624,7 @@ public partial class MainWindow : Window
         sp.Children.Add(b3);
         sp.Children.Add(statusTxt);
         dlg.Content = sp;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
     }
 
@@ -3670,6 +3727,7 @@ public partial class MainWindow : Window
         stack.Children.Add(btns);
 
         dlg.Content = stack;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
     }
 
@@ -3731,6 +3789,7 @@ public partial class MainWindow : Window
         stack.Children.Add(btns);
 
         dlg.Content = stack;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
     }
 
@@ -3794,6 +3853,7 @@ public partial class MainWindow : Window
         saveBtn.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
         sp.Children.Add(saveBtn);
         dlg.Content = sp;
+        EnableDialogPad(dlg);
 
         if (dlg.ShowDialog() == true)
         {
@@ -4016,6 +4076,7 @@ public partial class MainWindow : Window
         btnPanel.Children.Add(confirmBtn);
         stack.Children.Add(btnPanel);
         dlg.Content = stack;
+        EnableDialogPad(dlg);
 
         if (dlg.ShowDialog() == true)
         {
@@ -4111,6 +4172,7 @@ public partial class MainWindow : Window
             if (res.Success)
             {
                 CrAudioPathBox.Text = res.AudioPath;
+                UseVideoCover(res.ThumbnailPath, res.Title);
                 CrTitleBox.Text = res.Title;
                 CrArtistBox.Text = res.Artist;
                 CrProgressLabel.Text = res.Message;
@@ -5399,7 +5461,7 @@ public partial class MainWindow : Window
         UninstallAiBtn.IsEnabled = true;
         RefreshToolsAndAiStatus();
         if (ok)
-            PageAiTools_StageHud.Finish("Demucs & Basic Pitch ready with GPU CUDA acceleration!");
+            PageAiTools_StageHud.Finish("Stem tools installed. Check GPU in Settings to test CUDA.");
         else
             PageAiTools_StageHud.SetError("INSTALLATION NOTE", msg);
         WpfMessageBox.Show(msg, ok ? "Stem Tools Installed" : "Installation Note", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
@@ -5418,22 +5480,13 @@ public partial class MainWindow : Window
 
     private async void CleanAiCacheBtn_Click(object sender, RoutedEventArgs e)
     {
-        PageAiTools_StageHud.Report(20, "CLEANING STEM CACHE", "Scanning for temporary audio buffers, headers, and caches...");
+        PageAiTools_StageHud.Report(20, "CLEANING STEM CACHE", "Clearing temporary Python bytecode in the stem tools…");
         long freedBytes = 0;
         await Task.Run(() =>
         {
             try
             {
-                var pipCache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "pip", "cache");
-                if (Directory.Exists(pipCache))
-                {
-                    var di = new DirectoryInfo(pipCache);
-                    foreach (var f in di.GetFiles("*", SearchOption.AllDirectories))
-                    {
-                        try { freedBytes += f.Length; f.Delete(); } catch { }
-                    }
-                }
-
+                // Keep installed packages, the shared pip cache and career backups intact.
                 if (Directory.Exists(DemucsService.AiToolsRoot))
                 {
                     foreach (var d in Directory.GetDirectories(DemucsService.AiToolsRoot, "__pycache__", SearchOption.AllDirectories))
@@ -5446,36 +5499,8 @@ public partial class MainWindow : Window
                         }
                         catch { }
                     }
-
-                    // Remove torch/include header files (unnecessary for runtime inference)
-                    var torchInclude = Path.Combine(DemucsService.AiToolsRoot, "python", "Lib", "site-packages", "torch", "include");
-                    if (Directory.Exists(torchInclude))
-                    {
-                        try
-                        {
-                            var di = new DirectoryInfo(torchInclude);
-                            foreach (var f in di.GetFiles("*", SearchOption.AllDirectories)) { freedBytes += f.Length; }
-                            Directory.Delete(torchInclude, recursive: true);
-                        }
-                        catch { }
-                    }
-
-                    // Remove test fixtures
-                    var torchTesting = Path.Combine(DemucsService.AiToolsRoot, "python", "Lib", "site-packages", "torch", "testing");
-                    if (Directory.Exists(torchTesting))
-                    {
-                        try
-                        {
-                            var di = new DirectoryInfo(torchTesting);
-                            foreach (var f in di.GetFiles("*", SearchOption.AllDirectories)) { freedBytes += f.Length; }
-                            Directory.Delete(torchTesting, recursive: true);
-                        }
-                        catch { }
-                    }
                 }
 
-                // Prune old save backup snapshots down to 10 latest
-                _saves.PruneOldBackups(10);
                 DemucsService.InvalidateCachedSize();
             }
             catch { }
@@ -5710,6 +5735,7 @@ public partial class MainWindow : Window
             avatarBase64: avatarBase64
         );
         dlg.Owner = this;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
     }
 
@@ -7229,12 +7255,14 @@ public partial class MainWindow : Window
     /// <summary>
     /// Challenge-Response HMAC-SHA256 P2P GET client supporting Direct HTTP(S) AND relay:// peer targets.
     /// </summary>
-    private async Task<HttpResponseMessage> SendChallengeHmacGetAsync(string baseUrl, string path, string secret, TimeSpan timeout)
+    private async Task<HttpResponseMessage> SendChallengeHmacGetAsync(string baseUrl, string path, string secret, TimeSpan timeout,
+        HttpClient? streamingClient = null, CancellationToken cancel = default, string? queuePeer = null)
     {
         if (baseUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase))
         {
             var relayRes = await _friends.ExecuteAuthenticatedPeerRequestAsync(
-                baseUrl, HttpMethod.Get, path, _security, secret, _lastPeerFriendCode);
+                baseUrl, HttpMethod.Get, path, _security, secret, queuePeer ?? _lastPeerFriendCode, ct: cancel);
+            cancel.ThrowIfCancellationRequested();
             var msg = new HttpResponseMessage((System.Net.HttpStatusCode)relayRes.StatusCode)
             {
                 Content = new ByteArrayContent(relayRes.Body)
@@ -7244,14 +7272,17 @@ public partial class MainWindow : Window
             return msg;
         }
 
-        using var http = new HttpClient(SignalingRelayService.CreateFastIPv4Handler()) { Timeout = timeout };
+        using var ownedClient = streamingClient == null ?
+            new HttpClient(SignalingRelayService.CreateFastIPv4Handler()) { Timeout = timeout } : null;
+        var http = streamingClient ?? ownedClient!;
+        var completion = streamingClient == null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead;
         var fullUrl = $"{baseUrl.TrimEnd('/')}{path}";
 
         if (!string.IsNullOrWhiteSpace(secret))
         {
             try
             {
-                using var chResp = await http.GetAsync($"{baseUrl.TrimEnd('/')}/api/auth/challenge");
+                using var chResp = await http.GetAsync($"{baseUrl.TrimEnd('/')}/api/auth/challenge", cancel);
                 if (chResp.IsSuccessStatusCode)
                 {
                     var chJson = await chResp.Content.ReadAsStringAsync();
@@ -7274,10 +7305,11 @@ public partial class MainWindow : Window
                         if (!string.IsNullOrWhiteSpace(myCode))
                             req.Headers.Add("X-GH3-Sender-Code", myCode);
 
-                        return await http.SendAsync(req);
+                        return await http.SendAsync(req, completion, cancel);
                     }
                 }
             }
+            catch (OperationCanceledException) { throw; }
             catch { /* Fall through to legacy header auth if challenge endpoint unavailable */ }
         }
 
@@ -7297,7 +7329,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(myFallbackCode))
             fallbackReq.Headers.Add("X-GH3-Sender-Code", myFallbackCode);
 
-        return await http.SendAsync(fallbackReq);
+        return await http.SendAsync(fallbackReq, completion, cancel);
     }
 
     private void SaveBackupCodesToTxtFile(string rawCodes)
@@ -8735,12 +8767,14 @@ public partial class MainWindow : Window
 
     private readonly HashSet<string> _activeQueuedSyncPeers = new(StringComparer.OrdinalIgnoreCase);
 
-    private async Task ProcessPendingQueuedDownloadsForPeerAsync(string friendCode)
+    private async Task ProcessPendingQueuedDownloadsForPeerAsync(string friendCode, OfflineQueuedSong? requested = null)
     {
-        if (AppConfig.Current.PauseQueuedDownloads) return;
+        var policy = QueuePolicy;
+        if (!policy.CanStart(requested != null)) return;
         var normCode = SignalingRelayService.NormalizeCode(friendCode);
         var queued = AppConfig.Current.QueuedSongDownloads
-            .Where(q => q.FriendCode.Equals(normCode, StringComparison.OrdinalIgnoreCase))
+            .Where(q => q.FriendCode.Equals(normCode, StringComparison.OrdinalIgnoreCase) &&
+                policy.Include(q.OnHold, requested != null, q == requested))
             .ToList();
         if (queued.Count == 0 || !_activeQueuedSyncPeers.Add(normCode)) return;
         var pending = queued.ToHashSet();
@@ -8759,7 +8793,7 @@ public partial class MainWindow : Window
             var queuedSecret = string.IsNullOrWhiteSpace(fr.TrustToken) ? FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, normCode) : fr.TrustToken;
 
             int downloaded = 0;
-            while (!AppConfig.Current.PauseQueuedDownloads &&
+            while (QueuePolicy.CanStart(requested != null) &&
                 AppConfig.Current.QueuedSongDownloads.FirstOrDefault(pending.Contains) is { } item)
             {
                 pending.Remove(item);
@@ -8769,7 +8803,7 @@ public partial class MainWindow : Window
                 try
                 {
                     if (NavHome.IsChecked == true) UpdateHome();
-                    (ok, _) = await DownloadAndInstallPeerSongAsync(new CustomSongInfo { SongId = item.SongId, Title = item.SongTitle, Artist = item.Artist }, true, bestTarget, queuedSecret);
+                    (ok, _) = await DownloadAndInstallPeerSongAsync(new CustomSongInfo { SongId = item.SongId, Title = item.SongTitle, Artist = item.Artist }, true, bestTarget, queuedSecret, queuedItem: item);
                 }
                 catch (Exception ex)
                 {
@@ -8778,7 +8812,7 @@ public partial class MainWindow : Window
                     break;
                 }
                 finally { _downloading.Remove(item); }
-                if (!ok) _queueFailures.Add(item);
+                if (!ok && !item.OnHold) _queueFailures.Add(item);
                 if (ok)
                 {
                     downloaded++;
@@ -9051,7 +9085,7 @@ public partial class MainWindow : Window
                             var (dlOk, dlErr) = await DownloadAndInstallPeerSongAsync(s, temporaryMode: true);
                             if (!dlOk)
                             {
-                                WpfMessageBox.Show($"Failed to download song for keeping: {dlErr}", "Keep Song", MessageBoxButton.OK, MessageBoxImage.Error);
+                                if (dlErr != CanceledDownload) WpfMessageBox.Show($"Failed to download song for keeping: {dlErr}", "Keep Song", MessageBoxButton.OK, MessageBoxImage.Error);
                                 keepBtn.IsEnabled = true;
                                 keepBtn.Content = "⭐ Keep Forever";
                                 return;
@@ -9097,6 +9131,7 @@ public partial class MainWindow : Window
                 {
                     AppConfig.Current.QueuedSongDownloads.Add(new OfflineQueuedSong
                     {
+                        OnHold = AppConfig.Current.LocalQueueOnly,
                         FriendCode = _lastPeerFriendCode,
                         FriendUsername = _lastPeerManifest?.MachineName ?? "Friend",
                         SongId = s.SongId,
@@ -9104,11 +9139,11 @@ public partial class MainWindow : Window
                         Artist = s.Artist
                     });
                     AppConfig.Save();
-                    if (FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(_lastPeerFriendCode))
+                    if (QueuePolicy.NotifyPeer && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(_lastPeerFriendCode))
                         _ = FriendService.SignalingRelay.RequestOfflineSongSyncAsync(_lastPeerFriendCode, s.SongId, s.Title, AppConfig.Current.Username);
                     dlBtn.IsEnabled = false;
                     dlBtn.Content = "⏳ Queued";
-                    ShowStageToast("⏳ QUEUED FOR SYNC", $"'{s.Title}' will auto-download when {_lastPeerManifest?.MachineName} comes online!", "#38BDF8");
+                    ShowStageToast("⏳ QUEUED FOR SYNC", AppConfig.Current.LocalQueueOnly ? "Saved locally. Start the song from Home." : $"'{s.Title}' will auto-download when {_lastPeerManifest?.MachineName} comes online!", "#38BDF8");
                     return;
                 }
                 dlBtn.IsEnabled = false;
@@ -9125,7 +9160,7 @@ public partial class MainWindow : Window
                 {
                     dlBtn.IsEnabled = true;
                     dlBtn.Content = "Retry";
-                    WpfMessageBox.Show($"Sync failed: {err}", "P2P Sync", MessageBoxButton.OK, MessageBoxImage.Error);
+                    if (err != CanceledDownload) WpfMessageBox.Show($"Sync failed: {err}", "P2P Sync", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             };
             actionStack.Children.Add(dlBtn);
@@ -9142,6 +9177,11 @@ public partial class MainWindow : Window
     {
         try
         {
+            if (_activeDownloads.Count > 0 || _activeQueuedSyncPeers.Count > 0)
+            {
+                ShowStageToast("Downloads active", "Pause the queue and cancel or finish active downloads before cleanup.");
+                return;
+            }
             var (_, _, msg) = _tempSession.EndSessionAndCleanup();
             bool pending = _tempSession.CurrentState.Active;
             if (!pending) AudioWaveformAndSfxService.PlayStarPowerChime();
@@ -9176,6 +9216,7 @@ public partial class MainWindow : Window
                 {
                     AppConfig.Current.QueuedSongDownloads.Add(new OfflineQueuedSong
                     {
+                        OnHold = AppConfig.Current.LocalQueueOnly,
                         FriendCode = _lastPeerFriendCode,
                         FriendUsername = _lastPeerManifest.MachineName,
                         SongId = s.SongId,
@@ -9183,13 +9224,13 @@ public partial class MainWindow : Window
                         Artist = s.Artist
                     });
                     added++;
-                    if (FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(_lastPeerFriendCode))
+                    if (QueuePolicy.NotifyPeer && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(_lastPeerFriendCode))
                         _ = FriendService.SignalingRelay.RequestOfflineSongSyncAsync(_lastPeerFriendCode, s.SongId, s.Title, AppConfig.Current.Username);
                 }
             }
             AppConfig.Save();
             RenderPeerLibrary();
-            ShowStageToast("⏳ QUEUED FOR OFFLINE SYNC", $"Queued {added} missing song(s) from {_lastPeerManifest.MachineName}. Will auto-download when they open GH3-Sync!", "#38BDF8");
+            ShowStageToast("⏳ QUEUED FOR OFFLINE SYNC", AppConfig.Current.LocalQueueOnly ? $"Saved {added} songs locally. Start them from Home." : $"Queued {added} missing song(s) from {_lastPeerManifest.MachineName}. Will auto-download when they open GH3-Sync!", "#38BDF8");
             return;
         }
 
@@ -9211,9 +9252,9 @@ public partial class MainWindow : Window
             int pct = (int)((i + 1) * 90.0 / missing.Count);
             PeerCompareStatus.Text = $"Syncing ({installed + 1}/{missing.Count}): {s.Title}...";
             PageP2P_StageHud.Report(pct, "TRANSFERRING P2P AUDIO & CHARTS", $"({i + 1}/{missing.Count}) Downloading {s.Artist} - {s.Title}...");
-            var (ok, err) = await DownloadAndInstallPeerSongAsync(s, tempMode);
+            var (ok, err) = await DownloadAndInstallPeerSongAsync(s, tempMode, batch: true);
             if (ok) installed++;
-            else lastErr = err;
+            else { lastErr = err; if (err == CanceledDownload) break; }
         }
 
         PauseBatch.Visibility = Visibility.Collapsed;
@@ -9221,7 +9262,8 @@ public partial class MainWindow : Window
         RefreshSongsList();
         RefreshTempSessionBanner();
         RenderPeerLibrary();
-        if (installed == missing.Count)
+        if (lastErr == CanceledDownload) PageP2P_StageHud.Finish($"Stopped after {installed} of {missing.Count} songs.");
+        else if (installed == missing.Count)
         {
             PageP2P_StageHud.Finish($"Transferred {installed} songs.");
             WpfMessageBox.Show(AppConfig.Current.DirectInstallToGame
@@ -9237,35 +9279,60 @@ public partial class MainWindow : Window
         }
     }
 
+    private const string CanceledDownload = "Download canceled before installation.";
+
     private async Task<(bool Ok, string Error)> DownloadAndInstallPeerSongAsync(CustomSongInfo song, bool temporaryMode,
-        string? endpoint = null, string? transferSecret = null)
+        string? endpoint = null, string? transferSecret = null, OfflineQueuedSong? queuedItem = null, bool batch = false)
     {
+        if (_activeDownloads.ContainsKey(song.SongId)) return (false, "This song is already transferring.");
+        var peer = endpoint ?? _lastPeerBaseUrl;
+        var selectedSecret = transferSecret ?? _lastPeerSecret;
+        bool relay = peer.StartsWith("relay://", StringComparison.OrdinalIgnoreCase);
+        bool direct = AppConfig.Current.DirectInstallToGame;
+        var game = _gh3.GamePath;
+        var limit = Math.Clamp(AppConfig.Current.DirectDownloadKiB, 0, DownloadReader.MaxKiB);
+        using var transfer = new ActiveDownload(this, song.Title, relay, queuedItem, batch);
+        _activeDownloads.Add(song.SongId, transfer);
         try
         {
-            var peer = endpoint ?? _lastPeerBaseUrl;
-            var selectedSecret = transferSecret ?? _lastPeerSecret;
-            using var resp = await SendChallengeHmacGetAsync(peer, $"/api/download/{Uri.EscapeDataString(song.SongId)}", selectedSecret, TimeSpan.FromMinutes(5));
+            using var client = relay ? null : new HttpClient(SignalingRelayService.CreateFastIPv4Handler()) { Timeout = TimeSpan.FromMinutes(5) };
+            using var resp = await SendChallengeHmacGetAsync(peer, $"/api/download/{Uri.EscapeDataString(song.SongId)}",
+                selectedSecret, TimeSpan.FromMinutes(5), client, transfer.Token, queuedItem?.FriendCode);
             if (resp.StatusCode == System.Net.HttpStatusCode.Forbidden)
                 return (false, "Access Denied (403): Only Trusted Friends or active Expiring Invites can download songs.");
             resp.EnsureSuccessStatusCode();
 
-            var encBytes = await resp.Content.ReadAsByteArrayAsync();
-            var zipBytes = _security.DecryptPayload(encBytes, selectedSecret);
+            var encBytes = relay ? await resp.Content.ReadAsByteArrayAsync(transfer.Token) :
+                await DownloadReader.ReadAsync(await resp.Content.ReadAsStreamAsync(transfer.Token),
+                    resp.Content.Headers.ContentLength, limit, transfer.Progress(), transfer.Token);
+            transfer.Verify();
+            var zipBytes = await Task.Run(() => _security.DecryptPayload(encBytes, selectedSecret), transfer.Token);
 
             // Binary Magic-Byte Validation before writing anything to Guitar Hero III
             if (!SecurityService.ValidateCompiledSongPackageBytes(zipBytes, out var binErr))
                 return (false, $"Security Block: {binErr}");
 
             // If recipient doesn't have DATA\customs.pak.xen yet, pull initial template before merging
-            bool direct = AppConfig.Current.DirectInstallToGame;
+            bool Changed() => direct != AppConfig.Current.DirectInstallToGame ||
+                !string.Equals(game, _gh3.GamePath, StringComparison.OrdinalIgnoreCase);
+            if (Changed()) return (false, "Install settings changed during transfer. Please retry.");
+            transfer.Token.ThrowIfCancellationRequested();
+            byte[]? initialSetlist = null;
             if (direct && !File.Exists(_gh3.CustomsPakPath))
             {
-                if (temporaryMode) _tempSession.BeginSessionIfNeeded(peer);
-                await PullPeerCustomsPakAsync(peer, selectedSecret);
-                if (!File.Exists(_gh3.CustomsPakPath)) return (false, "Could not prepare the GH3 setlist.");
+                transfer.SetState("Preparing the initial setlist");
+                initialSetlist = await PullPeerCustomsPakAsync(peer, selectedSecret, transfer.Token, queuedItem?.FriendCode);
             }
-            if (direct != AppConfig.Current.DirectInstallToGame)
-                return (false, "Install settings changed during transfer. Please retry.");
+            transfer.Token.ThrowIfCancellationRequested();
+            if (Changed()) return (false, "Install settings changed during transfer. Please retry.");
+            transfer.SetState("Installing", false);
+            if (initialSetlist != null && !File.Exists(_gh3.CustomsPakPath))
+            {
+                if (temporaryMode) _tempSession.BeginSessionIfNeeded(peer);
+                _gh3.BackupAndDeployCustomsPak(initialSetlist);
+                CustomsPakService.AlignAndSortCustomsPak(_gh3.GamePath, _logger);
+            }
+            if (direct && !File.Exists(_gh3.CustomsPakPath)) return (false, "Could not prepare the GH3 setlist.");
 
             void Install() => _gh3.InstallSongPackage(zipBytes, _logger, song.PakHash, song.FsbHash, mergeIntoCustomsPak: true);
             if (temporaryMode && direct)
@@ -9275,28 +9342,26 @@ public partial class MainWindow : Window
 
             return (true, "");
         }
+        catch (Exception) when (transfer.Token.IsCancellationRequested)
+        {
+            ShowStageToast("Download canceled", queuedItem != null ? "On hold. Use Start song on Home to retry." : "Installation skipped.");
+            return (false, CanceledDownload);
+        }
         catch (Exception ex)
         {
             _logger.LogWarn($"[P2P SYNC] Song download failed ({song.SongId}): {ex.Message}");
             return (false, ex.Message);
         }
+        finally { _activeDownloads.Remove(song.SongId); }
     }
 
-    private async Task PullPeerCustomsPakAsync(string peer, string selectedSecret)
+    private async Task<byte[]> PullPeerCustomsPakAsync(string peer, string selectedSecret, CancellationToken cancel, string? queuePeer)
     {
-        try
-        {
-            using var resp = await SendChallengeHmacGetAsync(peer, "/api/download-customs-pak", selectedSecret, TimeSpan.FromSeconds(30));
-            resp.EnsureSuccessStatusCode();
-            var encPak = await resp.Content.ReadAsByteArrayAsync();
-            var rawPak = _security.DecryptPayload(encPak, selectedSecret);
-            _gh3.BackupAndDeployCustomsPak(rawPak);
-            CustomsPakService.AlignAndSortCustomsPak(_gh3.GamePath, _logger);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarn($"[P2P SYNC] Could not pull initial customs.pak.xen: {ex.Message}");
-        }
+        using var resp = await SendChallengeHmacGetAsync(peer, "/api/download-customs-pak", selectedSecret,
+            TimeSpan.FromSeconds(30), cancel: cancel, queuePeer: queuePeer);
+        resp.EnsureSuccessStatusCode();
+        var encPak = await resp.Content.ReadAsByteArrayAsync(cancel);
+        return _security.DecryptPayload(encPak, selectedSecret);
     }
 
     // ==================== PAGE 5 EXTENSION: SYNCHRONIZED READY-UP, PARTY ROULETTE & SHOWCASE ====================
@@ -10882,10 +10947,12 @@ public partial class MainWindow : Window
 
     private void SettingsLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (!IsLoaded) return;
         if (SettingsLanguageCombo?.SelectedItem is ComboBoxItem item && item.Tag is string lang)
         {
             LocalizationService.SetLanguage(lang);
             ApplyLocalizationStrings();
+            UpdateHome();
         }
     }
 
@@ -10942,33 +11009,36 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RunVaccineScanBtn_Click(object sender, RoutedEventArgs e)
+    private async void CheckGpu_Click(object sender, RoutedEventArgs e)
     {
-        PageSettings_StageHud.Report(30, "ENGINE VACCINE SCAN", "Verifying retail binary checksum, customs.pak, and timer boost...");
-        var (ok, details) = EngineVaccineService.VerifyGameIntegrity(_gh3.GamePath);
-        PageSettings_StageHud.Finish("Engine Vaccine scan completed!");
+        CheckGpu.IsEnabled = false;
+        SettingsGpuStatusLabel.Text = "Testing PyTorch on the GPU…";
+        try
+        {
+            await Task.Run(() => GpuAccelerationService.VerifyPyTorchCudaSupport(forceRecheck: true));
+            RefreshGpuTelemetryDisplay();
+            var source = System.Windows.PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
+            var mode = source?.CompositionTarget?.RenderMode;
+            SettingsGpuStatusLabel.Text = $"{GpuAccelerationService.GetStatusBadge()} • Window mode {mode}\n" +
+                GpuAccelerationService.ProbeResult;
+        }
+        finally { CheckGpu.IsEnabled = true; }
+    }
 
-        if (VaccineReportItemsPanel != null)
+    private async void RunVaccineScanBtn_Click(object sender, RoutedEventArgs e)
+    {
+        RunVaccineScanBtn.IsEnabled = false;
+        VaccineScoreText.Text = "Reading files…";
+        try
         {
+            var path = _gh3.GamePath;
+            var (ok, details) = await Task.Run(() => EngineVaccineService.VerifyGameIntegrity(path));
             VaccineReportItemsPanel.Children.Clear();
-            foreach (var line in details.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                VaccineReportItemsPanel.Children.Add(new TextBlock
-                {
-                    Text = line,
-                    FontSize = 11.5,
-                    Foreground = line.Contains("✓") || line.Contains("Valid") || line.Contains("Active")
-                        ? new SolidColorBrush(WpfColor.FromRgb(34, 197, 94))
-                        : new SolidColorBrush(WpfColor.FromRgb(245, 158, 11)),
-                    Margin = new Thickness(0, 1, 0, 1)
-                });
-            }
+            VaccineReportItemsPanel.Children.Add(LabelText(details));
+            VaccineScoreText.Text = ok ? "Game executable found. Hashes are for comparison only." : "Check the game folder and file access.";
         }
-        if (VaccineScoreText != null)
-        {
-            VaccineScoreText.Text = ok ? "SCORE: 100% HEALTHY — TOURNAMENT CERTIFIED" : "SCORE: 92% HEALTHY — MINOR NOTES";
-        }
-        WpfMessageBox.Show(details, "Engine Vaccine Report Card", MessageBoxButton.OK, MessageBoxImage.Information);
+        catch (Exception ex) { VaccineScoreText.Text = ex.Message; }
+        finally { RunVaccineScanBtn.IsEnabled = true; }
     }
 
     private void ExportVaultBtn_Click(object sender, RoutedEventArgs e)
@@ -11036,32 +11106,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void TournamentBracketBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var names = _friends.Friends.Select(f => f.Username).ToList();
-        if (names.Count == 0)
-        {
-            names = new List<string> { _friends.Profile.Username, "Slash", "Tom Morello", "Lou", "Buckethead", "Herman Li", "Sam Totman", "Synyster Gates" };
-        }
-        else
-        {
-            names.Insert(0, _friends.Profile.Username);
-        }
-
-        var tourney = _tournamentService.GenerateTournament("Legends of Rock World Tour", names, _allSongs);
-        string md = _tournamentService.ExportTournamentMarkdown(tourney);
-        try { System.Windows.Clipboard.SetText(md); } catch { }
-
-        ShowStageToast("🏆 TOURNAMENT CREATED!", $"{tourney.PlayerCount}-Player Bracket copied to Clipboard for Discord!", "#F59E0B");
-        WpfMessageBox.Show(
-            $"Rock Tour Tournament Bracket Generated!\n\n" +
-            $"• Players: {tourney.PlayerCount}\n" +
-            $"• Round 1 Matches: {tourney.Matches.Count}\n" +
-            $"• Rules: Song Veto (1 Ban each) + Decider Track in Pro Face-Off\n\n" +
-            $"The complete markdown bracket and score table has been copied to your clipboard, ready to paste straight into Discord or Reddit!",
-            "Rock Tour Tournament Bracket", MessageBoxButton.OK, MessageBoxImage.Information);
-    }
-
     private void BossBattleModalBtn_Click(object sender, RoutedEventArgs e)
     {
         var picked = _allSongs.FirstOrDefault(s => _selectedExportIds.Contains(s.SongId)) ?? _allSongs.FirstOrDefault();
@@ -11103,6 +11147,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            foreach (var update in _captionUpdates) update();
             if (NavCustoms != null) NavCustoms.Content = LocalizationService.Get("nav_customs", "🎸 My Customs");
             if (NavCreator != null) NavCreator.Content = LocalizationService.Get("nav_creator", "⚡ Song Creator");
             if (NavAiTools != null) NavAiTools.Content = LocalizationService.Get("nav_tools", "🛠 Tools & Stems");
@@ -11349,22 +11394,49 @@ public partial class MainWindow : Window
 
     private void HallOfFameBtn_Click(object sender, RoutedEventArgs e)
     {
-        string summary = RockHallOfFameService.GenerateHallOfFameSummary();
-        WpfMessageBox.Show(summary, "Rock Hall of Fame & Achievements", MessageBoxButton.OK, MessageBoxImage.Information);
+        var achievements = RockHallOfFameService.GetAllAchievements();
+        int earned = achievements.Count(a => a.IsUnlocked);
+        var dialog = new Window
+        {
+            Owner = this, Title = "Rock Hall of Fame", Width = 840, Height = 660,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            MaxHeight = SystemParameters.WorkArea.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (WpfBrush)FindResource("BgStage"),
+            FontFamily = FontFamily
+        };
+        dialog.Resources.MergedDictionaries.Add(Resources.MergedDictionaries[0]);
+        dialog.Resources.MergedDictionaries.Add(Resources.MergedDictionaries[1]);
+        var layout = new DockPanel { Margin = new Thickness(20) };
+        var header = new StackPanel();
+        header.Children.Add(new TextBlock { Text = "★  ROCK HALL OF FAME", FontSize = 26,
+            FontWeight = FontWeights.Black, Foreground = (WpfBrush)FindResource("AccentFlameText") });
+        header.Children.Add(new TextBlock { Text = $"{earned} of {achievements.Count} achievements unlocked",
+            Foreground = (WpfBrush)FindResource("TextSecondary"), Margin = new Thickness(0, 6, 0, 8) });
+        header.Children.Add(new System.Windows.Controls.ProgressBar { Minimum = 0, Maximum = achievements.Count,
+            Value = earned, Height = 6, Foreground = (WpfBrush)FindResource("FlameGradient"), Margin = new Thickness(0, 0, 0, 12) });
+        DockPanel.SetDock(header, Dock.Top);
+        layout.Children.Add(header);
+        var close = new System.Windows.Controls.Button { Content = "Close", IsCancel = true,
+            Style = (Style)FindResource("BlueButton"), Margin = new Thickness(4, 12, 4, 0) };
+        DockPanel.SetDock(close, Dock.Bottom);
+        layout.Children.Add(close);
+        var cards = new WrapPanel();
+        UserProfileDialog.PopulateAchievements(cards, achievements);
+        layout.Children.Add(new ScrollViewer { Content = cards, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        dialog.Content = layout;
+        EnableDialogPad(dialog);
+        dialog.ShowDialog();
     }
 
     private void SettingsGpuToggle_CheckedChanged(object sender, RoutedPropertyChangedEventArgs<bool> e)
     {
+        if (!IsLoaded || SettingsGpuToggle.IsChecked == AppConfig.Current.EnableGpuAcceleration) return;
         bool enabled = SettingsGpuToggle.IsChecked;
         AppConfig.Current.EnableGpuAcceleration = enabled;
         AppConfig.Save();
         GpuAccelerationService.ApplyRenderMode(enabled);
-        if (GpuTelemetryStatusBadge != null)
-        {
-            GpuTelemetryStatusBadge.Text = enabled ? "TIER 2 HARDWARE ACCELERATED" : "SOFTWARE WARP ONLY";
-            GpuTelemetryStatusBadge.Foreground = enabled ? new SolidColorBrush(WpfColor.FromRgb(56, 189, 248)) : new SolidColorBrush(WpfColor.FromRgb(249, 115, 22));
-        }
-        ShowStageToast("GPU ACCELERATION", enabled ? "Direct3D Tier 2 Hardware GPU Rendering Engaged!" : "Software WARP Rasterization Active.", "#38BDF8");
+        RefreshGpuTelemetryDisplay();
+        if (IsLoaded) ShowStageToast("Rendering", GpuAccelerationService.GetStatusBadge());
     }
 
     private void QualityRadio_Checked(object sender, RoutedEventArgs e)
@@ -11372,17 +11444,17 @@ public partial class MainWindow : Window
         if (QualityUltraRadio?.IsChecked == true)
         {
             AppConfig.Current.VisualEffectsQuality = "Ultra";
-            if (GpuTelemetryFpsText != null) GpuTelemetryFpsText.Text = "144 FPS RIG";
+            if (GpuTelemetryFpsText != null) GpuTelemetryFpsText.Text = "ULTRA";
         }
         else if (QualityBalancedRadio?.IsChecked == true)
         {
             AppConfig.Current.VisualEffectsQuality = "Balanced";
-            if (GpuTelemetryFpsText != null) GpuTelemetryFpsText.Text = "60 FPS CAP";
+            if (GpuTelemetryFpsText != null) GpuTelemetryFpsText.Text = "BALANCED";
         }
         else if (QualityBatteryRadio?.IsChecked == true)
         {
             AppConfig.Current.VisualEffectsQuality = "BatterySaver";
-            if (GpuTelemetryFpsText != null) GpuTelemetryFpsText.Text = "30 FPS SAVE";
+            if (GpuTelemetryFpsText != null) GpuTelemetryFpsText.Text = "BATTERY SAVER";
         }
         AppConfig.Save();
     }

@@ -84,6 +84,7 @@ public partial class MainWindow
     private void OpenCommandPalette()
     {
         if (CommandPaletteOverlay == null) return;
+        LeavePadFocus();
         CommandPaletteOverlay.Visibility = Visibility.Visible;
         CommandPaletteSearchBox.Text = "";
         RenderCommandPaletteItems("");
@@ -92,8 +93,10 @@ public partial class MainWindow
 
     private void CloseCommandPalette()
     {
-        if (CommandPaletteOverlay != null)
-            CommandPaletteOverlay.Visibility = Visibility.Collapsed;
+        if (CommandPaletteOverlay?.IsVisible != true) return;
+        LeavePadFocus();
+        CommandPaletteOverlay.Visibility = Visibility.Collapsed;
+        PageScroll.Focus();
     }
 
     private void CommandPaletteBackdrop_Click(object sender, MouseButtonEventArgs e)
@@ -130,6 +133,7 @@ public partial class MainWindow
             ("🎰 Spin Encore Roulette", "Pick a random installed custom song", () => SpinRouletteBtn_Click(this, new RoutedEventArgs())),
             ("🎸 Concert Medley Builder", "Stitch 2–4 songs into one continuous Concert Medley", () => MedleyBuilderBtn_Click(this, new RoutedEventArgs())),
             ("⚖️ Chart Quality Scorecard", "Compare Note Count, Peak NPS, HOPO%, Grades & Tiers", () => CompareChartsBtn_Click(this, new RoutedEventArgs())),
+            ("★ Rock Hall of Fame", "Browse achievement goals and unlocked awards", () => HallOfFameBtn_Click(this, new RoutedEventArgs())),
             ("🏆 Tour Stats & Trophies Wall", "View lifetime notes hit, FCs & unlocked trophies", () => TrophiesWallBtn_Click(this, new RoutedEventArgs())),
             ("🎤 Streamer Song Request Queue", "Manage !sr song requests & push to OBS overlay", () => SongRequestsBtn_Click(this, new RoutedEventArgs())),
             ("⚔️ Multiplayer Setlist Draft", "Best-of-3 setlist draft & match tracker", () => SetlistDraftBtn_Click(this, new RoutedEventArgs())),
@@ -250,6 +254,7 @@ public partial class MainWindow
         _isMuted = _player.Volume <= 0.001;
         if (PlayerMuteBtn != null) PlayerMuteBtn.Content = _isMuted ? "🔇" : "🔊";
         AppConfig.Current.AudioPreviewVolume = _player.Volume;
+        if (MixPreview != null && Math.Abs(MixPreview.Value - _player.Volume * 100) > .01) MixPreview.Value = _player.Volume * 100;
     }
 
     private void PlayerMuteBtn_Click(object sender, RoutedEventArgs e)
@@ -454,6 +459,7 @@ public partial class MainWindow
         scroll.Content = stack;
         root.Children.Add(scroll);
         dlg.Content = root;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
     }
 
@@ -491,50 +497,87 @@ public partial class MainWindow
         var dlg = new Window
         {
             Title = "🏆 Legends of Rock — Tour Stats & Trophies Wall",
-            Width = 640,
-            Height = 520,
+            Width = 840,
+            Height = 660,
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            MaxHeight = SystemParameters.WorkArea.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = this,
-            Background = new SolidColorBrush(WpfColor.FromRgb(14, 16, 24)),
-            Foreground = System.Windows.Media.Brushes.White
+            Background = (WpfBrush)FindResource("BgStage"),
+            FontFamily = FontFamily
         };
+        dlg.Resources.MergedDictionaries.Add(Resources.MergedDictionaries[0]);
+        dlg.Resources.MergedDictionaries.Add(Resources.MergedDictionaries[1]);
 
-        var sp = new StackPanel { Margin = new Thickness(20) };
-        sp.Children.Add(new TextBlock { Text = "🏆 Legends of Rock — Tour Stats & Trophies", FontSize = 18, FontWeight = FontWeights.Bold });
-        sp.Children.Add(new TextBlock
+        int unlockedCount = trophyDefs.Count(t => st.UnlockedTrophies?.Contains(t.Item1, StringComparer.OrdinalIgnoreCase) == true);
+        var layout = new DockPanel { Margin = new Thickness(20) };
+        var header = new StackPanel();
+        header.Children.Add(new TextBlock
         {
-            Text = $"Customs Installed: {customs}  •  Lifetime Notes Hit: {st.TotalNotesHit:N0}  •  Full Combos: {fcs}  •  Solo Cuts: {st.TotalSolosExtracted}  •  Medleys: {st.TotalMedleysBuilt}",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(WpfColor.FromRgb(253, 186, 116)),
-            Margin = new Thickness(0, 4, 0, 14)
+            Text = "🏆  TOUR STATS & TROPHIES",
+            FontSize = 26,
+            FontWeight = FontWeights.Black,
+            Foreground = (WpfBrush)FindResource("AccentFlameText")
         });
+        header.Children.Add(new TextBlock
+        {
+            Text = $"{unlockedCount} of {trophyDefs.Length} trophies unlocked  •  Customs: {customs}  •  Notes Hit: {st.TotalNotesHit:N0}  •  FCs: {fcs}  •  Solo Cuts: {st.TotalSolosExtracted}  •  Medleys: {st.TotalMedleysBuilt}",
+            Foreground = (WpfBrush)FindResource("TextSecondary"),
+            Margin = new Thickness(0, 6, 0, 8),
+            TextWrapping = TextWrapping.Wrap
+        });
+        header.Children.Add(new System.Windows.Controls.ProgressBar
+        {
+            Minimum = 0,
+            Maximum = trophyDefs.Length,
+            Value = unlockedCount,
+            Height = 6,
+            Foreground = (WpfBrush)FindResource("FlameGradient"),
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        DockPanel.SetDock(header, Dock.Top);
+        layout.Children.Add(header);
 
-        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        var closeWall = new System.Windows.Controls.Button
+        {
+            Content = "Close",
+            IsCancel = true,
+            Style = (Style)FindResource("BlueButton"),
+            Margin = new Thickness(4, 12, 4, 0)
+        };
+        closeWall.Click += (_, _) => dlg.Close();
+        DockPanel.SetDock(closeWall, Dock.Bottom);
+        layout.Children.Add(closeWall);
+
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
         foreach (var (key, icon, title, desc) in trophyDefs)
         {
             bool unlocked = st.UnlockedTrophies?.Contains(key, StringComparer.OrdinalIgnoreCase) == true;
             var card = new Border
             {
-                Background = new SolidColorBrush(unlocked ? WpfColor.FromRgb(22, 34, 48) : WpfColor.FromRgb(18, 20, 29)),
-                BorderBrush = new SolidColorBrush(unlocked ? WpfColor.FromRgb(245, 158, 11) : WpfColor.FromRgb(45, 55, 72)),
-                BorderThickness = new Thickness(1.4),
+                Background = (WpfBrush)FindResource("BgCard"),
+                BorderBrush = unlocked ? (WpfBrush)FindResource("AccentFlame") : (WpfBrush)FindResource("BorderSubtle"),
+                BorderThickness = new Thickness(unlocked ? 1.5 : 1),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(12, 9, 12, 9),
-                Margin = new Thickness(4),
-                Opacity = unlocked ? 1.0 : 0.55
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(5)
             };
             card.Child = new StackPanel
             {
                 Children =
                 {
-                    new TextBlock { Text = $"{icon} {title} {(unlocked ? "✓" : "🔒")}", FontSize = 13, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(unlocked ? WpfColor.FromRgb(253, 224, 71) : WpfColor.FromRgb(148, 163, 184)) },
-                    new TextBlock { Text = desc, FontSize = 11, Foreground = new SolidColorBrush(WpfColor.FromRgb(148, 163, 184)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) }
+                    new TextBlock { Text = $"{icon} {title}", FontSize = 13.5, FontWeight = FontWeights.Bold, Foreground = (WpfBrush)FindResource("TextPrimary"), TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = unlocked ? "★ EARNED" : "LOCKED", FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = (WpfBrush)FindResource(unlocked ? "AccentFlameText" : "TextMuted"), Margin = new Thickness(0, 2, 0, 6) },
+                    new Border { Height = 1, Background = (WpfBrush)FindResource("BorderSubtle"), Margin = new Thickness(0, 0, 0, 6) },
+                    new TextBlock { Text = desc, FontSize = 11.5, Foreground = (WpfBrush)FindResource("TextSecondary"), TextWrapping = TextWrapping.Wrap }
                 }
             };
             grid.Children.Add(card);
         }
-        sp.Children.Add(grid);
-        dlg.Content = new ScrollViewer { Content = sp, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        layout.Children.Add(new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        EnableDialogPad(dlg);
+        dlg.Content = layout;
         dlg.ShowDialog();
     }
 
@@ -639,6 +682,7 @@ public partial class MainWindow
         RenderQueue();
         root.Children.Add(new ScrollViewer { Content = listPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         dlg.Content = root;
+        EnableDialogPad(dlg);
         dlg.ShowDialog();
     }
 
@@ -660,40 +704,6 @@ public partial class MainWindow
         sb.AppendLine("_Synced with GH3-Sync v1.1.0_");
         try { System.Windows.Clipboard.SetText(sb.ToString()); } catch { }
         ShowStageToast("📋 DISCORD SETLIST COPIED!", $"Copied {list.Count} song(s) formatted for Discord!", "#5865F2");
-    }
-
-    private void SetlistDraftBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_allSongs.Count < 2)
-        {
-            WpfMessageBox.Show("Install at least 2 custom songs to draft a Best-of-3 Multiplayer Match!", "Setlist Draft", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var rng = new Random();
-        var hostPick = _allSongs.FirstOrDefault(s => CanChat && s.SongId == _myVote) ?? _allSongs[rng.Next(_allSongs.Count)];
-        var pool = _lastPeerManifest?.Songs?.Count > 0 ? _lastPeerManifest.Songs : _allSongs;
-        var peerPick = pool.FirstOrDefault(s => CanChat && s.SongId == _theirVote && s.SongId != hostPick.SongId)
-            ?? pool.FirstOrDefault(s => !s.SongId.Equals(hostPick.SongId, StringComparison.OrdinalIgnoreCase))
-            ?? _allSongs.First(s => !s.SongId.Equals(hostPick.SongId, StringComparison.OrdinalIgnoreCase));
-        var tiebreaker = _allSongs.FirstOrDefault(s => !s.SongId.Equals(hostPick.SongId, StringComparison.OrdinalIgnoreCase) && !s.SongId.Equals(peerPick.SongId, StringComparison.OrdinalIgnoreCase)) ?? hostPick;
-
-        var summary =
-            $"⚔️ BEST-OF-3 MULTIPLAYER SETLIST DRAFT\n\n" +
-            $"Round 1 (Your Pick):   {hostPick.Title} — {hostPick.Artist}\n" +
-            $"Round 2 (Peer Pick):   {peerPick.Title} — {peerPick.Artist}\n" +
-            $"Round 3 (Tiebreaker):  {tiebreaker.Title} — {tiebreaker.Artist}\n\n" +
-            $"Tag all 3 songs into your Active Lobby Setlist now?";
-
-        if (WpfMessageBox.Show(summary, "⚔️ Setlist Draft — Best of 3", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-        {
-            AppConfig.Current.LobbySetlistIds = new[] { hostPick.SongId, peerPick.SongId, tiebreaker.SongId }
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            AppConfig.Save();
-            RefreshSongsList();
-            AudioWaveformAndSfxService.PlayStarPowerChime();
-            ShowStageToast("⚔️ MATCH SETLIST LOCKED!", "3 drafted songs tagged to your Active Lobby Setlist!", "#38BDF8");
-        }
     }
 
     // ==================== ZERO-TRUST SECURITY SELF-TEST & DOWNLOAD APPROVAL ====================

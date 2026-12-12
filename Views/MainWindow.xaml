@@ -9,7 +9,7 @@
         WindowStartupLocation="CenterScreen"
         Background="#090A0F"
         Foreground="{DynamicResource TextPrimary}"
-        FontFamily="Segoe UI"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
         AllowDrop="True"
         Visibility="Hidden"
         Opacity="1"
@@ -68,6 +68,7 @@
 
                 <!-- Brand -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="☰" ToolTip="Toggle sidebar (Ctrl+B)" AutomationProperties.Name="Toggle sidebar" Click="ToggleNavigation" Style="{StaticResource OutlineButton}" Padding="7,4" Margin="0,0,8,0"/>
                     <Image Source="pack://application:,,,/GH3-Sync;component/Assets/gh3_sync_logo.png"
                            Width="40" Height="40" Margin="0,0,12,0"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -188,6 +189,13 @@
             </Grid>
         </Border>
 
+        <Border Grid.Row="2" x:Name="FileAlert" Visibility="Collapsed" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource AccentFlameText}" BorderThickness="0,1" Padding="16,8">
+            <DockPanel>
+                <Button Content="Dismiss" Style="{StaticResource OutlineButton}" Click="HideSetupAlert_Click" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                <Button Content="Fix files" x:Name="AlertFix" Visibility="Collapsed" Style="{StaticResource FlameButton}" Click="RepairSetup_Click" DockPanel.Dock="Right" Margin="8,0" VerticalAlignment="Center"/>
+                <ScrollViewer MaxHeight="82" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="FileAlertText" TextWrapping="Wrap" FontFamily="Bahnschrift" FontSize="16" Foreground="{DynamicResource AccentFlameText}"/></ScrollViewer>
+            </DockPanel>
+        </Border>
         <!-- ==================== MAIN BODY ==================== -->
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
@@ -290,36 +298,36 @@
 
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
                         <StackPanel>
-                            <RadioButton x:Name="NavHome" Style="{StaticResource NavButtonStyle}" Content="★  Home" Checked="Nav_Checked"/>
+                            <RadioButton x:Name="NavHome" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Content="★  Home" Checked="Nav_Checked"/>
                             <TextBlock Text="LIBRARY" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSectionHeader}" Margin="18,6,0,6"/>
-                            <RadioButton x:Name="NavCustoms" Style="{StaticResource NavButtonStyle}" IsChecked="True" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavCustoms" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" IsChecked="True" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#22C55E" Stroke="#DCFCE7" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="My Customs"/>
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="NavCreator" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavCreator" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#EF4444" Stroke="#FEE2E2" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="ONOGAMI Song Creator"/>
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="NavAiTools" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavAiTools" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#EAB308" Stroke="#FEF9C3" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="Tools &amp; Stems"/>
                                 </StackPanel>
                             </RadioButton>
 
-                            <RadioButton x:Name="NavImport" Style="{StaticResource NavButtonStyle}" Content="●  Import &amp; Convert" Checked="Nav_Checked"/>
+                            <RadioButton x:Name="NavImport" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Content="●  Import &amp; Convert" Checked="Nav_Checked"/>
                             <TextBlock Text="MULTIPLAYER" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSectionHeader}" Margin="18,14,0,6"/>
-                            <RadioButton x:Name="NavFriends" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavFriends" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#3B82F6" Stroke="#DBEAFE" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="Friends &amp; Trust"/>
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="NavP2P" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavP2P" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#F97316" Stroke="#FFEDD5" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="P2P Sync &amp; Lobby"/>
@@ -328,19 +336,19 @@
 
 
                             <TextBlock Text="SYSTEM" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSectionHeader}" Margin="18,14,0,6"/>
-                            <RadioButton x:Name="NavAccount" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavAccount" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#38BDF8" Stroke="#E0F2FE" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="Account &amp; Profile"/>
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="NavSaves" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavSaves" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#3B82F6" Stroke="#DBEAFE" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="Career Saves"/>
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="NavSettings" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
+                            <RadioButton x:Name="NavSettings" GroupName="StageNavigation" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="9" Height="9" Fill="#F97316" Stroke="#FFEDD5" StrokeThickness="1" Margin="0,0,9,0"/>
                                     <TextBlock Text="Settings &amp; Security"/>
@@ -364,10 +372,27 @@
                         <TextBlock x:Name="PadHints" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
-                <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" Padding="24,20">
+                <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Hidden" Padding="24,20">
                     <Grid>
-                    <StackPanel x:Name="PageHome" Visibility="Collapsed">
-                        <TextBlock x:Name="HomeTitle" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                    <Grid x:Name="PageHome" TextElement.FontSize="16" TextElement.FontFamily="Bahnschrift, Meiryo UI" Visibility="Collapsed">
+                        <Grid.Resources><BooleanToVisibilityConverter x:Key="BellVisibility"/></Grid.Resources>
+                        <StackPanel>
+                        <DockPanel>
+                            <ToggleButton DockPanel.Dock="Right" x:Name="HomeBell" Click="HomeBell_Click" AutomationProperties.Name="Notifications" ToolTip="Recent notifications" Padding="13,6" FontSize="17" Foreground="{DynamicResource TextPrimary}" Content="🔔">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="bellFrame" Padding="{TemplateBinding Padding}" Background="{DynamicResource BgStage}" CornerRadius="10" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1.5">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bellFrame" Property="BorderBrush" Value="{DynamicResource AccentFlameText}"/></Trigger>
+                                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="bellFrame" Property="Background" Value="{DynamicResource FlameGradient}"/><Setter Property="Foreground" Value="White"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <TextBlock x:Name="HomeTitle" FontFamily="Segoe UI Black" FontSize="32" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimary}"/>
+                        </DockPanel>
                         <TextBlock x:Name="HomeSummary" FontSize="14" TextWrapping="Wrap" Margin="0,6,0,16" Foreground="{DynamicResource TextSecondary}"/>
                         <WrapPanel Margin="0,0,0,12">
                             <Button Content="▶ Launch GH3" Style="{StaticResource FlameButton}" Click="LaunchGh3Btn_Click" Margin="0,0,8,6"/>
@@ -375,19 +400,17 @@
                             <Button Content="Create a song" Tag="create" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,8,6"/>
                             <Button Content="Play online" Tag="lobby" Style="{StaticResource BlueButton}" Click="HomeJump_Click" Margin="0,0,8,6"/>
                             <Button Content="Save history" Tag="saves" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,8,6"/>
+                            <Button Content="⛶ Fullscreen" ToolTip="F11 • Escape exits fullscreen" Click="Fullscreen_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,6"/>
                             <Button Content="Refresh" Style="{StaticResource OutlineButton}" Click="RefreshHome_Click" Margin="0,0,8,6"/>
                         </WrapPanel>
-                        <Border Style="{StaticResource GhCard}" Padding="16">
+                        <Border x:Name="GuideCard" Visibility="Collapsed" Style="{StaticResource GhCard}" Padding="16">
                             <StackPanel>
                                 <TextBlock Text="Getting started" FontWeight="Bold" FontSize="16" Foreground="{DynamicResource AccentFlameText}"/>
                                 <TextBlock x:Name="HomeSetup" Margin="0,6,0,10" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}"/>
                                 <WrapPanel>
                                     <Button x:Name="SetupOpen" Content="Guided setup" Style="{StaticResource BlueButton}" Click="SetupOpen_Click" Margin="0,0,12,6"/>
                                     <Button Content="Game settings" Tag="settings" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,12,6"/>
-                                    <CheckBox x:Name="StartAtHome" Content="Open Home on startup" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
-                                    <CheckBox x:Name="CouchMode" Content="Large controls" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
-                                    <CheckBox x:Name="ControllerMenusOption" Content="Controller navigation" Click="ControllerMenus_Click" VerticalAlignment="Center" Margin="0,0,12,6" ToolTip="Use the D-pad, shoulder buttons or guitar strum in the main window."/>
-                                    <CheckBox x:Name="ReducedMotion" Content="Reduce motion" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                    <CheckBox x:Name="GuideStartup" Content="Open Home on startup" IsChecked="{Binding IsChecked, ElementName=StartAtHome, Mode=TwoWay}" Click="HomeOptions_Click" VerticalAlignment="Center"/>
                                 </WrapPanel>
                                 <StackPanel x:Name="SetupPanel" Visibility="Collapsed" Margin="0,12,0,0">
                                     <TextBlock x:Name="SetupHeading" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" AutomationProperties.LiveSetting="Polite"/>
@@ -403,48 +426,95 @@
                                 </StackPanel>
                             </StackPanel>
                         </Border>
+                        <Border Style="{StaticResource GhCard}" Padding="16,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="4*"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,18,0">
+                                    <TextBlock Text="⚡  TODAY’S PRACTICE" FontFamily="Segoe UI Black" Foreground="{DynamicResource AccentFlameText}" FontSize="15"/>
+                                    <TextBlock x:Name="PracticeSummary" Foreground="{DynamicResource TextPrimary}" Margin="0,5" TextWrapping="Wrap"/>
+                                    <ProgressBar x:Name="PracticeMeter" Height="7" Foreground="{DynamicResource AccentFlameText}" AutomationProperties.Name="Daily note goal"/>
+                                    <WrapPanel Margin="0,9,0,0">
+                                        <Button Content="▶  Test a song" Style="{StaticResource FlameButton}" Click="PracticePicker_Click" Margin="0,0,8,0"/>
+                                        <Button Content="Change goal" Style="{StaticResource OutlineButton}" Click="PracticeGoal_Click"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="YOUR WEEK" FontFamily="Segoe UI Black" Foreground="{DynamicResource TextPrimary}" FontSize="15"/>
+                                    <UniformGrid x:Name="PracticeWeek" Columns="7" Rows="1" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="PracticeStreak" Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                         <Border Style="{StaticResource GhCard}" Padding="16">
                             <StackPanel>
-                                <TextBlock Text="Your tour" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <TextBlock x:Name="TourRecap" Margin="0,8,0,12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
-                                <TextBlock x:Name="SeasonProgress" Foreground="{DynamicResource TextPrimary}" TextWrapping="Wrap"/>
+                                <WrapPanel>
+                                    <TextBlock Text="On rotation" FontSize="22" FontWeight="Black" Foreground="{DynamicResource TextPrimary}" Margin="0,0,18,6"/>
+                                    <Button x:Name="ShelfFavorites" Content="★ Favorites" Style="{StaticResource OutlineButton}" Click="Shelf_Click" Margin="0,0,6,6"/>
+                                    <Button x:Name="ShelfUpdated" Content="Recently updated" Style="{StaticResource OutlineButton}" Click="Shelf_Click" Margin="0,0,6,6"/>
+                                    <Button x:Name="ShelfPlayed" Content="Recently played" Style="{StaticResource OutlineButton}" Click="Shelf_Click" Margin="0,0,12,6"/>
+                                    <Button Content="❮" AutomationProperties.Name="Previous tracks" Style="{StaticResource OutlineButton}" Click="ShelfPrevious_Click" Margin="0,0,4,6"/>
+                                    <Button Content="❯" AutomationProperties.Name="Next tracks" Style="{StaticResource OutlineButton}" Click="ShelfNext_Click" Margin="0,0,10,6"/>
+                                    <TextBlock x:Name="ShelfRange" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                                </WrapPanel>
+                                <WrapPanel Margin="0,4">
+                                    <CheckBox x:Name="HoverSamples" Content="Play snippets on hover" ToolTip="Play a 15-second preview on song artwork" Click="ShelfOptions_Click" Margin="0,0,18,0"/>
+                                    <CheckBox x:Name="AutoFindCovers" Content="Find missing covers online" Click="ShelfOptions_Click" ToolTip="Look up visible tracks by artist and title with iTunes and Deezer. No relay is used."/>
+                                    <TextBlock x:Name="SampleStatus" Foreground="{DynamicResource AccentFlameText}" MaxWidth="260" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
+                                </WrapPanel>
+                                <ScrollViewer x:Name="ShelfScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                                    <StackPanel Orientation="Horizontal" x:Name="RecentTiles" Margin="0,6,0,0"/>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource GhCard}" Padding="16">
+                            <StackPanel>
+                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="24" Text="★  Your tour" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
+                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="TourRecap" Margin="0,8,0,12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SeasonProgress" Foreground="{DynamicResource TextPrimary}" TextWrapping="Wrap"/>
                                 <ProgressBar x:Name="SeasonBar" Height="6" Margin="0,6,0,10" AutomationProperties.Name="Quarterly note challenge"/>
-                                <Expander x:Name="TourPanel" Header="Highway Preview • Year in review" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" Expanded="TourExpanded">
+                                <Expander FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="TourPanel" Header="Highway Preview • Year in review" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" Expanded="TourExpanded">
                                     <StackPanel Margin="0,8">
                                         <WrapPanel>
                                             <ComboBox x:Name="TourYear" Width="100" AutomationProperties.Name="Year to review" SelectionChanged="TourYear_Changed"/>
-                                            <Button Content="Copy year summary" Click="CopyTourYear_Click" Style="{StaticResource OutlineButton}" Margin="8,0"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Copy year summary" Click="CopyTourYear_Click" Style="{StaticResource OutlineButton}" Margin="8,0"/>
                                         </WrapPanel>
-                                        <TextBlock x:Name="YearSummary" TextWrapping="Wrap" Margin="0,8" Foreground="{DynamicResource TextPrimary}"/>
-                                        <TextBlock Text="Notes hit per month" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="YearSummary" TextWrapping="Wrap" Margin="0,8" Foreground="{DynamicResource TextPrimary}"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Notes hit per month" Foreground="{DynamicResource TextSecondary}"/>
                                         <UniformGrid x:Name="TourBars" Columns="12" Rows="1" Margin="0,6"/>
-                                        <TextBlock x:Name="TourDetail" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" AutomationProperties.LiveSetting="Polite"/>
-                                        <TextBlock Text="Select a month for details. Counts Play mode runs with a song ID and at least 15 hits, including practice and partial runs. Tracking starts with this update." TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,6"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="TourDetail" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Select a month for details. Counts Play mode runs with a song ID and at least 15 hits, including practice and partial runs. Tracking starts with this update." TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,6"/>
                                     </StackPanel>
                                 </Expander>
                                 <WrapPanel>
-                                    <Button Content="Copy recap" Style="{StaticResource OutlineButton}" Click="CopyRecap_Click" Margin="0,0,10,4"/>
-                                    <Button Content="Hall of Fame" Style="{StaticResource OutlineButton}" Click="HallOfFameBtn_Click" Margin="0,0,10,4"/>
-                                    <Button Content="Tournaments" Style="{StaticResource OutlineButton}" Click="TournamentBracketBtn_Click"/>
+                                    <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Copy recap" Style="{StaticResource OutlineButton}" Click="CopyRecap_Click" Margin="0,0,10,4"/>
+                                    <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Hall of Fame" Style="{StaticResource OutlineButton}" Click="HallOfFameBtn_Click" Margin="0,0,10,4"/>
+                                    <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Tournaments" Style="{StaticResource OutlineButton}" Click="TournamentBracketBtn_Click"/>
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource GhCard}" Padding="16">
                             <StackPanel>
-                                <TextBlock Text="Recently updated" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <UniformGrid x:Name="RecentTiles" Columns="4" Margin="0,10,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource GhCard}" Padding="16">
-                            <StackPanel>
-                                <TextBlock Text="Downloads" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <CheckBox x:Name="PauseDownloads" Content="Pause queued downloads after the current track" Click="HomeOptions_Click" Margin="0,8"/>
+                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="24" Text="↓  Downloads" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
+                                <Expander x:Name="QueuePreferences" FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Header="Queue preferences" Foreground="{DynamicResource TextPrimary}" Margin="0,6"><StackPanel>
+                                <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Left" x:Name="PauseDownloads" Content="Pause queued downloads after the current track" Click="HomeOptions_Click" Margin="0,8"/>
+                                <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Left" x:Name="LocalQueueOption" Content="Keep offline requests local until I start them" Click="LocalQueue_Click" Margin="0,0,0,6"/>
+                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Local queue skips offline song requests and automatic queue downloads. Other online features still use the network." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+                                <WrapPanel Margin="0,8">
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Direct download limit per song (KiB/s)" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="DownloadLimit" AutomationProperties.Name="Direct download limit in KiB per second" Width="86" Margin="8,0" MaxLength="6"/>
+                                    <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Apply" Click="DownloadLimit_Click" Style="{StaticResource OutlineButton}"/>
+                                </WrapPanel>
+                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="LimitStatus" TextWrapping="Wrap" Margin="0,0,0,8" Foreground="{DynamicResource TextSecondary}" AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel></Expander>
+                                <StackPanel x:Name="HomeTransfers"/>
                                 <StackPanel x:Name="DownloadRows"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource GhCard}" Padding="16">
+
+                    </StackPanel>
+                        <Border Visibility="{Binding IsChecked, ElementName=HomeBell, Converter={StaticResource BellVisibility}}" x:Name="NoticeDrawer" HorizontalAlignment="Right" VerticalAlignment="Top" Width="420" Margin="0,54,0,0" Background="{DynamicResource BgStage}" BorderBrush="{DynamicResource AccentFlameText}" BorderThickness="1" CornerRadius="12" Padding="16" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
                             <StackPanel>
-                                <TextBlock Text="Recent notifications" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                <DockPanel><Button Content="✕" DockPanel.Dock="Right" AutomationProperties.Name="Close notifications" Style="{StaticResource OutlineButton}" Click="CloseNotices" Padding="9,3"/><TextBlock Text="Notifications" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/></DockPanel>
                                 <WrapPanel x:Name="NoticeTools" Margin="0,8,0,0">
                                     <TextBlock Text="Search" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
                                     <TextBox x:Name="NoticeSearch" Width="170" Margin="6,0,10,0" AutomationProperties.Name="Search this session’s notifications" TextChanged="NoticeFilter_Changed"/>
@@ -453,10 +523,10 @@
                                     <Button Content="Clear history" Click="NoticeClear_Click" Style="{StaticResource OutlineButton}"/>
                                 </WrapPanel>
                                 <TextBlock x:Name="HomeNotifications" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" AutomationProperties.LiveSetting="Polite"/>
-                                <StackPanel x:Name="NoticeRows"/>
+                                <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NoticeRows"/></ScrollViewer>
                             </StackPanel>
                         </Border>
-                    </StackPanel>
+                    </Grid>
                     <!-- ==================== PAGE 1: MY CUSTOMS ==================== -->
                     <StackPanel x:Name="PageCustoms">
                         <views:StageHudProgressControl x:Name="PageCustoms_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
@@ -701,7 +771,7 @@
                                         <!-- Ruled Paper Song List Container -->
                                         <views:SongList x:Name="SongsListPanel" PreviewMouseWheel="SongList_Wheel" Grid.Row="1" Margin="0,0,0,8" MaxHeight="550"
                                             Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch"
-                                            ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                                            ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
                                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                             VirtualizingPanel.ScrollUnit="Pixel" AutomationProperties.Name="Filtered custom songs">
                                             <views:SongList.ItemContainerStyle>
@@ -872,7 +942,7 @@
                             <StackPanel>
                                 <TextBlock Text="Chart Mode" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,8"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                                    <RadioButton x:Name="ModeAutoGenRadio" Content="Auto-Generate Chart from Audio" Foreground="{DynamicResource TextPrimary}" FontSize="13" IsChecked="True" Margin="0,0,24,0" Checked="ChartMode_Changed"/>
+                                    <RadioButton x:Name="ModeAutoGenRadio" Content="Auto-Generate Chart from Audio (Experimental)" Foreground="{DynamicResource TextPrimary}" FontSize="13" IsChecked="True" Margin="0,0,24,0" Checked="ChartMode_Changed"/>
                                     <RadioButton x:Name="ModeUploadRadio" Content="Use Existing Chart / MIDI (.chart or .mid)" Foreground="{DynamicResource TextPrimary}" FontSize="13" Checked="ChartMode_Changed"/>
                                 </StackPanel>
 
@@ -1139,11 +1209,11 @@
 
                                 <!-- Exclusive Enhancements (Compact 2-Column Stage Features) -->
                                 <UniformGrid x:Name="CreatorEnhancements" Columns="2" Margin="0,12,0,0">
-                                    <CheckBox x:Name="CrStadiumChantsChk" Content="🏟️ Stadium Sing-Along &amp; Crowd Chants" IsChecked="True" Margin="0,0,12,6"/>
-                                    <CheckBox x:Name="CrBossBattleChk" Content="⚡ Boss Battle Duel (Power-Ups)" IsChecked="False" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="CrSignCharterChk" Content="🔏 Cryptographic Charter Signature (.gh3sig)" IsChecked="True" Margin="0,0,12,6"/>
-                                    <CheckBox x:Name="CrTradeOffSoloChk" Content="🎸 Trade-Off Solo Duels (P1 / P2 Co-Op)" IsChecked="False" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="CrAiLyricsSectionsChk" Content="📝 Lyric &amp; Section Markers ([pr_verse], [pr_chorus])" IsChecked="True" Margin="0,0,12,2"/>
+                                    <CheckBox x:Name="CrStadiumChantsChk" Content="🏟️ Stadium Sing-Along &amp; Crowd Chants (Experimental)" IsChecked="True" Margin="0,0,12,6" Checked="ExperimentalOption_Checked"/>
+                                    <CheckBox x:Name="CrBossBattleChk" Content="⚡ Boss Battle Duel (Power-Ups) (Experimental)" IsChecked="False" Margin="0,0,0,6" Checked="ExperimentalOption_Checked"/>
+                                    <CheckBox x:Name="CrSignCharterChk" Content="🔏 Cryptographic Charter Signature (.gh3sig) (Experimental)" IsChecked="True" Margin="0,0,12,6" Checked="ExperimentalOption_Checked"/>
+                                    <CheckBox x:Name="CrTradeOffSoloChk" Content="🎸 Trade-Off Solo Duels (P1 / P2 Co-Op) (Experimental)" IsChecked="False" Margin="0,0,0,6" Checked="ExperimentalOption_Checked"/>
+                                    <CheckBox x:Name="CrAiLyricsSectionsChk" Content="📝 Lyric &amp; Section Markers ([pr_verse], [pr_chorus]) (Experimental)" IsChecked="True" Margin="0,0,12,2" Checked="ExperimentalOption_Checked"/>
                                 </UniformGrid>
 
                                 <!-- Actions + Interactive Editable Batch Queue -->
@@ -1236,7 +1306,7 @@
 
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="InstallAiBtn" Content="Install Stem Tools (~700 MB - 1.2 GB)" Style="{StaticResource FlameButton}" Padding="16,9" Click="InstallAiEngineBtn_Click"/>
-                                    <Button x:Name="CleanAiCacheBtn" Content="🧹 Clean Cache" Style="{StaticResource OutlineButton}" Margin="10,0,0,0" Click="CleanAiCacheBtn_Click" ToolTip="Purge temporary pip download cache and python build caches"/>
+                                    <Button x:Name="CleanAiCacheBtn" Content="🧹 Clean Cache" Style="{StaticResource OutlineButton}" Margin="10,0,0,0" Click="CleanAiCacheBtn_Click" ToolTip="Clear temporary Python bytecode from GH3-Sync stem tools"/>
                                     <Button x:Name="UninstallAiBtn" Content="Uninstall" Style="{StaticResource DangerButton}" Margin="10,0,0,0" Visibility="Collapsed" Click="UninstallAiEngineBtn_Click"/>
                                     <Button Content="Open Folder" Style="{StaticResource OutlineButton}" Margin="10,0,0,0" Click="OpenAiFolderBtn_Click"/>
                                 </StackPanel>
@@ -1454,7 +1524,7 @@
                             </Grid>
                         </Border>
 
-                        <!-- OpenSpy, Multi-Path P2P & Pre-Launch Parity Readiness Card -->
+                        <Expander Header="Online setup • OpenSpy and relay status" Margin="0,0,0,10" Foreground="{DynamicResource TextSecondary}">
                         <Border x:Name="LobbyOpenSpyCard" Style="{StaticResource GhCard}" BorderBrush="#38BDF8" Margin="0,0,0,12" Padding="12">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -1482,6 +1552,7 @@
                             </Grid>
                         </Border>
 
+                        </Expander>
                         <!-- 1-Click Friends in Lobby Card (Option B - HERO ELEMENT) -->
                         <Border Style="{StaticResource GhCard}" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource AccentFlame}" BorderThickness="1.5" Margin="0,0,0,12">
                             <StackPanel>
@@ -1498,7 +1569,7 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Lobby Settings & Auto-Sync Cap Card -->
+                        <Expander Header="Setlist draft and sync limits" Margin="0,0,0,10" Foreground="{DynamicResource TextSecondary}">
                         <Border Style="{StaticResource GhCard}" Margin="0,0,0,12">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -1525,6 +1596,7 @@
                             </Grid>
                         </Border>
 
+                        </Expander>
                         <!-- Synchronized Match Ready-Up & Countdown Card -->
                         <Border x:Name="LobbyReadyCard" Style="{StaticResource GhCard}" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource AccentFlame}" BorderThickness="1.5" Margin="0,0,0,12">
                             <Grid>
@@ -1565,6 +1637,7 @@
                                 </StackPanel>
                             </Border>
                         </Expander>
+                        <StackPanel x:Name="LobbyTransfers"/>
                         <Button x:Name="PauseBatch" Content="Stop after current song" HorizontalAlignment="Left" Style="{StaticResource OutlineButton}" Click="PauseBatch_Click" Visibility="Collapsed" Margin="0,0,0,8"/>
                         <!-- Lobby Readiness Banner + Auto-Sync Action -->
                         <Expander x:Name="LobbyNotes" Visibility="Collapsed" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
@@ -1830,51 +1903,69 @@
                     </StackPanel>
 
                     <!-- ==================== PAGE 8: SETTINGS ==================== -->
-                    <StackPanel x:Name="PageSettings" Visibility="Collapsed">
+                    <StackPanel x:Name="PageSettings" TextElement.FontSize="16" TextElement.FontFamily="Bahnschrift, Meiryo UI" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageSettings_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
-                        <TextBlock Text="Settings" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14"/>
+                        <Border HorizontalAlignment="Left" Background="{DynamicResource BgCard}" Padding="14,5" CornerRadius="6" Margin="0,0,0,12"><TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="24" Text="Settings" Foreground="{DynamicResource TextPrimary}"/></Border>
 
                         <!-- Settings Sub-Tab Strip -->
                         <WrapPanel Margin="0,0,0,16">
-                            <Button x:Name="TabSetGeneralBtn" Content="General &amp; Paths" Style="{StaticResource FlameButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="general"/>
-                            <Button x:Name="TabSetAppearanceBtn" Content="Appearance &amp; Overlay" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="appearance"/>
-                            <Button x:Name="TabSetBetterGh3Btn" Content="BetterGH3 Tweaks" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="bettergh3"/>
-                            <Button x:Name="TabSetSecurityBtn" Content="🔒 Security &amp; Privacy" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="security"/>
-                            <Button x:Name="TabSetUpdatesBtn" Content="Updates &amp; Compatibility" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="updates"/>
-                            <Button x:Name="TabSetHowToBtn" Content="How-To Guide" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="howto"/>
-                            <Button x:Name="TabSetCreditsBtn" Content="Credits" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="credits"/>
-                            <Button x:Name="TabSetLogsBtn" Content="Logs" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,0,6" Click="SettingsSubTab_Click" Tag="logs"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetGeneralBtn" Content="General &amp; Paths" Style="{StaticResource FlameButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="general"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetAppearanceBtn" Content="Appearance &amp; Overlay" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="appearance"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetBetterGh3Btn" Content="BetterGH3 Tweaks" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="bettergh3"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetSecurityBtn" Content="🔒 Security &amp; Privacy" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="security"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetUpdatesBtn" Content="Updates &amp; Compatibility" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="updates"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetHowToBtn" Content="How-To Guide" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="howto"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetCreditsBtn" Content="Credits" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,7,6" Click="SettingsSubTab_Click" Tag="credits"/>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TabSetLogsBtn" Content="Logs" Style="{StaticResource OutlineButton}" Padding="13,7" Margin="0,0,0,6" Click="SettingsSubTab_Click" Tag="logs"/>
                         </WrapPanel>
 
                         <!-- SUB-TAB 1: GENERAL & PATHS -->
                         <StackPanel x:Name="SettingsSubGeneral">
+                            <Border Style="{StaticResource GhCard}" Padding="16">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ScanSetup" Content="Scan hardware &amp; files" Click="ScanSetup_Click" Style="{StaticResource BlueButton}" Margin="0,0,10,6"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="RepairSetup" Visibility="Collapsed" Content="Fix files" Click="RepairSetup_Click" Style="{StaticResource FlameButton}" Margin="0,0,10,6"/>
+                                    </WrapPanel>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="FileScanResult" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel>
+                            </Border>
+                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="⛶ Fullscreen • F11" HorizontalAlignment="Left" Style="{StaticResource OutlineButton}" Click="Fullscreen_Click" Margin="0,0,0,10"/>
+                            <Border Style="{StaticResource GhCard}" Padding="14">
+                                <WrapPanel><Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Getting started" Click="RestartGuide" Style="{StaticResource BlueButton}" Margin="0,0,14,0"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="StartAtHome" Content="Open Home on startup" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="CouchMode" Content="Large controls" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="ControllerMenusOption" Content="Controller navigation" Click="ControllerMenus_Click" VerticalAlignment="Center" Margin="0,0,12,6" ToolTip="Use the D-pad, shoulder buttons or guitar strum in the main window."/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="ReducedMotion" Content="Reduce motion" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                </WrapPanel>
+                            </Border>
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Game &amp; Library Paths" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Game &amp; Library Paths" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,12"/>
 
-                                    <TextBlock Text="Guitar Hero III Installation Directory" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Guitar Hero III Installation Directory" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                     <DockPanel Margin="0,0,0,12">
-                                        <Button DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="SettingsBrowseGamePath_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="SettingsBrowseGamePath_Click"/>
                                         <TextBox x:Name="SettingsGamePathBox"/>
                                     </DockPanel>
 
-                                    <TextBlock Text="Custom Songs Project Directory" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Custom Songs Project Directory" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                     <DockPanel Margin="0,0,0,14">
-                                        <Button DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="SettingsBrowseSongsPath_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="SettingsBrowseSongsPath_Click"/>
                                         <TextBox x:Name="SettingsSongsPathBox"/>
                                     </DockPanel>
 
-                                    <TextBlock Text="Behavior &amp; P2P Privacy" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,10"/>
-                                    <CheckBox x:Name="SettingsDirectInstallChk" Content="Install imported and synced songs directly into Guitar Hero III" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsMinToTrayChk" Content="Minimize to system tray (keep P2P active when minimized or closing window)" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsMinLaunchChk" Content="Minimize GH3-Sync to system tray when launching GH3.exe" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsP2pOnlineChk" Content="Online P2P Sharing Enabled (uncheck for Offline Mode — blocks external peers &amp; closes UPnP port 7373)" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsUseBuiltInRelayChk" Content="Enable Built-In Cloudflare Worker Relay fallback when direct P2P / UPnP is blocked by CGNAT" Margin="0,0,0,10"/>
-                                    <CheckBox x:Name="SettingsDiscordRpcChk" Content="Enable Discord Rich Presence (show live Guitar Hero III / GH3-Sync status on Discord)" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsNormalizeDefaultChk" Content="Auto-Normalize created song volume via two-pass linear mastering (-13.5 LUFS @ 48 kHz)" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Behavior &amp; P2P Privacy" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,10"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsDirectInstallChk" Content="Install imported and synced songs directly into Guitar Hero III" Margin="0,0,0,8"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsMinToTrayChk" Content="Minimize to system tray (keep P2P active when minimized or closing window)" Margin="0,0,0,8"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsMinLaunchChk" Content="Minimize GH3-Sync to system tray when launching GH3.exe" Margin="0,0,0,8"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsP2pOnlineChk" Content="Online P2P Sharing Enabled (uncheck for Offline Mode — blocks external peers &amp; closes UPnP port 7373)" Margin="0,0,0,8"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsUseBuiltInRelayChk" Content="Enable Built-In Cloudflare Worker Relay fallback when direct P2P / UPnP is blocked by CGNAT" Margin="0,0,0,10"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsDiscordRpcChk" Content="Enable Discord Rich Presence (show live Guitar Hero III / GH3-Sync status on Discord)" Margin="0,0,0,8"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsNormalizeDefaultChk" Content="Auto-Normalize created song volume via two-pass linear mastering (-13.5 LUFS @ 48 kHz)" Margin="0,0,0,10"/>
 
                                     <!-- Language & Internationalization -->
-                                    <TextBlock Text="Language &amp; Internationalization (8 Supported Languages)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,6"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Language &amp; Internationalization (8 Supported Languages)" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,6"/>
                                     <DockPanel Margin="0,0,0,12">
                                         <ComboBox x:Name="SettingsLanguageCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="SettingsLanguageCombo_SelectionChanged">
                                             <ComboBoxItem Content="🇺🇸 English (US)" Tag="en"/>
@@ -1889,16 +1980,23 @@
                                     </DockPanel>
 
                                     <!-- Performance & Hardware Engine -->
-                                    <TextBlock Text="Performance &amp; Hardware Engine (Windows 11 Boost)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,8"/>
-                                    <CheckBox x:Name="SettingsTimerBoostChk" Content="Enable Windows 11 High-Precision Timer Boost (0.5ms microsecond note timing)" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SettingsZeroTrustChk" Content="Active Zero-Trust Sonic Quarantine (Pre-scan archives against zip bombs &amp; exploits)" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SettingsGpuToggleChk" Content="Hardware GPU Acceleration for Demucs stem separation &amp; Basic Pitch" Margin="0,0,0,3"/>
-                                    <TextBlock x:Name="SettingsGpuStatusLabel" Text="Checking GPU..." FontSize="11.5" Foreground="{DynamicResource AccentFlameText}" Margin="20,0,0,10"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Performance &amp; Hardware Engine (Windows 11 Boost)" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,8"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsTimerBoostChk" Content="Enable Windows 11 High-Precision Timer Boost (0.5ms microsecond note timing)" Margin="0,0,0,6"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsZeroTrustChk" Content="Active Zero-Trust Sonic Quarantine (Pre-scan archives against zip bombs &amp; exploits)" Margin="0,0,0,6"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsGpuToggleChk" Content="Use CUDA for Demucs when available" Margin="0,0,0,3"/>
+                                    <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="CheckGpu" Click="CheckGpu_Click" Content="Check GPU" Style="{StaticResource OutlineButton}" HorizontalAlignment="Left" Margin="0,6"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" x:Name="SettingsGpuStatusLabel" Text="Checking GPU..." Foreground="{DynamicResource AccentFlameText}" Margin="20,0,0,10"/>
 
                                     <!-- Authentic Stage Vintage Amp Rotary Knobs (These go to 11!) -->
                                     <Border Background="#0B0F19" BorderBrush="#334155" BorderThickness="1.5" CornerRadius="8" Padding="12,10" Margin="0,6,0,12">
                                         <StackPanel>
-                                            <TextBlock Text="🎸 VINTAGE STAGE AMP ROTARY CONTROLS (TURN TO 11)" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentGoldText}" Margin="0,0,0,8"/>
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="🎸  STAGE MIX" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,8"/>
+                                            <UniformGrid Columns="3">
+                                                <views:AmpKnobControl x:Name="MixPreview" Header="PREVIEW VOLUME" Minimum="0" Maximum="100" Value="85" Unit="%" ValueChanged="MixChanged"/>
+                                                <views:AmpKnobControl x:Name="MixEffects" Header="SOUND EFFECTS" Minimum="0" Maximum="100" Value="100" Unit="%" ValueChanged="MixChanged"/>
+                                                <views:AmpKnobControl x:Name="MixLights" Header="SPOTLIGHT OPACITY" Minimum="0" Maximum="100" Value="95" Unit="%" ValueChanged="MixChanged"/>
+                                            </UniformGrid>
+                                            <Expander FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Header="Controller tuning and mastering" Margin="0,10,0,0" Foreground="#CBD5E1">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -1910,21 +2008,21 @@
                                                 <views:AmpKnobControl x:Name="SettingsWhammyKnob" Grid.Column="1" Header="WHAMMY DEADZONE" Minimum="0" Maximum="30" Value="5" Unit="%" ValueChanged="SettingsWhammyKnob_ValueChanged"/>
                                                 <views:AmpKnobControl x:Name="SettingsTiltKnob" Grid.Column="2" Header="STAR POWER TILT" Minimum="0" Maximum="11" Value="7" Unit="/11" ValueChanged="SettingsTiltKnob_ValueChanged"/>
                                                 <views:AmpKnobControl x:Name="SettingsLufsKnob" Grid.Column="3" Header="TARGET LUFS" Minimum="-20" Maximum="-10" Value="-14" Unit="LUFS" ValueChanged="SettingsLufsKnob_ValueChanged"/>
-                                            </Grid>
+                                            </Grid></Expander>
                                         </StackPanel>
                                     </Border>
 
-                                    <CheckBox x:Name="SettingsBlackholeChk" Content="Silent Blackhole Stealth Mode (Drop unauthorized external port probe packets without RST)" Margin="0,0,0,10"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsBlackholeChk" Content="Silent Blackhole Stealth Mode (Drop unauthorized external port probe packets without RST)" Margin="0,0,0,10"/>
 
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,14">
-                                        <TextBlock Text="Lobby Auto-Sync Song Cap (1-25):" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Lobby Auto-Sync Song Cap (1-25):" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                         <TextBox x:Name="SettingsLobbyCapBox" Width="64" Text="10"/>
                                     </StackPanel>
 
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="Save Settings" Style="{StaticResource FlameButton}" Padding="18,9" Click="SettingsSaveGeneral_Click"/>
-                                        <Button x:Name="AirGapPanicBtn" Content="⚡ Emergency Air-Gap" Style="{StaticResource OutlineButton}" Foreground="#EF4444" BorderBrush="#EF4444" Margin="10,0,0,0" Padding="14,8" Click="AirGapPanicBtn_Click" ToolTip="Instantly cut all external P2P connections, UPnP mappings, and close external tunnels (Ctrl+Shift+X)"/>
-                                        <TextBlock x:Name="SettingsSaveStatus" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Save Settings" Style="{StaticResource FlameButton}" Padding="18,9" Click="SettingsSaveGeneral_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="AirGapPanicBtn" Content="⚡ Emergency Air-Gap" Style="{StaticResource OutlineButton}" Foreground="#EF4444" BorderBrush="#EF4444" Margin="10,0,0,0" Padding="14,8" Click="AirGapPanicBtn_Click" ToolTip="Instantly cut all external P2P connections, UPnP mappings, and close external tunnels (Ctrl+Shift+X)"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsSaveStatus" Text="" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="14,0,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -1933,71 +2031,61 @@
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentCyan}">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
-                                        <Button x:Name="TogglePollingTestBtn" DockPanel.Dock="Right" Content="⚡ Start 1000Hz Test" Style="{StaticResource BlueButton}" Padding="12,5" Click="TogglePollingTestBtn_Click"/>
-                                        <TextBlock Text="🎮 USB Controller Polling Rate &amp; Jitter Telemetry" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource AccentCyan}"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TogglePollingTestBtn" DockPanel.Dock="Right" Content="⚡ Start 1000Hz Test" Style="{StaticResource BlueButton}" Padding="12,5" Click="TogglePollingTestBtn_Click"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="🎮 USB Controller Polling Rate &amp; Jitter Telemetry" FontWeight="Bold" Foreground="{DynamicResource AccentCyan}"/>
                                     </DockPanel>
-                                    <TextBlock Text="Measures raw microsecond hardware polling interval between controller packets to verify 1000 Hz tournament readiness and eliminate input delay."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Measures raw microsecond hardware polling interval between controller packets to verify 1000 Hz tournament readiness and eliminate input delay."
+                                               Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10"/>
                                     <UniformGrid Columns="4" Margin="0,0,0,8">
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
                                             <StackPanel>
-                                                <TextBlock Text="POLLING FREQUENCY" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
-                                                <TextBlock x:Name="PollingRateFreqText" Text="1000 Hz" FontSize="16" FontWeight="Black" Foreground="#22C55E"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="POLLING FREQUENCY" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateFreqText" Text="1000 Hz" FontWeight="Normal" Foreground="#22C55E"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
                                             <StackPanel>
-                                                <TextBlock Text="POLL INTERVAL" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
-                                                <TextBlock x:Name="PollingRateIntervalText" Text="1.00 ms" FontSize="16" FontWeight="Black" Foreground="{DynamicResource TextPrimary}"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="POLL INTERVAL" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateIntervalText" Text="1.00 ms" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
                                             <StackPanel>
-                                                <TextBlock Text="JITTER VARIANCE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
-                                                <TextBlock x:Name="PollingRateJitterText" Text="±0.04 ms" FontSize="16" FontWeight="Black" Foreground="{DynamicResource AccentFlameText}"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="JITTER VARIANCE" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateJitterText" Text="±0.04 ms" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6">
                                             <StackPanel>
-                                                <TextBlock Text="PACKETS CAPTURED" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
-                                                <TextBlock x:Name="PollingRatePacketsText" Text="0" FontSize="16" FontWeight="Black" Foreground="{DynamicResource TextPrimary}"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="PACKETS CAPTURED" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRatePacketsText" Text="0" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                             </StackPanel>
                                         </Border>
                                     </UniformGrid>
-                                    <TextBlock x:Name="PollingRateRatingText" Text="⚡ 1000 Hz Tournament Grade (0.5ms ultra-low latency)" FontSize="11.5" FontWeight="SemiBold" Foreground="#38BDF8"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" x:Name="PollingRateRatingText" Text="⚡ 1000 Hz Tournament Grade (0.5ms ultra-low latency)" FontWeight="SemiBold" Foreground="#38BDF8"/>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Engine Vaccine & Zero-Trust Integrity Report Card -->
-                            <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentGold}">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <Button x:Name="RunVaccineScanBtn" DockPanel.Dock="Right" Content="🩺 Run Vaccine Scan" Style="{StaticResource GoldButton}" Padding="12,5" Click="RunVaccineScanBtn_Click"/>
-                                        <TextBlock Text="🛡️ Engine Vaccine &amp; System Health Report Card" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource AccentGoldText}"/>
-                                    </DockPanel>
-                                    <TextBlock Text="Full-stack integrity verification scanning game executable binary, customs.pak, Windows 11 high-precision timer, Direct3D Tier 2 hardware composition, and zero-trust quarantine."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,8"/>
-                                    <StackPanel x:Name="VaccineReportItemsPanel" Margin="0,0,0,6">
-                                        <TextBlock Text="• Game Binary: GH3.exe Retail Integrity Verified (SHA-256 Valid)" FontSize="11.5" Foreground="#22C55E"/>
-                                        <TextBlock Text="• Customs Setlist: customs.pak.xen Structure Consistent" FontSize="11.5" Foreground="#22C55E"/>
-                                        <TextBlock Text="• Windows 11 Timing: 0.5ms Microsecond Timer Boost Active" FontSize="11.5" Foreground="#22C55E"/>
-                                        <TextBlock Text="• GPU Acceleration: Tier 2 Direct3D Hardware Acceleration Engaged" FontSize="11.5" Foreground="#22C55E"/>
-                                        <TextBlock Text="• Quarantine Shield: Zero-Trust Sonic Archive Scanner Active" FontSize="11.5" Foreground="#22C55E"/>
+                            <Expander FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Header="Optional diagnostics • Game files" Foreground="{DynamicResource TextPrimary}" Margin="0,6,0,16">
+                                <Border Style="{StaticResource GhCard}" Padding="14">
+                                    <StackPanel>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="RunVaccineScanBtn" Content="Check local game files" Style="{StaticResource OutlineButton}" HorizontalAlignment="Left" Click="RunVaccineScanBtn_Click"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="VaccineScoreText" Text="Lists installed files and their SHA-256 hashes. No files are changed." TextWrapping="Wrap" Margin="0,8" Foreground="{DynamicResource TextSecondary}"/>
+                                        <StackPanel x:Name="VaccineReportItemsPanel"/>
                                     </StackPanel>
-                                    <TextBlock x:Name="VaccineScoreText" Text="SCORE: 100% HEALTHY — TOURNAMENT CERTIFIED" FontSize="12.5" FontWeight="Black" Foreground="#22C55E"/>
-                                </StackPanel>
-                            </Border>
+                                </Border>
+                            </Expander>
 
                             <!-- .gh3vault 1-Click Portable Backup & Restore Card -->
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentPurple}">
                                 <StackPanel>
-                                    <TextBlock Text="📦 Portable .gh3vault Backup" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource AccentPurpleText}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Bundle songs, saves, and settings into one .gh3vault file."
-                                               FontSize="12" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="📦 Portable .gh3vault Backup" FontWeight="Bold" Foreground="{DynamicResource AccentPurpleText}" Margin="0,0,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Bundle songs, saves, and settings into one .gh3vault file."
+                                               Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="ExportVaultBtn" Content="📤 Export .gh3vault Package" Style="{StaticResource PurpleButton}" Padding="14,7" Margin="0,0,8,0" Click="ExportVaultBtn_Click"/>
-                                        <Button x:Name="ImportVaultBtn" Content="📥 Restore .gh3vault Package" Style="{StaticResource OutlineButton}" Padding="14,7" Click="ImportVaultBtn_Click"/>
-                                        <TextBlock x:Name="VaultStatusText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ExportVaultBtn" Content="📤 Export .gh3vault Package" Style="{StaticResource PurpleButton}" Padding="14,7" Margin="0,0,8,0" Click="ExportVaultBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ImportVaultBtn" Content="📥 Restore .gh3vault Package" Style="{StaticResource OutlineButton}" Padding="14,7" Click="ImportVaultBtn_Click"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="VaultStatusText" Text="" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="12,0,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -2005,12 +2093,12 @@
                             <!-- Storage & Duplicate Cleanup Card -->
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentFlame}">
                                 <StackPanel>
-                                    <TextBlock Text="Storage Maintenance" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Remove leftover temp files, duplicate archives, and old backups."
-                                               FontSize="12.5" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Storage Maintenance" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Remove leftover temp files, duplicate archives, and old backups."
+                                               Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="CleanTempFilesBtn" Content="Clean Duplicate &amp; Temp Files" Style="{StaticResource FlameButton}" Click="CleanTempFilesBtn_Click"/>
-                                        <TextBlock x:Name="CleanTempResultText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="CleanTempFilesBtn" Content="Clean Duplicate &amp; Temp Files" Style="{StaticResource FlameButton}" Click="CleanTempFilesBtn_Click"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="CleanTempResultText" Text="" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="14,0,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -2021,13 +2109,13 @@
                             <!-- Master UI Animations Card -->
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentFlame}">
                                 <StackPanel>
-                                    <TextBlock Text="Stage Animations &amp; Sound Effects" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SettingsAnimationsChk" Content="Enable Stage Spotlights &amp; UI Animations" IsChecked="True" Margin="0,0,0,6" Checked="SettingsAnimationsChk_Changed" Unchecked="SettingsAnimationsChk_Changed"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Stage Animations &amp; Sound Effects" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,8"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsAnimationsChk" Content="Enable Stage Spotlights &amp; UI Animations" IsChecked="True" Margin="0,0,0,6" Checked="SettingsAnimationsChk_Changed" Unchecked="SettingsAnimationsChk_Changed"/>
                                     <DockPanel Margin="0,6,0,10">
-                                        <TextBlock Text="Effect volume" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" Margin="0,0,12,0"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Effect volume" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" Margin="0,0,12,0"/>
                                         <Slider x:Name="EffectLevel" Minimum="0" Maximum="100" Value="100" Width="170" HorizontalAlignment="Left" AutomationProperties.Name="Sound effect volume" ValueChanged="EffectLevel_Changed"/>
                                     </DockPanel>
-                                    <CheckBox x:Name="SettingsSfxChk" Content="Enable GH3 Sound Effects" IsChecked="True" Checked="SettingsSfxChk_Changed" Unchecked="SettingsSfxChk_Changed"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsSfxChk" Content="Enable GH3 Sound Effects" IsChecked="True" Checked="SettingsSfxChk_Changed" Unchecked="SettingsSfxChk_Changed"/>
                                 </StackPanel>
                             </Border>
 
@@ -2036,9 +2124,9 @@
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <Border DockPanel.Dock="Right" Background="#0C4A6E" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
-                                            <TextBlock x:Name="GpuTelemetryStatusBadge" Text="HARDWARE ACCELERATED" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
+                                            <TextBlock x:Name="GpuTelemetryStatusBadge" Text="Checking renderer…" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
                                         </Border>
-                                        <TextBlock Text="⚡ Hardware GPU Acceleration" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                        <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="⚡ Hardware GPU Acceleration" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                     </DockPanel>
 
                                     <Grid Margin="0,0,0,10">
@@ -2047,14 +2135,14 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Enable Direct3D GPU Acceleration" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
-                                            <TextBlock Text="Offloads animations and highway preview to GPU." FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Enable Direct3D GPU Acceleration" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Offloads animations and highway preview to GPU." Foreground="{DynamicResource TextMuted}"/>
                                         </StackPanel>
                                         <views:VintageToggleSwitch x:Name="SettingsGpuToggle" Grid.Column="1" IsChecked="True" CheckedChanged="SettingsGpuToggle_CheckedChanged"/>
                                     </Grid>
 
                                     <!-- Visual Effects Quality Profile -->
-                                    <TextBlock Text="Stage Visual Effects Quality Profile" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Stage Visual Effects Quality Profile" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,4"/>
                                     <UniformGrid Columns="3" Margin="0,0,0,10">
                                         <RadioButton x:Name="QualityUltraRadio" Content="Ultra (144Hz + Spotlights + Particles)" GroupName="QualityGroup" Foreground="{DynamicResource TextPrimary}" IsChecked="True" Checked="QualityRadio_Checked" Margin="0,0,6,0"/>
                                         <RadioButton x:Name="QualityBalancedRadio" Content="Balanced (60Hz + LED Meters)" GroupName="QualityGroup" Foreground="{DynamicResource TextPrimary}" Checked="QualityRadio_Checked" Margin="0,0,6,0"/>
@@ -2069,10 +2157,10 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel>
-                                                <TextBlock x:Name="GpuTelemetryNameText" Text="NVIDIA GeForce RTX 5070 (12 GB VRAM)" FontSize="12.5" FontWeight="Bold" Foreground="#38BDF8"/>
-                                                <TextBlock x:Name="GpuTelemetryDriverText" Text="Driver 621.14 • DirectX 12 / Direct3D 9Ex/11 HW Composition • Demucs CUDA Active" FontSize="11" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" x:Name="GpuTelemetryNameText" Text="Detecting adapter…" FontWeight="Bold" Foreground="#38BDF8"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="GpuTelemetryDriverText" Text="Checking driver…" Foreground="{DynamicResource TextMuted}"/>
                                             </StackPanel>
-                                            <TextBlock Grid.Column="1" x:Name="GpuTelemetryFpsText" Text="144 FPS RIG" FontSize="14" FontWeight="Black" Foreground="#22C55E" VerticalAlignment="Center"/>
+                                            <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Grid.Column="1" x:Name="GpuTelemetryFpsText" Text="QUALITY" FontWeight="Normal" Foreground="#22C55E" VerticalAlignment="Center"/>
                                         </Grid>
                                     </Border>
                                 </StackPanel>
@@ -2080,18 +2168,18 @@
 
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <CheckBox x:Name="FretSymbolsOption" Content="Show matching shapes on notes, fret targets and the chart grid" Click="FretSymbols_Click" Margin="0,0,0,12" Foreground="{DynamicResource TextPrimary}"/>
-                                    <TextBlock Text="Stage Theme Studio" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
-                                    <Expander Header="Customize this theme’s accent" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14">
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="FretSymbolsOption" Content="Show matching shapes on notes, fret targets and the chart grid" Click="FretSymbols_Click" Margin="0,0,0,12" Foreground="{DynamicResource TextPrimary}"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Stage Theme Studio" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,12"/>
+                                    <Expander FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Header="Customize this theme’s accent" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14">
                                         <StackPanel Margin="8,8,0,0">
                                             <WrapPanel>
                                                 <Border x:Name="AccentSample" Height="32" Width="42" BorderThickness="1" BorderBrush="{DynamicResource TextPrimary}" CornerRadius="5"/>
                                                 <TextBox x:Name="AccentHex" AutomationProperties.Name="Accent color in hexadecimal" Width="110" MaxLength="7" TextChanged="AccentHex_Changed" Margin="8,0"/>
-                                                <Button Content="Pick color" Click="PickAccent_Click" Style="{StaticResource OutlineButton}"/>
-                                                <Button x:Name="ApplyAccent" Content="Apply accent" Click="ApplyAccent_Click" Style="{StaticResource BlueButton}" Margin="8,0"/>
-                                                <Button Content="Reset accent" Click="ResetAccent_Click" Style="{StaticResource OutlineButton}"/>
+                                                <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Pick color" Click="PickAccent_Click" Style="{StaticResource OutlineButton}"/>
+                                                <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ApplyAccent" Content="Apply accent" Click="ApplyAccent_Click" Style="{StaticResource BlueButton}" Margin="8,0"/>
+                                                <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Reset accent" Click="ResetAccent_Click" Style="{StaticResource OutlineButton}"/>
                                             </WrapPanel>
-                                            <TextBlock x:Name="AccentStatus" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="AccentStatus" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
                                         </StackPanel>
                                     </Expander>
 
@@ -2107,9 +2195,9 @@
                                                         </LinearGradientBrush>
                                                     </Border.Background>
                                                 </Border>
-                                                <TextBlock Text="Dark GH3 — Legends of Rock" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                                <TextBlock Text="Stage obsidian surfaces, crimson &amp; molten flame accents." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,3,0,10"/>
-                                                <Button x:Name="SelectDarkThemeBtn" Content="✓ Active Theme" Style="{StaticResource FlameButton}" Click="SelectThemeBtn_Click" Tag="Dark"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Dark GH3 — Legends of Rock" FontWeight="Normal" Foreground="#F8FAFC"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Stage obsidian surfaces, crimson &amp; molten flame accents." Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,3,0,10"/>
+                                                <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="SelectDarkThemeBtn" Content="✓ Active Theme" Style="{StaticResource FlameButton}" Click="SelectThemeBtn_Click" Tag="Dark"/>
                                             </StackPanel>
                                         </Border>
 
@@ -2124,9 +2212,9 @@
                                                         </LinearGradientBrush>
                                                     </Border.Background>
                                                 </Border>
-                                                <TextBlock Text="Light GH3 — Backstage Amp" FontSize="14" FontWeight="Bold" Foreground="#0F172A"/>
-                                                <TextBlock Text="Crisp backstage ivory &amp; brushed amp steel panels." FontSize="11.5" Foreground="#475569" TextWrapping="Wrap" Margin="0,3,0,10"/>
-                                                <Button x:Name="SelectLightThemeBtn" Content="Switch to Light GH3" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="Light"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Light GH3 — Backstage Amp" FontWeight="Normal" Foreground="#0F172A"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Crisp backstage ivory &amp; brushed amp steel panels." Foreground="#475569" TextWrapping="Wrap" Margin="0,3,0,10"/>
+                                                <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="SelectLightThemeBtn" Content="Switch to Light GH3" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="Light"/>
                                             </StackPanel>
                                         </Border>
 
@@ -2140,9 +2228,9 @@
                                                         </LinearGradientBrush>
                                                     </Border.Background>
                                                 </Border>
-                                                <TextBlock Text="⚡ Star Power — Cyber Blue" FontSize="14" FontWeight="Bold" Foreground="#F0F9FF"/>
-                                                <TextBlock Text="Midnight navy stage charged with electric Star Power cyan &amp; sky neon." FontSize="11.5" Foreground="#7DD3FC" TextWrapping="Wrap" Margin="0,3,0,10"/>
-                                                <Button x:Name="SelectStarPowerThemeBtn" Content="Switch to Star Power" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="StarPower"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="⚡ Star Power — Cyber Blue" FontWeight="Normal" Foreground="#F0F9FF"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Midnight navy stage charged with electric Star Power cyan &amp; sky neon." Foreground="#7DD3FC" TextWrapping="Wrap" Margin="0,3,0,10"/>
+                                                <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="SelectStarPowerThemeBtn" Content="Switch to Star Power" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="StarPower"/>
                                             </StackPanel>
                                         </Border>
 
@@ -2156,19 +2244,19 @@
                                                         </LinearGradientBrush>
                                                     </Border.Background>
                                                 </Border>
-                                                <TextBlock Text="🔥 Through the Fire &amp; Flames" FontSize="14" FontWeight="Bold" Foreground="#FFF7ED"/>
-                                                <TextBlock Text="Volcanic ember dark stage with blazing crimson &amp; solar gold highlights." FontSize="11.5" Foreground="#FDBA74" TextWrapping="Wrap" Margin="0,3,0,10"/>
-                                                <Button x:Name="SelectFireFlamesThemeBtn" Content="Switch to Fire &amp; Flames" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="FireFlames"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="🔥 Through the Fire &amp; Flames" FontWeight="Normal" Foreground="#FFF7ED"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Volcanic ember dark stage with blazing crimson &amp; solar gold highlights." Foreground="#FDBA74" TextWrapping="Wrap" Margin="0,3,0,10"/>
+                                                <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="SelectFireFlamesThemeBtn" Content="Switch to Fire &amp; Flames" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="FireFlames"/>
                                             </StackPanel>
                                         </Border>
                                     </UniformGrid>
 
                                     <Border x:Name="ThemeContrastCard" Background="#000000" BorderBrush="#FFFFFF" BorderThickness="2" CornerRadius="12" Padding="14" Margin="0,0,0,10">
                                         <DockPanel>
-                                            <Button x:Name="SelectContrastThemeBtn" DockPanel.Dock="Right" Content="Switch to High Contrast" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="Contrast" VerticalAlignment="Center"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="SelectContrastThemeBtn" DockPanel.Dock="Right" Content="Switch to High Contrast" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="Contrast" VerticalAlignment="Center"/>
                                             <StackPanel Margin="0,0,10,0">
-                                                <TextBlock Text="High Contrast" Foreground="White" FontWeight="Bold" FontSize="14"/>
-                                                <TextBlock Text="Opaque black cards, bright text and distinct borders" TextWrapping="Wrap" Foreground="#FFFF70" Margin="0,4,0,0"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="High Contrast" Foreground="White" FontWeight="Normal"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Opaque black cards, bright text and distinct borders" TextWrapping="Wrap" Foreground="#FFFF70" Margin="0,4,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
@@ -2187,10 +2275,10 @@
                                                         </LinearGradientBrush>
                                                     </Border.Background>
                                                 </Border>
-                                                <TextBlock Text="🌌 Encore Synthwave — Neon Arcade" FontSize="14" FontWeight="Bold" Foreground="#FAF5FF"/>
-                                                <TextBlock Text="Retro violet &amp; neon magenta arcade guitar stage with electric cyan accents." FontSize="11.5" Foreground="#C084FC" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="🌌 Encore Synthwave — Neon Arcade" FontWeight="Normal" Foreground="#FAF5FF"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Retro violet &amp; neon magenta arcade guitar stage with electric cyan accents." Foreground="#C084FC" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                             </StackPanel>
-                                            <Button x:Name="SelectSynthwaveThemeBtn" Grid.Column="1" Content="Switch to Synthwave" Style="{StaticResource OutlineButton}" VerticalAlignment="Center" Click="SelectThemeBtn_Click" Tag="Synthwave"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="SelectSynthwaveThemeBtn" Grid.Column="1" Content="Switch to Synthwave" Style="{StaticResource OutlineButton}" VerticalAlignment="Center" Click="SelectThemeBtn_Click" Tag="Synthwave"/>
                                         </Grid>
                                     </Border>
                                 </StackPanel>
@@ -2199,29 +2287,29 @@
                             <!-- Electric Guitar In-Game HUD Overlay Card -->
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Electric Guitar In-Game HUD Overlay" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Displays a sleek, transparent Electric Guitar silhouette in the corner of Guitar Hero III: strings glow electric blue when P2P connection is active (filling left-to-right while syncing) and stay regular silver when offline."
-                                               FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
-                                    <CheckBox x:Name="SettingsOverlayEnabledChk" Content="Show Electric Guitar HUD Overlay while Guitar Hero III is running" Margin="0,0,0,12" Checked="SettingsOverlay_Changed" Unchecked="SettingsOverlay_Changed"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Electric Guitar In-Game HUD Overlay" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Displays a sleek, transparent Electric Guitar silhouette in the corner of Guitar Hero III: strings glow electric blue when P2P connection is active (filling left-to-right while syncing) and stay regular silver when offline."
+                                               Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsOverlayEnabledChk" Content="Show Electric Guitar HUD Overlay while Guitar Hero III is running" Margin="0,0,0,12" Checked="SettingsOverlay_Changed" Unchecked="SettingsOverlay_Changed"/>
                                     <WrapPanel VerticalAlignment="Center" Margin="0,0,0,12">
-                                        <TextBlock Text="Corner:" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Corner:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                         <ComboBox x:Name="SettingsOverlayCornerCombo" Width="145" SelectedIndex="0" Margin="0,0,16,0" SelectionChanged="SettingsOverlayCorner_Changed">
                                             <ComboBoxItem Content="Top-Right"/>
                                             <ComboBoxItem Content="Top-Left"/>
                                             <ComboBoxItem Content="Bottom-Right"/>
                                             <ComboBoxItem Content="Bottom-Left"/>
                                         </ComboBox>
-                                        <TextBlock Text="Size:" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Size:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                         <ComboBox x:Name="SettingsOverlaySizeCombo" Width="115" SelectedIndex="1" Margin="0,0,16,0" SelectionChanged="SettingsOverlaySize_Changed">
                                             <ComboBoxItem Content="Small"/>
                                             <ComboBoxItem Content="Medium"/>
                                             <ComboBoxItem Content="Large"/>
                                         </ComboBox>
-                                        <TextBlock x:Name="SettingsOverlayOpacityLabel" Text="Opacity: 95%" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsOverlayOpacityLabel" Text="Opacity: 95%" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                         <Slider x:Name="SettingsOverlayOpacitySlider" Width="130" Minimum="40" Maximum="100" Value="95" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingsOverlayOpacity_Changed"/>
                                     </WrapPanel>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="TestOverlayPulseBtn" Content="⚡ Test Strum Pulse" Style="{StaticResource BlueButton}" Padding="12,5" Click="TestOverlayPulseBtn_Click" ToolTip="Trigger the electric blue string-strum pulse animation (plays automatically when peers connect or sync)"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TestOverlayPulseBtn" Content="⚡ Test Strum Pulse" Style="{StaticResource BlueButton}" Padding="12,5" Click="TestOverlayPulseBtn_Click" ToolTip="Trigger the electric blue string-strum pulse animation (plays automatically when peers connect or sync)"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -2233,18 +2321,18 @@
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
                                         <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                            <Button x:Name="OpenGuitarTesterBtn" Content="🎸 Test Guitar Controller" Style="{StaticResource FlameButton}" Padding="11,5" Margin="0,0,6,0" Click="OpenGuitarTesterBtn_Click"/>
-                                            <Button Content="⚡ Competitive Online" Style="{StaticResource GreenButton}" Padding="10,5" Margin="0,0,6,0" Click="ApplyCompetitivePresetBtn_Click" ToolTip="Enables UncappedFPS, Borderless, TapHopoChord, WhammyFix &amp; stability fixes"/>
-                                            <Button Content="Classic 60 FPS" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,6,0" Click="ApplyClassicPresetBtn_Click"/>
-                                            <Button Content="Refresh" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="RefreshBetterGh3PluginsBtn_Click"/>
-                                            <Button Content="PLUGINS Folder" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="OpenBetterGh3PluginsFolderBtn_Click"/>
-                                            <Button x:Name="LaunchX360ceBtn" Content="x360ce" Style="{StaticResource BlueButton}" Padding="10,5" Click="LaunchX360ceBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="OpenGuitarTesterBtn" Content="🎸 Test Guitar Controller" Style="{StaticResource FlameButton}" Padding="11,5" Margin="0,0,6,0" Click="OpenGuitarTesterBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="⚡ Competitive Online" Style="{StaticResource GreenButton}" Padding="10,5" Margin="0,0,6,0" Click="ApplyCompetitivePresetBtn_Click" ToolTip="Enables UncappedFPS, Borderless, TapHopoChord, WhammyFix &amp; stability fixes"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Classic 60 FPS" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,6,0" Click="ApplyClassicPresetBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Refresh" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="RefreshBetterGh3PluginsBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="PLUGINS Folder" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,6,0" Click="OpenBetterGh3PluginsFolderBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="LaunchX360ceBtn" Content="x360ce" Style="{StaticResource BlueButton}" Padding="10,5" Click="LaunchX360ceBtn_Click"/>
                                         </WrapPanel>
-                                        <TextBlock Text="BetterGH3 Quick-Tweaks &amp; Plugin Manager" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" VerticalAlignment="Center"/>
+                                        <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="BetterGH3 Quick-Tweaks &amp; Plugin Manager" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <TextBlock Text="Toggle BetterGH3 plugins in PLUGINS\ and test connected controllers."
-                                               FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <TextBlock x:Name="BetterGh3TweaksStatusText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Toggle BetterGH3 plugins in PLUGINS\ and test connected controllers."
+                                               Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="BetterGh3TweaksStatusText" Text="" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
                                     <StackPanel x:Name="BetterGh3PluginsPanel"/>
                                 </StackPanel>
                             </Border>
@@ -2254,15 +2342,15 @@
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                            <Button x:Name="ImportHighwaySkinBtn" Content="+ Create Skin from Image..." Style="{StaticResource FlameButton}" Padding="12,5" Margin="0,0,6,0" Click="ImportHighwaySkinBtn_Click"/>
-                                            <Button x:Name="RestoreDefaultHighwayBtn" Content="Restore Default" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,6,0" Click="RestoreDefaultHighwayBtn_Click"/>
-                                            <Button Content="Open Highways Folder" Style="{StaticResource OutlineButton}" Padding="10,5" Click="OpenBetterGh3HighwaysFolderBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ImportHighwaySkinBtn" Content="+ Create Skin from Image..." Style="{StaticResource FlameButton}" Padding="12,5" Margin="0,0,6,0" Click="ImportHighwaySkinBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="RestoreDefaultHighwayBtn" Content="Restore Default" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="0,0,6,0" Click="RestoreDefaultHighwayBtn_Click"/>
+                                            <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Open Highways Folder" Style="{StaticResource OutlineButton}" Padding="10,5" Click="OpenBetterGh3HighwaysFolderBtn_Click"/>
                                         </StackPanel>
-                                        <TextBlock Text="Highway Skin Studio" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Highway Skin Studio" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <TextBlock Text="Import any PNG/JPG image to format a custom 512×1024 fretboard skin."
-                                               FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <TextBlock x:Name="HighwaySkinStatusText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Import any PNG/JPG image to format a custom 512×1024 fretboard skin."
+                                               Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="HighwaySkinStatusText" Text="" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
                                     <WrapPanel x:Name="HighwaySkinsPanel"/>
                                 </StackPanel>
                             </Border>
@@ -2272,18 +2360,18 @@
                         <StackPanel x:Name="SettingsSubUpdates" Visibility="Collapsed">
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Component Updates &amp; Self-Test" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Component Updates &amp; Self-Test" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,10"/>
 
-                                    <CheckBox x:Name="SettingsAutoRollbackChk" Content="Automatically roll back package updates if post-update compatibility check fails" Margin="0,0,0,12" Checked="SettingsAutoRollbackChk_Changed" Unchecked="SettingsAutoRollbackChk_Changed"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsAutoRollbackChk" Content="Automatically roll back package updates if post-update compatibility check fails" Margin="0,0,0,12" Checked="SettingsAutoRollbackChk_Changed" Unchecked="SettingsAutoRollbackChk_Changed"/>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                        <Button x:Name="CheckAllComponentsBtn" Content="Check All Component Updates" Style="{StaticResource FlameButton}" Margin="0,0,8,0" Click="CheckAllComponentsBtn_Click"/>
-                                        <Button x:Name="RunCompatTestBtn" Content="Run 6-Point Self-Test" Style="{StaticResource GreenButton}" Margin="0,0,8,0" Click="RunCompatTestBtn_Click"/>
-                                        <Button x:Name="UpdateStemToolsBtn" Content="Update Stem Tools (Safe)" Style="{StaticResource OutlineButton}" Click="UpdateStemToolsBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="CheckAllComponentsBtn" Content="Check All Component Updates" Style="{StaticResource FlameButton}" Margin="0,0,8,0" Click="CheckAllComponentsBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="RunCompatTestBtn" Content="Run 6-Point Self-Test" Style="{StaticResource GreenButton}" Margin="0,0,8,0" Click="RunCompatTestBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="UpdateStemToolsBtn" Content="Update Stem Tools (Safe)" Style="{StaticResource OutlineButton}" Click="UpdateStemToolsBtn_Click"/>
                                     </StackPanel>
 
-                                    <TextBlock x:Name="UpdatesCompStatusText" Text="Click 'Check All Component Updates' or 'Run 6-Point Self-Test' to verify your installation."
-                                               FontSize="12" Foreground="{DynamicResource TextMuted}"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="UpdatesCompStatusText" Text="Click 'Check All Component Updates' or 'Run 6-Point Self-Test' to verify your installation."
+                                               Foreground="{DynamicResource TextMuted}"/>
                                 </StackPanel>
                             </Border>
 
@@ -2297,40 +2385,40 @@
                                 <StackPanel>
                                     <TextBlock Text="How to Use GH3-Sync — Complete Feature &amp; Studio Guide" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,10"/>
 
-                                    <TextBlock Text="1. Song Creator, Clear Form &amp; Multi-Cover Artwork Studio" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
-                                    <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="1. Song Creator, Clear Form &amp; Multi-Cover Artwork Studio" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,3"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
                                         • Drop any MP3, WAV, or OGG file into Song Creator. The app automatically detects tempo/BPM, extracts vocal formants, and auto-charts 5-fret notes (Casual, Standard, or Shredder).&#x0a;
                                         • Click "Fetch Artwork &amp; Metadata" to query Deezer HD (1000×1000) and Apple iTunes in parallel. Browse the visual cover carousel to select your favorite album art candidate, or click "Browse Local Image" to supply your own. Selected artwork is saved directly to your song folder as album.png.&#x0a;
                                         • Click "🗑️ Clear Form" at any time to instantly reset all metadata fields, audio paths, trim points, and album art previews in one click.
                                     </TextBlock>
 
-                                    <TextBlock Text="2. Live Concert Crowd Sing-Along &amp; Chants (Full-Song Backing Mix)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
-                                    <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="2. Live Concert Crowd Sing-Along &amp; Chants (Full-Song Backing Mix)" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,3"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
                                         • GH3-Sync synthesizes a dedicated per-song stadium crowd track from that track's own vocal and melodic stems (zero foreign song bleed, zero chorus claps), layering a -12 st chest unison, 16-voice stereo arena choir, and continuous key-tuned sustain bed across Intro, Verses, Solos, and Choruses.&#x0a;
                                         • Full-Song Playback: The concert crowd track is cleanly mastered directly into Backing Stream 2 alongside the studio mix, so you hear the stadium crowd continuously in every single-player and multiplayer mode without needing Star Power to un-mute it.
                                     </TextBlock>
 
-                                    <TextBlock Text="3. Managing My Customs, 3-Dot [⋮] Menu &amp; Batch Operations" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
-                                    <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="3. Managing My Customs, 3-Dot [⋮] Menu &amp; Batch Operations" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,3"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
                                         • Decluttered Song Cards: Direct buttons are streamlined to "+ Lobby", "Edit", and "# Tag". All auxiliary actions (Highway 3D Preview, ⚕ Chart Doctor, Stems Explorer, Fast Re-Chart, Open Folder, Export, Delete) are housed in the sleek 3-dot [⋮] dropdown menu. You can also right-click anywhere on a song card to open the menu!&#x0a;
                                         • Batch Selection Bar: Click the "Select All" checkbox or check individual songs to open the batch operations toolbar. Perform Bulk Delete (with single confirmation), Batch Fast Re-Chart, Batch Rechart Studio, or Add to Lobby across multiple songs simultaneously.&#x0a;
                                         • Header Menus: Auxiliary features are organized into clean dropdowns: "🎮 Party Modes ▾" (Hall of Fame, Tournaments, Boss Battle, Roulette, Medley) and "🔧 Studio Tools ▾" (Soundcheck, Auto-Heal, Scorecard, Lag Calibration).
                                     </TextBlock>
 
-                                    <TextBlock Text="4. Fast Re-Chart (5-Sec Cache) vs Rechart Studio" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
-                                    <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="4. Fast Re-Chart (5-Sec Cache) vs Rechart Studio" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,3"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
                                         • Songs created with GH3-Sync save a lightweight studio cache (~80 KB). Clicking "⚡ Fast Re-Chart" allows you to switch between Casual/Standard/Shredder feel or adjust Audio-Chart sync offset (±ms) in ~5 seconds without re-separating stems.&#x0a;
                                         • "Rechart Studio" loads the song back into the Creator studio for full audio re-processing and multi-lead routing.
                                     </TextBlock>
 
-                                    <TextBlock Text="5. Hardware &amp; GPU Acceleration (NVIDIA CUDA RTX Blackwell 5070)" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
-                                    <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="5. Hardware &amp; GPU Acceleration (NVIDIA CUDA RTX Blackwell 5070)" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,3"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" LineHeight="20" Margin="0,0,0,10">
                                         • The embedded neural engine includes PyTorch CUDA 12.8 with native support for RTX 50-Series Blackwell (sm_120) and RTX 40/30/20 series GPUs. Multi-track stem separation runs in under 30 seconds on GPU, with automatic graceful fallback to CPU if GPU memory is constrained.&#x0a;
                                         • Toggle GPU acceleration and UI animations under Settings → General &amp; Paths.
                                     </TextBlock>
 
-                                    <TextBlock Text="6. Audio Fidelity Mix Modes &amp; Practice Stems" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,3"/>
-                                    <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" LineHeight="20">
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="6. Audio Fidelity Mix Modes &amp; Practice Stems" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,3"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" LineHeight="20">
                                         • Studio Master: Untouched original studio audio in the backing channel with a duration-matched silent pad in the guitar stream. Guarantees zero audio warble or double-audio clipping—ideal for pop, rap, and electronic tracks.&#x0a;
                                         • Isolated Lead Stem: True Guitar Hero experience where the lead guitar or keyboard mutes when you miss a note.&#x0a;
                                         • Practice Stems: Click [⋮] → "Export Practice Stems" on any song to generate guitar-less backing tracks, solo guitar isolations, or 75% slowdown practice MP3s.
@@ -2349,28 +2437,28 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock x:Name="CreditsVersionTitle" Text="GH3-Sync v1.0.0 — Created by Mad Scientist" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                        <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="CreditsVersionTitle" Text="GH3-Sync v1.0.0 — Created by Mad Scientist" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
-                                            <TextBlock Text="GitHub: " FontSize="12.5" Foreground="{DynamicResource TextMuted}"/>
-                                            <TextBlock FontSize="12.5">
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="GitHub: " Foreground="{DynamicResource TextMuted}"/>
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold">
                                                 <Hyperlink NavigateUri="https://github.com/tbailey639" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource AccentFlameText}">github.com/tbailey639 (tbailey639)</Hyperlink>
                                             </TextBlock>
-                                            <TextBlock Text="  •  " FontSize="12.5" Foreground="{DynamicResource TextSectionHeader}"/>
-                                            <TextBlock FontSize="12.5">
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="  •  " Foreground="{DynamicResource TextSectionHeader}"/>
+                                            <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold">
                                                 <Hyperlink NavigateUri="https://github.com/tbailey639/GH3-Sync" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource CardInfoTitle}">GH3-Sync Repository</Hyperlink>
                                             </TextBlock>
                                         </StackPanel>
-                                        <TextBlock x:Name="AboutUpdateStatus" Text="Version 1.0.0 — Guitar Hero III Custom Song Studio &amp; P2P Multiplayer Companion" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="AboutUpdateStatus" Text="Version 1.0.0 — Guitar Hero III Custom Song Studio &amp; P2P Multiplayer Companion" Foreground="{DynamicResource TextSecondary}"/>
                                     </StackPanel>
-                                    <Button Grid.Column="1" Content="Check for Updates" Style="{StaticResource FlameButton}" VerticalAlignment="Center" Click="CheckUpdatesBtn_Click"/>
+                                    <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Grid.Column="1" Content="Check for Updates" Style="{StaticResource FlameButton}" VerticalAlignment="Center" Click="CheckUpdatesBtn_Click"/>
                                 </Grid>
                             </Border>
 
                             <!-- Open-Source Credits Card -->
                             <Border Style="{StaticResource GhCard}" Background="{DynamicResource CardSuccessBg}" BorderBrush="{DynamicResource CardSuccessBorder}">
                                 <StackPanel>
-                                    <TextBlock Text="Credits &amp; Open-Source Acknowledgments" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
-                                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource CardSuccessFg}" FontSize="12.5" LineHeight="22">
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Credits &amp; Open-Source Acknowledgments" FontWeight="Bold" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource CardSuccessFg}" LineHeight="22">
                                         • Honeycomb-GUI &amp; GH-Toolkit-Core — AddyMills &amp; the Neversoft modding community (PAK/QB compilation &amp; checksum tables)&#x0a;
                                         • Chorus Encore (enchor.us) — Community Clone Hero / Guitar Hero chart index &amp; SNG specification&#x0a;
                                         • Demucs (htdemucs_6s) — Alexandre Défossez et al., Meta Research (6-stem audio separation)&#x0a;
@@ -2389,42 +2477,42 @@
                         <StackPanel x:Name="SettingsSubSecurity" Visibility="Collapsed">
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource CardSuccessBorder}">
                                 <StackPanel>
-                                    <TextBlock Text="Network Connection &amp; Transfer Safety" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,6"/>
-                                    <TextBlock x:Name="HostFingerprintText" Text="Direct Local P2P Active • Secure Session" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,10"/>
-                                    <CheckBox x:Name="SettingsRequireDownloadApprovalChk" Content="Require 1-Click Host Approval popup before friends can download custom songs from your lobby" Margin="0,4,0,10" Checked="SettingsRequireDownloadApprovalChk_Changed" Unchecked="SettingsRequireDownloadApprovalChk_Changed"/>
+                                    <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Network Connection &amp; Transfer Safety" FontWeight="Normal" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,6"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="HostFingerprintText" Text="Direct Local P2P Active • Secure Session" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,10"/>
+                                    <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsRequireDownloadApprovalChk" Content="Require 1-Click Host Approval popup before friends can download custom songs from your lobby" Margin="0,4,0,10" Checked="SettingsRequireDownloadApprovalChk_Changed" Unchecked="SettingsRequireDownloadApprovalChk_Changed"/>
                                     <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                        <Button x:Name="RotateCredentialsBtn" Content="🔄 Reset Connection Token &amp; PIN" Style="{StaticResource OutlineButton}" Padding="12,6" Click="RotateCredentialsBtn_Click"/>
-                                        <Button x:Name="RunSecuritySelfTestBtn" Content="🛡️ Check Connection Health" Style="{StaticResource GreenButton}" Padding="12,6" Margin="8,0,0,0" Click="RunSecuritySelfTestBtn_Click"/>
-                                        <Button Content="Refresh Status" Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Padding="11,6" Click="RefreshSecurityAuditBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="RotateCredentialsBtn" Content="🔄 Reset Connection Token &amp; PIN" Style="{StaticResource OutlineButton}" Padding="12,6" Click="RotateCredentialsBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="RunSecuritySelfTestBtn" Content="🛡️ Check Connection Health" Style="{StaticResource GreenButton}" Padding="12,6" Margin="8,0,0,0" Click="RunSecuritySelfTestBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Content="Refresh Status" Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Padding="11,6" Click="RefreshSecurityAuditBtn_Click"/>
                                     </StackPanel>
-                                    <TextBlock x:Name="SecurityActionStatusText" Text="" FontSize="12" Foreground="{DynamicResource CardWarnTitle}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SecurityActionStatusText" Text="" Foreground="{DynamicResource CardWarnTitle}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Passphrase-Encrypted Profile Backup (.gh3backup) -->
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Encrypted Profile Backup (.gh3backup)" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="AES-256 encrypted backup for settings, friends, high scores, skins, and saves."
-                                               FontSize="12.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Encrypted Profile Backup (.gh3backup)" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="AES-256 encrypted backup for settings, friends, high scores, skins, and saves."
+                                               Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="ExportEncBackupBtn" Content="🔐 Export Encrypted .gh3backup..." Style="{StaticResource FlameButton}" Padding="13,7" Margin="0,0,8,0" Click="ExportEncBackupBtn_Click"/>
-                                        <Button x:Name="ImportEncBackupBtn" Content="🔓 Restore Encrypted .gh3backup..." Style="{StaticResource BlueButton}" Padding="13,7" Click="ImportEncBackupBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ExportEncBackupBtn" Content="🔐 Export Encrypted .gh3backup..." Style="{StaticResource FlameButton}" Padding="13,7" Margin="0,0,8,0" Click="ExportEncBackupBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ImportEncBackupBtn" Content="🔓 Restore Encrypted .gh3backup..." Style="{StaticResource BlueButton}" Padding="13,7" Click="ImportEncBackupBtn_Click"/>
                                     </StackPanel>
-                                    <TextBlock x:Name="EncBackupStatusText" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="EncBackupStatusText" Text="" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Live Blocked IPs & Security Audit Log -->
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
-                                    <TextBlock Text="Blocked IPs, Manual Ban &amp; Security Audit" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Blocked IPs, Manual Ban &amp; Security Audit" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6"/>
                                     <DockPanel Margin="0,0,0,10">
-                                        <Button x:Name="ManualBanIpBtn" DockPanel.Dock="Right" Content="Ban IP" Style="{StaticResource DangerButton}" Padding="12,5" Margin="8,0,0,0" Click="ManualBanIpBtn_Click"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ManualBanIpBtn" DockPanel.Dock="Right" Content="Ban IP" Style="{StaticResource DangerButton}" Padding="12,5" Margin="8,0,0,0" Click="ManualBanIpBtn_Click"/>
                                         <TextBox x:Name="ManualBanIpBox" ToolTip="Enter an IPv4/IPv6 address to manually block from P2P endpoints"/>
                                     </DockPanel>
                                     <StackPanel x:Name="SecurityBlockedPanel" Margin="0,0,0,10"/>
-                                    <TextBlock Text="Recent Security Events" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Recent Security Events" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4"/>
                                     <TextBox x:Name="SecurityAuditBox" Height="150" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5"
                                              TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                              Background="{DynamicResource LogBoxBg}" Foreground="{DynamicResource LogBoxFg}"/>
@@ -2437,9 +2525,9 @@
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
-                                        <Button DockPanel.Dock="Right" Content="Export diagnostics" Style="{StaticResource OutlineButton}" Click="ExportDiagnostics_Click" Margin="8,0,0,0"/>
-                                        <Button DockPanel.Dock="Right" Content="Refresh Logs" Style="{StaticResource OutlineButton}" Padding="10,4" Click="RefreshLogsBtn_Click"/>
-                                        <TextBlock Text="Diagnostic Logs" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Right" Content="Export diagnostics" Style="{StaticResource OutlineButton}" Click="ExportDiagnostics_Click" Margin="8,0,0,0"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Right" Content="Refresh Logs" Style="{StaticResource OutlineButton}" Padding="10,4" Click="RefreshLogsBtn_Click"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Diagnostic Logs" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <TextBox x:Name="LogsViewerBox" Height="360" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5"
                                              TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
@@ -2479,6 +2567,11 @@
                             </Border>
                         </Grid>
 
+                        <WrapPanel Margin="0,0,0,12">
+                            <Button Content="★  My profile" Style="{StaticResource BlueButton}" Click="ViewMyProfileBtn_Click" Margin="0,0,10,0"/>
+                            <Button Content="🏆  Achievements" Style="{StaticResource FlameButton}" Click="HallOfFameBtn_Click" Margin="0,0,10,0"/>
+                            <Button Content="Tour trophies" Style="{StaticResource OutlineButton}" Click="TrophiesWallBtn_Click"/>
+                        </WrapPanel>
                         <!-- Card 1: Public Profile, Photo, Stage Name & Favorite Song -->
                         <Border Style="{StaticResource GhCard}">
                             <Grid>
@@ -2735,7 +2828,7 @@
                 </Border.Effect>
                 <StackPanel>
                     <DockPanel Margin="0,0,0,8">
-                        <TextBlock DockPanel.Dock="Right" Text="ESC to close" FontSize="11" Foreground="#64748B" VerticalAlignment="Center"/>
+                        <TextBlock DockPanel.Dock="Right" Text="Esc or controller Back to close" FontSize="11" Foreground="#64748B" VerticalAlignment="Center"/>
                         <TextBlock Text="⚡ Spotlight Quick-Command Palette" FontSize="13.5" FontWeight="Bold" Foreground="#FDBA74"/>
                     </DockPanel>
                     <TextBox x:Name="CommandPaletteSearchBox" FontSize="14" Padding="10,8" Margin="0,0,0,10"
