@@ -92,7 +92,8 @@ public partial class MainWindow
             for (int row = 0; row < 5; row++)
             {
                 int fret = row;
-                var label = LabelText(names[row]);
+                var symbol = AppConfig.Current.FretSymbols ? FretSymbols.Labels[fret] : "●";
+                var label = LabelText(AppConfig.Current.FretSymbols ? $"{names[row]} {symbol}" : names[row]);
                 label.Foreground = GetFrozenBrush(colors[fret]);
                 label.FontWeight = FontWeights.Bold;
                 grid.Children.Add(label);
@@ -107,10 +108,11 @@ public partial class MainWindow
                         Padding = new Thickness(0), BorderThickness = new Thickness(0),
                         Background = GetFrozenBrush(active ? colors[fret] : "#242B3D"),
                         Foreground = active ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.LightGray,
-                        Content = active ? (note.Length > 0 ? "●━" : "●") : "·",
+                        Content = active ? (note.Length > 0 ? symbol + "━" : symbol) : "·",
                         ToolTip = $"{names[fret]} • tick {tick} • sustain {note.Length}"
                     };
-                    System.Windows.Automation.AutomationProperties.SetName(cell, cell.ToolTip.ToString());
+                    System.Windows.Automation.AutomationProperties.SetName(cell,
+                        $"{FretSymbols.Names[fret]}, tick {tick}, " + (active ? $"note, sustain {note.Length}" : "empty"));
                     cell.Click += (_, _) =>
                     {
                         try

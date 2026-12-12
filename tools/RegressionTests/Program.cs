@@ -6,6 +6,39 @@ static void Check(bool ok, string label)
     Console.WriteLine("PASS " + label);
 }
 
+var playerA = new Rematch();
+var playerB = new Rematch();
+var nowUtc = DateTimeOffset.UtcNow;
+var invite = playerA.Propose("shared", nowUtc);
+Check(!playerB.Receive(Rematch.Encode(invite), nowUtc, _ => false) &&
+    playerB.Receive(Rematch.Encode(invite), nowUtc, id => id == "shared"), "rematches require a shared song");
+Check(playerA.Resolve(false, "wrong", true, nowUtc) == null &&
+    playerB.Resolve(true, invite.Id, true, nowUtc)?.Song == "shared" &&
+    playerA.Resolve(false, invite.Id, true, nowUtc)?.Song == "shared" &&
+    playerA.MyTurn == false && playerB.MyTurn == true, "rematch replies match the offer and suggest alternate picks");
+var expired = playerB.Propose("another", nowUtc);
+Check(!playerA.Receive(Rematch.Encode(expired), nowUtc.AddMinutes(3), _ => true)
+    && playerB.Resolve(false, expired.Id, true, nowUtc.AddMinutes(3)) == null, "ignore late rematches");
+var a = playerA.Propose("one", nowUtc);
+var b = playerB.Propose("two", nowUtc);
+playerA.Receive(Rematch.Encode(b), nowUtc, _ => true);
+playerB.Receive(Rematch.Encode(a), nowUtc, _ => true);
+Check((playerA.Incoming ?? playerA.Outgoing)?.Id == (playerB.Incoming ?? playerB.Outgoing)?.Id &&
+    (playerA.Incoming == null) != (playerB.Incoming == null), "simultaneous rematch requests converge");
+var tour = new TourHistory();
+bool recorded = false;
+var day = new DateTime(2026, 3, 31);
+Check(!tour.RecordOnce(ref recorded, day, 14, 0, 14, 500, false) && !recorded, "ignore short previews");
+Check(tour.RecordOnce(ref recorded, day, 900, 100, 42, 100000, false) &&
+    !tour.RecordOnce(ref recorded, day, 900, 100, 42, 100000, false), "end then close records run once");
+recorded = false;
+tour.RecordOnce(ref recorded, day.AddMonths(-1), 100, 0, 100, 50000, true);
+var totals = TourHistory.Summary(tour.Year(2026));
+Check(totals is { Hits: 1000, Runs: 2, LongestStreak: 100, FullCombos: 1, BestScore: 100000 }
+    && Math.Abs(totals.Accuracy - 100000d / 1100) < .001, "year summary uses weighted accuracy");
+Check(tour.Challenge(day) == (1, 1000L, 5000L) && tour.Challenge(day.AddDays(1)) == (2, 0L, 1000L)
+    && tour.Year(2025).All(m => m.Hits == 0), "quarter goals and year boundaries");
+
 var rule = new PlaylistRule("Live","band","stage","mix",1990,2000,true,true,"Party");
 var track = new CustomSongInfo("Song") { Artist = "The Band", Album = "Stage 1", Title = "Remix", Year = "2000", InstalledInGame = true, IsFavorite = true };
 Check(rule.Matches(track, _ => ["party"]) && !rule.Matches(track, _ => ["other"]), "playlist combines metadata, range and tags");

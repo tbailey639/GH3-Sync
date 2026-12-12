@@ -8,7 +8,7 @@ using GH3_Sync.Views;
 internal static class Program
 {
     // Render the checked-in layout without starting the game watchers, network or account services.
-    private static void CheckShell(int width)
+    private static void CheckShell(int width, bool contrast = false)
     {
         var xaml = XElement.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "Shell.xaml"));
         XNamespace wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
@@ -25,6 +25,7 @@ internal static class Program
         }
         foreach (var source in xaml.Descendants().Attributes("Source").ToList())
         {
+            if (contrast && source.Value == "DarkTheme.xaml") source.Value = "ContrastTheme.xaml";
             if (source.Value.EndsWith("Theme.xaml")) source.Value = "/UiChecks;component/Themes/" + source.Value;
             else if (source.Value.StartsWith("pack:")) source.Remove();
         }
@@ -36,6 +37,14 @@ internal static class Program
         surface.RootVisual = root;
         var pages = new[] { "PageCustoms","PageHome","PageCreator","PageP2P","PageSaves","PageSettings","PageAccount","PageFriends","PageAiTools","PageImport" }
             .Select(name => (FrameworkElement)shell.FindName(name)).ToArray();
+        ((Expander)shell.FindName("TourPanel")).IsExpanded = true;
+        var bars = (System.Windows.Controls.Primitives.UniformGrid)shell.FindName("TourBars");
+        for (int i = 1; i <= 12; i++) bars.Children.Add(new Button { Content = new DateTime(2026, i, 1).ToString("MMM"), Height = 100 });
+        var lobby = (Expander)shell.FindName("LobbyNotes");
+        lobby.Visibility = Visibility.Visible;
+        lobby.IsExpanded = true;
+        ((StackPanel)shell.FindName("SetupPanel")).Visibility = Visibility.Visible;
+        ((TextBlock)shell.FindName("SetupInstructions")).Text = "Choose the folder containing GH3.exe. You can skip this step to work on charts without a game installation.";
         foreach (var page in pages)
         {
             foreach (var other in pages) other.Visibility = other == page ? Visibility.Visible : Visibility.Collapsed;
@@ -52,21 +61,30 @@ internal static class Program
                 png.Save(stream);
             }
         }
-        Console.WriteLine($"PASS {pages.Length} page layouts at width {width}");
+        Console.WriteLine($"PASS {pages.Length} page layouts at width {width}, contrast {contrast}");
     }
 
     [STAThread]
     private static void Main()
     {
         _ = new Application();
-        foreach (var theme in new[] { "Dark", "Light", "StarPower", "FireFlames", "Synthwave" })
+        foreach (var theme in new[] { "Dark", "Light", "StarPower", "FireFlames", "Synthwave", "Contrast" })
         {
             var colors = new ResourceDictionary { Source = new Uri($"/UiChecks;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
             foreach (var key in new[] { "TextPrimary", "TextSecondary", "AccentFlameText", "BgCard", "CardSuccessTitle", "CardWarnTitle" })
                 if (!colors.Contains(key)) throw new Exception($"{theme} lacks {key}");
             Console.WriteLine($"PASS {theme} palette");
         }
-        foreach (var width in new[] { 1060, 1360, 1904 }) CheckShell(width);
+        var highway = new Canvas();
+        for (int i = 0; i < 5; i++) FretSymbols.Draw(highway, i, i * 24, 10, 16);
+        if (highway.Children.OfType<Image>().Select(icon => icon.Source).Distinct().Count() != 5)
+            throw new Exception("Expected five distinct fret symbols.");
+        Console.WriteLine("PASS five fret symbols");
+        foreach (var width in new[] { 1060, 1360, 1904 })
+        {
+            CheckShell(width);
+            CheckShell(width, true);
+        }
         foreach (var count in new[] { 100, 500, 1000, 5000 })
         {
             int built = 0;

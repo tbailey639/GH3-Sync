@@ -63,6 +63,7 @@ public partial class HighwayPreviewWindow : Window
     private double _rockMeterVal = 75.0; // 0..100
     private double _starPowerCharge = 0.0; // 0..100
     private bool _starPowerActive;
+    public event Action? PreviewRunRecorded;
     private bool _hasRecordedScoreThisRun;
     private Key[] _boundFretKeys = { Key.A, Key.S, Key.J, Key.K, Key.L };
     private Key _boundStrumKey = Key.Space;
@@ -475,14 +476,17 @@ public partial class HighwayPreviewWindow : Window
         double pct = _notesHit * 100.0 / total;
         bool isFc = _notesMissed == 0 && _notesHit >= Math.Max(15, _activeNotes.Count - 2);
         var diff = DifficultyCombo.SelectedItem?.ToString() ?? "Expert";
+        if (!AppConfig.Current.PreviewHistory.RecordOnce(ref _hasRecordedScoreThisRun, DateTime.Now,
+            _notesHit, _notesMissed, _maxStreak, _score, isFc)) return;
         AppConfig.Current.LifetimeStats.TotalNotesHit += _notesHit;
         if (AppConfig.RecordHighScore(_songId, _score, pct, _maxStreak, isFc, diff))
         {
-            _hasRecordedScoreThisRun = true;
             ScoreRecorded?.Invoke();
             if (isFc) RockHallOfFameService.UnlockAchievement("FC_MASTER");
             if (_score >= 1_000_000) RockHallOfFameService.UnlockAchievement("ONE_MILLION_CLUB");
         }
+        else AppConfig.Save();
+        PreviewRunRecorded?.Invoke();
     }
 
     // ==================== PLAYABLE INPUT (KEYBOARD + DUALSENSE EDGE / PS / XBOX / GUITAR) ====================
@@ -1433,6 +1437,7 @@ public partial class HighwayPreviewWindow : Window
             Canvas.SetLeft(centerRivet, lx - rw * 0.5);
             Canvas.SetTop(centerRivet, strikeY - rh * 0.5);
             HighwayCanvas.Children.Add(centerRivet);
+            if (AppConfig.Current.FretSymbols) FretSymbols.Draw(HighwayCanvas, f, lx, strikeY, th * 0.74);
 
             // 5. Authentic GH3 Metallic Strike Indicator Chevron (Above target ring)
             double arrW = 9.0 * scaleFactor, arrH = 5.0 * scaleFactor;
@@ -1636,6 +1641,7 @@ public partial class HighwayPreviewWindow : Window
                 Canvas.SetTop(dimpleDot, yStart - dimpleDot.Height * 0.5);
                 HighwayCanvas.Children.Add(dimpleDot);
             }
+            if (AppConfig.Current.FretSymbols) FretSymbols.Draw(HighwayCanvas, fret, nx, yStart, gemH * 0.74);
         }
 
         return notesInLastSec;

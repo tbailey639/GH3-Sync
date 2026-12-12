@@ -917,7 +917,7 @@ public class SignalingRelayService
     public async Task<bool> SendLobbyNoteAsync(string target, string kind, string text)
     {
         // The general signaling fallback uses a public notification service. Keep player notes on the app relay.
-        if (!IsWorkerConfigured() || kind is not ("message" or "vote") || text.Length is 0 or > 280) return false;
+        if (!IsWorkerConfigured() || kind is not ("message" or "vote" or "rematch" or "accept-rematch" or "decline-rematch") || text.Length is 0 or > 280) return false;
         var senderCode = NormalizeCode(AppConfig.Current.FriendCode);
         var body = JsonSerializer.Serialize(new
         {
@@ -1551,7 +1551,7 @@ public class SignalingRelayService
                 var id = mr.GetProperty("noteId").GetString();
                 var kind = mr.GetProperty("kind").GetString();
                 var text = mr.GetProperty("text").GetString();
-                if (id is { Length: 32 } && kind is "message" or "vote" && text is { Length: > 0 and <= 280 } &&
+                if (id is { Length: 32 } && kind is "message" or "vote" or "rematch" or "accept-rematch" or "decline-rematch" && text is { Length: > 0 and <= 280 } &&
                     NormalizeCode(mr.GetProperty("toCode").GetString() ?? "") == myNorm)
                     OnLobbyNote?.Invoke(NormalizeCode(sCode), id, kind, text);
             }

@@ -1440,9 +1440,8 @@ public partial class MainWindow : Window
 
     private void GoToAiManager_Click(object sender, RoutedEventArgs e) => NavAiTools.IsChecked = true;
 
-    public void RefreshAllUiState()
+    private void UpdateGameStatus(GameCompatibilityReport compat)
     {
-        var compat = _gh3.VerifyGamePath(_gh3.GamePath);
         if (compat.IsBetterGh3)
         {
             GameStatusText.Text = "BetterGH3 Ready";
@@ -1462,8 +1461,14 @@ public partial class MainWindow : Window
             GameStatusPill.BorderBrush = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
         }
 
-        CustomsGamePathLabel.Text = $"{_gh3.GamePath}  •  {(compat.IsBetterGh3 ? "BetterGH3 Mod Active" : compat.StatusMessage)}";
+        var prefix = AppConfig.Current.StreamerPrivacyMode ? "" : $"{_gh3.GamePath}  •  ";
+        CustomsGamePathLabel.Text = prefix + (compat.IsBetterGh3 ? "BetterGH3 Mod Active" : compat.StatusMessage);
+    }
 
+    public void RefreshAllUiState()
+    {
+        var compat = _gh3.VerifyGamePath(_gh3.GamePath);
+        UpdateGameStatus(compat);
         bool isSignedIn = AppConfig.Current.HasClaimedStageName && !string.IsNullOrWhiteSpace(AppConfig.Current.AccountSecretProtected);
         bool isLegacy = AppConfig.Current.IsLegacyUnclaimedAccount;
         bool hasSocialAccess = isSignedIn || isLegacy;
@@ -3271,6 +3276,7 @@ public partial class MainWindow : Window
         var win = new HighwayPreviewWindow(title, artist, chartPath, audioPath, projectDir, _chartDoctor, songId, _studioTools) { Owner = this };
         win.SongRecompiled += () => Dispatcher.Invoke(() => { _sparklineCache.Remove(chartPath); RefreshSongsList(); });
         win.ScoreRecorded += () => Dispatcher.Invoke(RefreshSongsList);
+        win.PreviewRunRecorded += () => { if (NavHome.IsChecked == true) RefreshTour(); };
         win.Show();
     }
 
@@ -11119,7 +11125,7 @@ public partial class MainWindow : Window
         }
     }
 
-    // ==================== 5-THEME GUITAR HERO STAGE THEME SWITCHER ====================
+    // ==================== STAGE THEME SWITCHER ====================
     private void SelectThemeBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is System.Windows.Controls.Button btn && btn.Tag is string mode)
@@ -11136,6 +11142,7 @@ public partial class MainWindow : Window
             var s when s.Equals("Light", StringComparison.OrdinalIgnoreCase) => "Light",
             var s when s.Equals("StarPower", StringComparison.OrdinalIgnoreCase) => "StarPower",
             var s when s.Equals("FireFlames", StringComparison.OrdinalIgnoreCase) => "FireFlames",
+            var s when s.Equals("Contrast", StringComparison.OrdinalIgnoreCase) => "Contrast",
             var s when s.Equals("Synthwave", StringComparison.OrdinalIgnoreCase) => "Synthwave",
             _ => "Dark"
         };
@@ -11145,6 +11152,7 @@ public partial class MainWindow : Window
             "Light" => "Views/LightTheme.xaml",
             "StarPower" => "Views/StarPowerTheme.xaml",
             "FireFlames" => "Views/FireFlamesTheme.xaml",
+            "Contrast" => "Views/ContrastTheme.xaml",
             "Synthwave" => "Views/SynthwaveTheme.xaml",
             _ => "Views/DarkTheme.xaml"
         };
@@ -11196,6 +11204,7 @@ public partial class MainWindow : Window
         StyleCard(ThemeLightCard, SelectLightThemeBtn, "Light", "Light GH3", WpfColor.FromRgb(203, 213, 225));
         StyleCard(ThemeStarPowerCard, SelectStarPowerThemeBtn, "StarPower", "Star Power", WpfColor.FromRgb(27, 52, 89));
         StyleCard(ThemeFireFlamesCard, SelectFireFlamesThemeBtn, "FireFlames", "Fire & Flames", WpfColor.FromRgb(71, 28, 34));
+        StyleCard(ThemeContrastCard, SelectContrastThemeBtn, "Contrast", "High Contrast", WpfColor.FromRgb(255, 255, 255));
         StyleCard(ThemeSynthwaveCard, SelectSynthwaveThemeBtn, "Synthwave", "Synthwave", WpfColor.FromRgb(59, 30, 109));
     }
 

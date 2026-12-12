@@ -194,6 +194,8 @@ public class AppConfigData
     public double EffectLevel { get; set; } = 100;
     public List<PlaylistRule> PlaylistRules { get; set; } = [];
     public int DeletedSongRetentionDays { get; set; }
+    public bool FretSymbols { get; set; }
+    public int SetupStep { get; set; }
     public bool StartAtHome { get; set; }
     public bool LargeControls { get; set; }
     public bool PauseQueuedDownloads { get; set; }
@@ -212,6 +214,7 @@ public class AppConfigData
     public string CustomKeyStrum { get; set; } = "Space";
     public int[] CustomPadButtonIndices { get; set; } = { -1, -1, -1, -1, -1 }; // Optional custom HID/DualSense Edge paddle indices
     public Dictionary<string, string> PinnedPeerFingerprints { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public TourHistory PreviewHistory { get; set; } = new();
     public TourStats LifetimeStats { get; set; } = new();
 
     // v1.3.2 Features
@@ -308,6 +311,9 @@ public static class AppConfig
                         Current.FriendRequests ??= new();
                         Current.Usage ??= new FeatureUsageStats();
                         Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
+                        Current.PreviewHistory ??= new();
+                        Current.PreviewHistory.Months ??= new();
+                        Current.LifetimeStats ??= new();
                         Current.QueuedSongDownloads ??= new();
                         Current.PlaylistRules ??= [];
                         bool migratedRelay = false;

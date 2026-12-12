@@ -24,7 +24,8 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 - [x] Add Home with contextual setup help, recent songs, notifications, online count, launch and creation actions. Keep My Customs as default for configured installs.
 - [x] Move import under Library, add Ctrl+B, extend Ctrl+K search beyond 40 tracks and wrap crowded controls.
 - [x] Preserve the notebook, spotlight and particle layers, Rock Meter and theme resources. Fix paperclip overlap and GPU settings label contrast.
-- [ ] Complete step-by-step setup wizard, richer notifications and live DPI and controller testing.
+- [x] Add resumable guided setup with optional game selection, snapshot verification and links to import and creation.
+- [ ] Improve notification history and test live DPI and controller navigation.
 
 ## 5. Library and saves
 - [x] Add album grid, song details, score and project filters, empty actions, queue pause/removal and backup history verification.
@@ -34,7 +35,8 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 
 ## 6. Multiplayer
 - [x] Add chat and next-song votes for trusted connected peers through the existing app relay, integrate picks into drafts, record local match history, separate background transfers from active peer selection and support stopping between tracks.
-- [ ] Test delivery and ordering with two updated clients. Add coordinated turn rotation, byte-range resume, bandwidth caps, invitations through Discord and rematches.
+- [x] Add two-minute rematch proposals for shared songs, with replies and alternating pick suggestions. Ready Up stays separate.
+- [ ] Test delivery and ordering with two updated clients. Add coordinated draft turn rotation, byte-range resume, bandwidth caps and invitations through Discord.
 
 ## 7. ONOGAMI Studio
 - [x] Add simple mode, five chart presets, .chart single-guitar note editing across existing difficulties, sustains, undo/redo and save-as-copy.
@@ -47,15 +49,17 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 
 ## 8. Community and statistics
 - [x] Add score recap, copyable stats and a daily challenge using actual installed tracks.
-- [ ] Add community ratings, seasonal challenges, expanded tournaments, advanced analytics and a graphical year-end recap.
+- [x] Track monthly Highway Preview stats, quarterly note goals and an interactive annual recap. Count a preview once when results remain visible at close.
+- [ ] Add community ratings, expanded tournaments and per-song performance trends.
 
 ## 9. Accessibility and customization
 - [x] Add larger content option, reduced-motion shortcut, independent effect volume, labeled controls and additional streamer masking.
-- [ ] Full couch navigation, controller prompts, screen reader audit, high contrast, colorblind fret patterns and theme editing.
+- [x] Add a high-contrast stage palette and optional matching symbols for the highway notes, targets and chart grid.
+- [ ] Full couch navigation, controller prompts, screen reader audit, live contrast checks and theme editing.
 
 ## 10. Release preparation
 - [x] Document local build, test commands, installer separation and new controls in README.
 - [ ] Add sanitized screenshots and video, hardware guidance, clean-install tests and upgrade/rollback verification. Keep publishing separate.
 
 ## Validation
-Run the commands in README on Windows with .NET 10. The isolated regression suite uses temporary game and career files, fake PAK operations and an optional FFmpeg tone. UI checks load five palettes, lay out ten static pages at three widths and count virtualized rows for 100 to 5,000 synthetic items. The shell test removes event handlers, replaces custom controls and skips startup. It does not validate live animations, real songs, multiplayer, production accounts, the installer or the running game.
+Run the commands in README on Windows with .NET 10. The isolated regression suite uses temporary game and career files, fake PAK operations and an optional FFmpeg tone. UI checks load six palettes, test five fret symbols, lay out ten static pages at three widths in Dark and High Contrast and count virtualized rows for 100 to 5,000 synthetic items. The shell test removes event handlers, replaces custom controls and skips startup. It does not validate live animations, real songs, multiplayer, production accounts, the installer or the running game.

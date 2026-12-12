@@ -372,17 +372,45 @@
                                 <TextBlock Text="Getting started" FontWeight="Bold" FontSize="16" Foreground="{DynamicResource AccentFlameText}"/>
                                 <TextBlock x:Name="HomeSetup" Margin="0,6,0,10" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}"/>
                                 <WrapPanel>
+                                    <Button x:Name="SetupOpen" Content="Guided setup" Style="{StaticResource BlueButton}" Click="SetupOpen_Click" Margin="0,0,12,6"/>
                                     <Button Content="Game settings" Tag="settings" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,12,6"/>
                                     <CheckBox x:Name="StartAtHome" Content="Open Home on startup" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
                                     <CheckBox x:Name="CouchMode" Content="Large controls" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
                                     <CheckBox x:Name="ReducedMotion" Content="Reduce motion" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
                                 </WrapPanel>
+                                <StackPanel x:Name="SetupPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                    <TextBlock x:Name="SetupHeading" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" AutomationProperties.LiveSetting="Polite"/>
+                                    <ProgressBar x:Name="SetupProgress" Minimum="0" Maximum="3" Height="5" Margin="0,8" AutomationProperties.Name="Current setup step"/>
+                                    <TextBlock x:Name="SetupInstructions" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                                    <TextBlock x:Name="SetupResult" TextWrapping="Wrap" Margin="0,6" AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource TextPrimary}"/>
+                                    <WrapPanel>
+                                        <Button x:Name="SetupPrevious" Content="Back" Click="SetupPrevious_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,4"/>
+                                        <Button x:Name="SetupAction" Content="Choose GH3 folder" Click="SetupAction_Click" Style="{StaticResource BlueButton}" Margin="0,0,8,4"/>
+                                        <Button x:Name="SetupCreate" Content="Create a song" Tag="create" Visibility="Collapsed" Click="HomeJump_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,4"/>
+                                        <Button x:Name="SetupNext" Content="Next" Click="SetupNext_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,4"/>
+                                    </WrapPanel>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource GhCard}" Padding="16">
                             <StackPanel>
                                 <TextBlock Text="Your tour" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
                                 <TextBlock x:Name="TourRecap" Margin="0,8,0,12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                                <TextBlock x:Name="SeasonProgress" Foreground="{DynamicResource TextPrimary}" TextWrapping="Wrap"/>
+                                <ProgressBar x:Name="SeasonBar" Height="6" Margin="0,6,0,10" AutomationProperties.Name="Quarterly note challenge"/>
+                                <Expander x:Name="TourPanel" Header="Highway Preview • Year in review" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" Expanded="TourExpanded">
+                                    <StackPanel Margin="0,8">
+                                        <WrapPanel>
+                                            <ComboBox x:Name="TourYear" Width="100" AutomationProperties.Name="Year to review" SelectionChanged="TourYear_Changed"/>
+                                            <Button Content="Copy year summary" Click="CopyTourYear_Click" Style="{StaticResource OutlineButton}" Margin="8,0"/>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="YearSummary" TextWrapping="Wrap" Margin="0,8" Foreground="{DynamicResource TextPrimary}"/>
+                                        <TextBlock Text="Notes hit per month" Foreground="{DynamicResource TextSecondary}"/>
+                                        <UniformGrid x:Name="TourBars" Columns="12" Rows="1" Margin="0,6"/>
+                                        <TextBlock x:Name="TourDetail" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock Text="Select a month for details. Counts Play mode runs with a song ID and at least 15 hits, including practice and partial runs. Tracking starts with this update." TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,6"/>
+                                    </StackPanel>
+                                </Expander>
                                 <WrapPanel>
                                     <Button Content="Copy recap" Style="{StaticResource OutlineButton}" Click="CopyRecap_Click" Margin="0,0,10,4"/>
                                     <Button Content="Hall of Fame" Style="{StaticResource OutlineButton}" Click="HallOfFameBtn_Click" Margin="0,0,10,4"/>
@@ -1534,6 +1562,12 @@
                                         <ComboBox x:Name="VoteSong" DisplayMemberPath="Title" SelectedValuePath="SongId" AutomationProperties.Name="Shared song"/>
                                     </DockPanel>
                                     <TextBlock x:Name="VoteResult" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource AccentFlameText}"/>
+                                    <WrapPanel x:Name="RematchButtons" Margin="0,8,0,4">
+                                        <Button x:Name="RematchOffer" Content="Request rematch on selected song" Tag="rematch" Click="Rematch_Click" Style="{StaticResource OutlineButton}"/>
+                                        <Button x:Name="RematchYes" Content="Accept rematch" Tag="accept-rematch" Click="Rematch_Click" Style="{StaticResource GreenButton}" Visibility="Collapsed"/>
+                                        <Button x:Name="RematchNo" Content="Decline" Tag="decline-rematch" Click="Rematch_Click" Style="{StaticResource OutlineButton}" Visibility="Collapsed" Margin="8,0,0,0"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="RematchStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource TextSecondary}"/>
                                 </StackPanel>
                             </Border>
                         </Expander>
@@ -2027,6 +2061,7 @@
 
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
+                                    <CheckBox x:Name="FretSymbolsOption" Content="Show matching shapes on notes, fret targets and the chart grid" Click="FretSymbols_Click" Margin="0,0,0,12" Foreground="{DynamicResource TextPrimary}"/>
                                     <TextBlock Text="Stage Theme Studio" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
 
                                     <UniformGrid Columns="2" Margin="0,0,0,10">
@@ -2097,6 +2132,15 @@
                                         </Border>
                                     </UniformGrid>
 
+                                    <Border x:Name="ThemeContrastCard" Background="#000000" BorderBrush="#FFFFFF" BorderThickness="2" CornerRadius="12" Padding="14" Margin="0,0,0,10">
+                                        <DockPanel>
+                                            <Button x:Name="SelectContrastThemeBtn" DockPanel.Dock="Right" Content="Switch to High Contrast" Style="{StaticResource OutlineButton}" Click="SelectThemeBtn_Click" Tag="Contrast" VerticalAlignment="Center"/>
+                                            <StackPanel Margin="0,0,10,0">
+                                                <TextBlock Text="High Contrast" Foreground="White" FontWeight="Bold" FontSize="14"/>
+                                                <TextBlock Text="Opaque black cards, bright text and distinct borders" TextWrapping="Wrap" Foreground="#FFFF70" Margin="0,4,0,0"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
                                     <!-- Encore Synthwave Theme Card -->
                                     <Border x:Name="ThemeSynthwaveCard" Background="#130A26" BorderBrush="#3B1E6D" BorderThickness="2" CornerRadius="12" Padding="14">
                                         <Grid>

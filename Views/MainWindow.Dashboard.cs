@@ -66,7 +66,9 @@ public partial class MainWindow
         var config = AppConfig.Current;
         _effectTimer.Tick += (_, _) => { _effectTimer.Stop(); AppConfig.Save(); };
         EffectLevel.Value = config.EffectLevel;
+        FretSymbolsOption.IsChecked = config.FretSymbols;
         StartAtHome.IsChecked = config.StartAtHome;
+        if (config.SetupStep is >= 1 and <= 3) ShowSetup(config.SetupStep);
         PauseDownloads.IsChecked = config.PauseQueuedDownloads;
         ReducedMotion.IsChecked = !config.EnableUiAnimations;
         CouchMode.IsChecked = config.LargeControls;
@@ -75,7 +77,8 @@ public partial class MainWindow
         SimpleCreator.IsChecked = config.SimpleCreator;
         ApplyCreatorMode();
         ApplyScale();
-        if (config.StartAtHome || (!_gh3.IsDetected && string.IsNullOrWhiteSpace(config.GamePath))) NavHome.IsChecked = true;
+        if (config.SetupStep is >= -3 and <= -1) SetupOpen.Content = "Resume setup";
+        if (config.SetupStep > 0 || config.StartAtHome || (!_gh3.IsDetected && string.IsNullOrWhiteSpace(config.GamePath))) NavHome.IsChecked = true;
     }
 
     private void ApplyScale()
@@ -132,6 +135,8 @@ public partial class MainWindow
         HomeSetup.Text = !_gh3.IsDetected ? "1. Select your GH3 folder in Game settings. Then import a song or create one from audio."
             : _allSongs.Count == 0 ? "Game detected. Import your first song or open Song Creator."
             : $"Game detected{(privacy ? "" : " • " + _gh3.GamePath)}\nChoose a song in My Customs or invite a friend through Play online.";
+        if (SetupPanel.Visibility == Visibility.Visible) UpdateSetup();
+        RefreshTour();
         var scores = config.LocalHighScores.Values;
         var daily = _allSongs.Where(s => s.InstalledInGame == true).OrderBy(s => s.SongId, StringComparer.OrdinalIgnoreCase).ToList();
         var pick = daily.Count == 0 ? null : daily[DateOnly.FromDateTime(DateTime.Today).DayNumber % daily.Count];

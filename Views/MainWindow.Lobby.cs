@@ -52,6 +52,9 @@ public partial class MainWindow
 
     private void ResetLobbyNotes()
     {
+        _rematch = new();
+        _rematchTimer?.Stop();
+        RematchButtons.IsEnabled = true;
         _noteTarget = null;
         _conversation = "";
         LobbyNotes.Visibility = Visibility.Collapsed;
@@ -80,6 +83,7 @@ public partial class MainWindow
             .OrderBy(s => s.Title).ToList();
         VoteSong.SelectedValue = selection;
         DisplayVotes();
+        ShowRematch();
     }
 
     private string? VoteTitle(string? id) => VoteSong.Items.OfType<CustomSongInfo>()
@@ -105,7 +109,17 @@ public partial class MainWindow
         _noteIds.Enqueue(id);
         while (_noteIds.Count > 128) _noteIds.Dequeue();
         if (kind == "vote") { _theirVote = text; DisplayVotes(); }
-        else AddLobbyLine(_noteTarget!.Username, text);
+        else if (kind == "message") AddLobbyLine(_noteTarget!.Username, text);
+        else if (kind == "rematch")
+        {
+            if (!_rematch.Receive(text, DateTimeOffset.UtcNow, song => VoteTitle(song) != null)) return;
+            ShowRematch();
+        }
+        else if (kind is "accept-rematch" or "decline-rematch")
+        {
+            if (!FinishRematch(false, text, kind == "accept-rematch")) return;
+        }
+        else return;
         if (!LobbyNotes.IsExpanded) LobbyNotes.Header = $"New activity • {_noteTarget!.Username}";
     }
 
