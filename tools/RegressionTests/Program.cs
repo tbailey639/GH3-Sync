@@ -6,6 +6,14 @@ static void Check(bool ok, string label)
     Console.WriteLine("PASS " + label);
 }
 
+var rule = new PlaylistRule("Live","band","stage","mix",1990,2000,true,true,"Party");
+var track = new CustomSongInfo("Song") { Artist = "The Band", Album = "Stage 1", Title = "Remix", Year = "2000", InstalledInGame = true, IsFavorite = true };
+Check(rule.Matches(track, _ => ["party"]) && !rule.Matches(track, _ => ["other"]), "playlist combines metadata, range and tags");
+track.Year = "";
+Check(!rule.Matches(track, _ => ["party"]) && (rule with { From = null, Through = null }).Matches(track, _ => ["party"]), "playlist handles unknown year");
+track.InstalledInGame = null;
+Check(!rule.Matches(track, _ => ["party"]), "installed playlist excludes unknown installs");
+
 var peer = new LibraryManifest { Songs = [new("A"), new("B"), new("C")], LobbySetlistIds = ["a", "B"] };
 CustomSongInfo[] local = [new("a"), new("B")];
 var lobby = new LobbyComparison(local, peer, false);
@@ -47,6 +55,22 @@ editor.Step(true);
 editor.Toggle("ExpertSingle", 48, 2, 0);
 Check(editor.Lines.SequenceEqual(chartLines), "redo and remove without changing other difficulties");
 
+var clip = editor.CopyBar("ExpertSingle", 0);
+editor.PasteBar("EasySingle", 768, clip);
+Check(editor.Notes("EasySingle").Last() == (864L, 3, 48L), "paste between difficulties preserves sustain");
+try { editor.PasteBar("EasySingle", 768, clip); throw new Exception("overlapping paste accepted"); }
+catch (InvalidOperationException) { Check(editor.Notes("EasySingle").Count() == 3, "paste conflict leaves track intact"); }
+editor.Step(false);
+Check(editor.Lines.SequenceEqual(chartLines), "undo whole paste");
+var timed = new ChartTimeline([..chartLines, "[SyncTrack]", "{", "  0 = TS 4", "  0 = B 120000", "}", "[Events]", "{", "  0 = E \"lyric hello\"", "}"]);
+timed.SetMarker(0, true, "150");
+timed.SetMarker(0, false, "Solo 1");
+Check(timed.ReadMarker(0, true) == "150" && timed.ReadMarker(0, false) == "Solo 1" &&
+    timed.Lines.Contains("  0 = TS 4") && timed.Lines.Contains("  0 = E \"lyric hello\""), "tempo and section keep signatures and lyrics");
+timed.Step(false);
+timed.Step(false);
+Check(timed.ReadMarker(0, true) == "120" && timed.ReadMarker(0, false) == "", "undo event insert and replacement");
+
 var game = new Gh3Service();
 TemporarySessionService Open()
 {
@@ -86,6 +110,38 @@ try
     Check(saves.GetBackups().Any(b => b.Reason == "Before-Restore"), "pre-restore snapshot");
     File.Delete(Path.Combine(second.Path, "customs.pak.xen"));
     Check(!saves.RestoreBackup(second.BackupId), "missing paired setlist stops restore");
+    var recovery = SongRecovery.Local;
+    var project = Path.Combine(GH3_Sync.Environment.Root, "project");
+    Directory.CreateDirectory(Path.Combine(project, "stems"));
+    var stem = Path.Combine(project, "stems", "guitar.wav");
+    File.WriteAllText(stem, "take 1");
+    var demoChart = Path.Combine(game.SongsPath, "demo_song.pak.xen");
+    File.WriteAllText(demoChart, "demoChart");
+    var folders = new Dictionary<string,string> { ["songs"] = game.SongsPath, ["project"] = project };
+    var removed = new RecoveredSong("demo","Demo","Artist","","","",game.GamePath,project,true,DateTime.UtcNow,new());
+    string archive = recovery.Capture(removed, folders)!;
+    var entry = recovery.List(0).Single();
+    Check(entry.Song.Hashes.Count == 2, "archive matching song and nested project");
+    File.Delete(demoChart);
+    File.WriteAllText(stem, "take 2");
+    bool finished = false;
+    try { recovery.Restore(archive, entry.Song, folders, () => finished = true); }
+    catch (IOException) { }
+    Check(!finished && !File.Exists(demoChart) && File.ReadAllText(stem) == "take 2", "preflight before overwriting newer projects");
+    File.Delete(stem);
+    recovery.Restore(archive, entry.Song, folders, () => finished = true);
+    recovery.Restore(archive, entry.Song, folders, () => finished = true);
+    Check(finished && File.ReadAllText(stem) == "take 1" && File.ReadAllText(demoChart) == "demoChart", "restore and retry");
+    using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Update))
+        zip.GetEntry("project/stems/guitar.wav")!.Delete();
+    File.Delete(demoChart);
+    bool rejected = false;
+    try { recovery.Restore(archive, entry.Song, folders, () => finished = true); }
+    catch (InvalidDataException) { rejected = true; }
+    Check(rejected && !File.Exists(demoChart), "damaged archive stops before extraction");
+    File.SetLastWriteTimeUtc(archive, DateTime.UtcNow.AddDays(-32));
+    Check(recovery.List(0).Any() && !recovery.List(30).Any() && !File.Exists(archive), "opt-in archive expiry");
+
     File.WriteAllText(game.CustomsPakPath, "original");
     var service = Open();
     var existing = Path.Combine(game.GamePath, "existing_song.pak.xen");
@@ -97,15 +153,20 @@ try
     {
         Check(Open().CurrentState.Songs.Single().SongId == "temp", "records recovery before install");
         File.WriteAllText(chart, "temp");
+        File.WriteAllText(game.CustomsPakPath, "changed");
     });
     var snapshot = service.CurrentState.PreSessionCustomsPakBackup;
-    File.WriteAllText(game.CustomsPakPath, "changed");
     service.InstallTemporarySong("fixture", new("kept"), () =>
         File.WriteAllText(Path.Combine(game.GamePath, "kept_song.pak.xen"), "chart"));
     service.KeepSongPermanently("kept");
     service.EndSessionAndCleanup();
     Check(service.CurrentState.CleanupPending && File.Exists(snapshot) && File.Exists(chart), "missing kept audio preserves recovery");
     File.WriteAllText(Path.Combine(game.GamePath, "kept.fsb.xen"), "audio");
+    var preserved = File.ReadAllBytes(snapshot);
+    File.WriteAllText(snapshot, "corrupt");
+    service.EndSessionAndCleanup();
+    Check(service.CurrentState.CleanupPending && File.ReadAllText(game.CustomsPakPath) == "changed", "changed session snapshot blocks replacement");
+    File.WriteAllBytes(snapshot, preserved);
     CustomsPakService.FailMerge = true;
     service = Open();
     service.ReconcileLibraryIntegrity();
@@ -119,10 +180,15 @@ try
     var result = service.EndSessionAndCleanup();
     Check(result is (1, 1, _) && !File.Exists(chart) && !File.Exists(snapshot) && !Open().CurrentState.Active, "retry completes");
     Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept", "restores original and kept entries");
+    service.InstallTemporarySong("fixture", new("temp"), () => File.AppendAllText(game.CustomsPakPath, "\ntemp"));
+    File.AppendAllText(game.CustomsPakPath, "\nunrelated");
+    service.InstallTemporarySong("fixture", new("another"), () => File.AppendAllText(game.CustomsPakPath, "\nanother"));
+    Open().EndSessionAndCleanup();
+    Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept\nunrelated", "preserve unrelated edits across sync and restart");
     File.WriteAllText(snapshot, "stale");
     AppConfig.Current.KeptFriendSongIds.Clear();
     Open().ReconcileLibraryIntegrity();
-    Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept", "orphan snapshot leaves newer library alone");
+    Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept\nunrelated", "orphan snapshot leaves newer library alone");
 }
 finally
 {

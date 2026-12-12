@@ -28,7 +28,7 @@ public partial class MainWindow
         var chart = new ChartTimeline(File.ReadLines(source, new System.Text.UTF8Encoding(false, true)));
         var panel = new StackPanel { Margin = new Thickness(22) };
         var editor = new Window { Owner = this, Title = "ONOGAMI • " + Path.GetFileName(source),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Width = 930, Height = 470, MinWidth = 740, MinHeight = 400,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Width = 930, Height = 580, MinWidth = 740, MinHeight = 400,
             Background = Background, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         var tools = new WrapPanel();
         panel.Children.Add(tools);
@@ -45,11 +45,44 @@ public partial class MainWindow
         hint.Margin = new Thickness(4, 12, 4, 10);
         panel.Children.Add(hint);
         long beat = 0;
+        (long Offset, int Fret, long Length)[] clipboard = [];
+        var markers = new WrapPanel();
+        panel.Children.Add(markers);
+        markers.Children.Add(LabelText("First visible beat"));
+        var inputs = new Dictionary<bool, System.Windows.Controls.TextBox>();
+        foreach (bool tempo in new[] { true, false })
+        {
+            string name = tempo ? "BPM" : "section";
+            var box = new System.Windows.Controls.TextBox { Width = tempo ? 85 : 180, Margin = new Thickness(6),
+                ToolTip = $"Exact {name} event at the first visible beat. Blank means no event here." };
+            System.Windows.Automation.AutomationProperties.SetName(box, name);
+            inputs[tempo] = box;
+            markers.Children.Add(box);
+            var apply = ActionButton("Set " + name, () =>
+            {
+                try
+                {
+                    chart.SetMarker(beat * chart.Resolution, tempo, box.Text);
+                    box.Text = chart.ReadMarker(beat * chart.Resolution, tempo);
+                    hint.Text = $"Updated {name} at beat {beat + 1}.";
+                }
+                catch (Exception ex) { hint.Text = ex.Message; }
+            });
+            markers.Children.Add(apply);
+            try { chart.ReadMarker(0, tempo); }
+            catch (InvalidDataException)
+            {
+                apply.IsEnabled = box.IsEnabled = false;
+                box.ToolTip = tempo ? "No supported SyncTrack block." : "No supported Events block.";
+            }
+        }
         var colors = new[] { "#22C55E", "#F87171", "#FACC15", "#60A5FA", "#FB923C" };
         var names = new[] { "G", "R", "Y", "B", "O" };
         void Draw()
         {
             grid.Children.Clear();
+            foreach (var (tempo, box) in inputs)
+                if (box.IsEnabled) box.Text = chart.ReadMarker(beat * chart.Resolution, tempo);
             var section = (string)track.SelectedItem;
             var notes = chart.Notes(section).ToLookup(n => (n.Tick, n.Fret));
             status.Text = $"Beats {beat + 1}–{beat + 4}   •   {notes.Count} fret positions   •   {chart.Resolution} ticks per beat";
@@ -97,6 +130,21 @@ public partial class MainWindow
         tools.Children.Add(ActionButton("Go", () => { if (int.TryParse(jump.Text, out var n) && n > 0) { beat = n - 1; Draw(); } }));
         tools.Children.Add(ActionButton("Undo", () => { chart.Step(false); Draw(); }));
         tools.Children.Add(ActionButton("Redo", () => { chart.Step(true); Draw(); }));
+        tools.Children.Add(ActionButton("Copy 4 beats", () =>
+        {
+            clipboard = chart.CopyBar((string)track.SelectedItem, beat * chart.Resolution);
+            hint.Text = $"Copied {clipboard.Length} fretted notes and their sustains. Other events stay in place.";
+        }));
+        tools.Children.Add(ActionButton("Paste notes", () =>
+        {
+            try
+            {
+                chart.PasteBar((string)track.SelectedItem, beat * chart.Resolution, clipboard);
+                Draw();
+                hint.Text = $"Pasted {clipboard.Length} notes starting at beat {beat + 1}.";
+            }
+            catch (Exception ex) { hint.Text = ex.Message; }
+        }));
         bool saved = false;
         panel.Children.Add(ActionButton("Save new copy and use in Song Creator", () =>
         {

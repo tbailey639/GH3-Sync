@@ -70,6 +70,7 @@ public partial class MainWindow
         PauseDownloads.IsChecked = config.PauseQueuedDownloads;
         ReducedMotion.IsChecked = !config.EnableUiAnimations;
         CouchMode.IsChecked = config.LargeControls;
+        RuleList.ItemsSource = config.PlaylistRules;
         AlbumGridMode.IsChecked = config.AlbumGrid;
         SimpleCreator.IsChecked = config.SimpleCreator;
         ApplyCreatorMode();
@@ -88,13 +89,21 @@ public partial class MainWindow
     {
         var config = AppConfig.Current;
         config.StartAtHome = StartAtHome.IsChecked == true;
+        var resumed = config.PauseQueuedDownloads && PauseDownloads.IsChecked != true;
         config.PauseQueuedDownloads = PauseDownloads.IsChecked == true;
         config.LargeControls = CouchMode.IsChecked == true;
         SettingsAnimationsChk.IsChecked = ReducedMotion.IsChecked != true;
         ApplyScale();
         AppConfig.Save();
         UpdateHome();
+        if (resumed)
+            foreach (var peer in config.QueuedSongDownloads.Select(q => q.FriendCode).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
+                _ = ProcessPendingQueuedDownloadsForPeerAsync(peer);
     }
+
+    private int _downloadPage;
+    private readonly HashSet<OfflineQueuedSong> _downloading = [];
+    private readonly HashSet<OfflineQueuedSong> _queueFailures = [];
 
     private void RecordNotification(string headline, string detail)
     {
@@ -134,22 +143,60 @@ public partial class MainWindow
             RecentTiles.Children.Add(AlbumTile(song, true));
         DownloadRows.Children.Clear();
         if (queue.Count == 0) DownloadRows.Children.Add(LabelText("No pending downloads. Queue songs from a friend's offline catalog."));
-        foreach (var entry in queue.Take(25))
+        const int pageSize = 25;
+        var lastPage = Math.Max(0, (queue.Count - 1) / pageSize);
+        _downloadPage = Math.Min(lastPage, _downloadPage);
+        if (lastPage > 0)
+        {
+            var pages = new WrapPanel();
+            var previous = ActionButton("Previous", () => { _downloadPage--; UpdateHome(); });
+            var next = ActionButton("Next", () => { _downloadPage++; UpdateHome(); });
+            previous.IsEnabled = _downloadPage > 0;
+            next.IsEnabled = _downloadPage < lastPage;
+            pages.Children.Add(previous);
+            pages.Children.Add(LabelText($"Page {_downloadPage + 1} of {lastPage + 1}"));
+            pages.Children.Add(next);
+            DownloadRows.Children.Add(pages);
+        }
+        foreach (var entry in queue.Skip(_downloadPage * pageSize).Take(pageSize))
         {
             var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
             var cancel = ActionButton("Remove", () =>
             {
+                _queueFailures.Remove(entry);
                 queue.Remove(entry);
                 AppConfig.Save();
                 UpdateHome();
                 if (_lastPeerManifest != null) RenderPeerLibrary();
             });
-            DockPanel.SetDock(cancel, Dock.Right);
-            row.Children.Add(cancel);
-            row.Children.Add(LabelText($"{entry.Artist} — {entry.SongTitle} • {(privacy ? "Friend" : entry.FriendUsername)}"));
+            cancel.IsEnabled = !_downloading.Contains(entry);
+            var controls = new WrapPanel();
+            DockPanel.SetDock(controls, Dock.Right);
+            foreach (var delta in new[] { -1, 1 })
+            {
+                var move = ActionButton(delta < 0 ? "Up" : "Down", () =>
+                {
+                    int position = queue.IndexOf(entry);
+                    int target = position + delta;
+                    if (position < 0 || target < 0 || target >= queue.Count) return;
+                    (queue[position], queue[target]) = (queue[target], queue[position]);
+                    _downloadPage = target / pageSize;
+                    AppConfig.Save();
+                    UpdateHome();
+                });
+                move.IsEnabled = queue.IndexOf(entry) + delta >= 0 && queue.IndexOf(entry) + delta < queue.Count;
+                controls.Children.Add(move);
+            }
+            var retry = ActionButton("Retry peer", () => _ = ProcessPendingQueuedDownloadsForPeerAsync(entry.FriendCode));
+            retry.IsEnabled = !config.PauseQueuedDownloads && !_activeQueuedSyncPeers.Contains(entry.FriendCode);
+            controls.Children.Add(retry);
+            controls.Children.Add(cancel);
+            row.Children.Add(controls);
+            var status = _downloading.Contains(entry) ? "Downloading" : _queueFailures.Contains(entry) ? "Retry needed" :
+                config.PauseQueuedDownloads ? "Paused" : "Waiting";
+            row.Children.Add(LabelText($"{status} • {entry.Artist} — {entry.SongTitle} • {(privacy ? "Friend" : entry.FriendUsername)}"));
             DownloadRows.Children.Add(row);
         }
-        if (queue.Count > 25) DownloadRows.Children.Add(LabelText($"Showing the first 25 of {queue.Count}."));
     }
 
     private TextBlock LabelText(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap,

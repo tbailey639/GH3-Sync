@@ -1303,6 +1303,61 @@ public class Gh3Service
             return "";
         }
     }
+    private Dictionary<string,string> RecoveryFolders(RecoveredSong item)
+    {
+        if (string.IsNullOrWhiteSpace(item.Id) || IsVanillaSong(item.Id) || item.Id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidDataException("Invalid custom song.");
+        if (!string.Equals(item.Game, GamePath, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Select the original GH3 folder first.");
+        var paths = new Dictionary<string,string>
+        {
+            ["stage-songs"] = Path.Combine(StagingPath, "SONGS"),
+            ["stage-music"] = Path.Combine(StagingPath, "MUSIC")
+        };
+        if (IsDetected)
+        {
+            paths["songs"] = SongsPath;
+            paths["music"] = MusicPath;
+        }
+        if (item.Project is { } project)
+        {
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project));
+            var parent = Path.GetDirectoryName(full);
+            var roots = GetCreatedSongsRootDirectories();
+            bool Same(string path) => full.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)), StringComparison.OrdinalIgnoreCase);
+            if (!Path.IsPathFullyQualified(project) || parent == null || !roots.Any(dir =>
+                parent.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)), StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(GamePath) && Same(GamePath)) || Same(AppContext.BaseDirectory)
+                || Directory.Exists(Path.Combine(full, ".git")) || File.Exists(Path.Combine(full, "GH3.exe"))
+                || full.EndsWith(@"\Custom_Songs", StringComparison.OrdinalIgnoreCase)
+                || full.EndsWith(@"\Guitar Hero Songs", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Unrecognized project folder. Keep the project or select its original library first.");
+            paths["project"] = full;
+        }
+        return paths;
+    }
+
+    public void RestoreDeletedSong(string file, RecoveredSong song, SaveManager saves, SyncLogger logger)
+    {
+        var folders = RecoveryFolders(song);
+        bool installed = song.Hashes.Keys.Any(k => k.Equals($"songs/{song.Id}_song.pak.xen", StringComparison.OrdinalIgnoreCase));
+        if (installed)
+        {
+            if (!IsDetected) throw new IOException("Select the original GH3 folder first.");
+            if (CustomsPakService.ReadSongMetadataMap(GamePath).TryGetValue(song.Id, out var current)
+                && (current.Title != song.Title || current.Artist != song.Artist))
+                throw new IOException("A different setlist entry already uses this song ID.");
+            saves.BackupCurrentSaves($"Before-Recover-{song.Id}", gamePath: GamePath);
+        }
+        SongRecovery.Local.Restore(file, song, folders, () =>
+        {
+            if (installed && !CustomsPakService.MergeSongIntoCustomsPak(GamePath, song.Id, song.Title,
+                song.Artist, song.Charter, song.Year, song.Album, logger))
+                throw new IOException("Files recovered. Setlist update failed. Keep the archive and retry.");
+            if (song.Created) AppConfig.RegisterCreatedSong(song.Id, song.Project);
+        });
+    }
+
     private static void RemoveSongFile(string file, bool recycle)
     {
         if (!recycle) File.Delete(file);
@@ -1360,55 +1415,31 @@ public class Gh3Service
 
             string id = song.SongId.Trim();
 
-            // 2. Delete all matching files in DATA/SONGS (and Staging/SONGS)
-            foreach (var songsDir in new[] { SongsPath, Path.Combine(StagingPath, "SONGS") })
-            {
-                if (!Directory.Exists(songsDir)) continue;
-                try
-                {
-                    foreach (var file in Directory.GetFiles(songsDir))
-                    {
-                        var name = Path.GetFileName(file);
-                        if (name.Equals($"{id}_song.pak.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.Equals($"{id}_song.pab.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.Equals($"{id}_song_scripts.pak.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.Equals($"{id}.pak.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.StartsWith($"{id}_song.", StringComparison.OrdinalIgnoreCase))
-                        {
-                            RemoveSongFile(file, recycle);
-                            result.DeletedItems.Add(file);
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    result.Warnings.Add($"Error cleaning {songsDir}: {ex.Message}");
-                }
-            }
+            string? projectDir = !string.IsNullOrWhiteSpace(song.ProjectDirectory)
+                ? song.ProjectDirectory : FindProjectDirectory(id);
+            var item = new RecoveredSong(id, song.Title, song.Artist, song.Charter, song.Year, song.Album,
+                GamePath, deleteProjectFolder && Directory.Exists(projectDir) ? projectDir : null,
+                song.CreatedWithOnogamiCreator || song.IsCreatedLocally, DateTime.UtcNow, new());
+            var folders = RecoveryFolders(item);
+            if (recycle && item.Project != null && !string.Equals(ParseProjectDirectory(item.Project)?.SongId, id, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The project does not match this song. Keep the project folder and try again.");
+            if (recycle && SongRecovery.Local.Capture(item, folders) == null)
+                throw new IOException("No recoverable files found. Refresh the song list.");
 
-            // 3. Delete all matching files in DATA/MUSIC (and Staging/MUSIC)
-            foreach (var musicDir in new[] { MusicPath, Path.Combine(StagingPath, "MUSIC") })
+            foreach (var (kind, folder) in folders)
             {
-                if (!Directory.Exists(musicDir)) continue;
+                if (kind == "project" || !Directory.Exists(folder)) continue;
                 try
                 {
-                    foreach (var file in Directory.GetFiles(musicDir))
+                    foreach (var file in Directory.GetFiles(folder))
                     {
-                        var name = Path.GetFileName(file);
-                        if (name.Equals($"{id}.fsb.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.Equals($"{id}.dat.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.Equals($"{id}_preview.fsb.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.Equals($"{id}_preview.dat.xen", StringComparison.OrdinalIgnoreCase))
-                        {
-                            RemoveSongFile(file, recycle);
-                            result.DeletedItems.Add(file);
-                        }
+                        if (!SongRecovery.Matches(id, Path.GetFileName(file), kind.EndsWith("music", StringComparison.Ordinal))) continue;
+                        if (recycle) SongRecovery.CheckOriginal(item, kind, folder, file);
+                        RemoveSongFile(file, recycle);
+                        result.DeletedItems.Add(file);
                     }
                 }
-                catch (Exception ex)
-                {
-                    result.Warnings.Add($"Error cleaning {musicDir}: {ex.Message}");
-                }
+                catch (Exception ex) { result.Warnings.Add($"Error cleaning {folder} — {ex.Message}"); }
             }
 
             if (result.Warnings.Count > 0 && recycle)
@@ -1418,9 +1449,6 @@ public class Gh3Service
             }
 
             // 4. Delete source ONOGAMI project directory & stems if requested
-            string? projectDir = !string.IsNullOrWhiteSpace(song.ProjectDirectory)
-                ? song.ProjectDirectory
-                : FindProjectDirectory(id);
 
             if (deleteProjectFolder && !string.IsNullOrWhiteSpace(projectDir) && Directory.Exists(projectDir))
             {
@@ -1440,6 +1468,7 @@ public class Gh3Service
                 {
                     try
                     {
+                        if (recycle) SongRecovery.CheckProject(item, normProj);
                         if (recycle)
                             Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(normProj,
                                 Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
@@ -1462,10 +1491,12 @@ public class Gh3Service
             // 5. Strip song cleanly from DATA\customs.pak.xen so no ghost entry remains in-game
             try
             {
-                if (CustomsPakService.RemoveSongFromCustomsPak(GamePath, id, logger))
+                if (IsDetected && CustomsPakService.RemoveSongFromCustomsPak(GamePath, id, logger))
                 {
                     result.DeletedItems.Add($"DATA\\customs.pak.xen entry ({id})");
                 }
+                else if (recycle && item.Hashes.Keys.Any(k => k.StartsWith("songs/")) && File.Exists(CustomsPakPath))
+                    result.Warnings.Add("The setlist could not be updated. Restore the song from Career Saves before retrying.");
             }
             catch (Exception ex)
             {

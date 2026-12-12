@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../PlaylistRule.cs" />
+    <Compile Include="../../SongRecovery.cs" />
     <Compile Include="../../ChartTimeline.cs" />
     <Compile Include="../../SaveManager.cs" />
     <Compile Include="../../Loudness.cs" />

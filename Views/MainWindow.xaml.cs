@@ -2639,7 +2639,7 @@ public partial class MainWindow : Window
         RenderSongs(animate: false);
     }
 
-    private void BatchDeleteBtn_Click(object sender, RoutedEventArgs e)
+    private async void BatchDeleteBtn_Click(object sender, RoutedEventArgs e)
     {
         var toDelete = _allSongs.Where(s => _selectedExportIds.Contains(s.SongId)).ToList();
         if (toDelete.Count == 0)
@@ -2649,7 +2649,7 @@ public partial class MainWindow : Window
         }
 
         var confirm = WpfMessageBox.Show(
-            $"Are you sure you want to permanently delete {toDelete.Count} selected song(s) from Guitar Hero III?\n\nThis removes soundbanks and project directories. Windows Recycle Bin is requested where supported. Some drives delete permanently.",
+            $"Are you sure you want to remove {toDelete.Count} selected song(s) from Guitar Hero III?\n\nThis removes soundbanks and project directories. A local copy is kept under Career Saves → Deleted songs. Windows Recycle Bin is also requested where supported.",
             "Confirm Bulk Delete",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
@@ -2662,7 +2662,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                var removal = _gh3.DeleteCustomSong(song, deleteProjectFolder: true, _saves, _logger, recycle: true);
+                var removal = await ArchiveAndRemoveAsync(song, true);
                 if (!removal.Success || removal.Warnings.Count > 0)
                 {
                     _logger?.LogWarn($"Incomplete deletion of {song.SongId}: {removal.Message} {string.Join(", ", removal.Warnings)}");
@@ -3932,13 +3932,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ConfirmAndDeleteSong(CustomSongInfo song)
+    private async void ConfirmAndDeleteSong(CustomSongInfo song)
     {
         var dlg = new Window
         {
             Title = "Delete Custom Song",
             Width = 490,
-            Height = 285,
+            SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = this,
             ResizeMode = ResizeMode.NoResize,
@@ -3957,7 +3957,7 @@ public partial class MainWindow : Window
         });
         stack.Children.Add(new TextBlock
         {
-            Text = $"Remove compiled files for '{song.SongId}' and back up career saves first. Windows Recycle Bin is requested where supported. Some drives delete permanently.",
+            Text = $"Remove compiled files for '{song.SongId}' and back up career saves first. A local copy is kept under Career Saves → Deleted songs. Windows Recycle Bin is also requested where supported.",
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(WpfColor.FromRgb(203, 213, 225)),
             FontSize = 12.5,
@@ -3976,7 +3976,7 @@ public partial class MainWindow : Window
 
         var btnPanel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
         var cancelBtn = new System.Windows.Controls.Button { Content = "Cancel", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(0, 0, 8, 0) };
-        var confirmBtn = new System.Windows.Controls.Button { Content = "Delete All Files", Style = (Style)FindResource("DangerButton") };
+        var confirmBtn = new System.Windows.Controls.Button { Content = "Remove song", Style = (Style)FindResource("DangerButton") };
         cancelBtn.Click += (_, _) => { dlg.DialogResult = false; dlg.Close(); };
         confirmBtn.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
         btnPanel.Children.Add(cancelBtn);
@@ -3987,8 +3987,14 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog() == true)
         {
             StopAudioPreview();
-            var res = _gh3.DeleteCustomSong(song, deleteProjChk.IsChecked == true, _saves, _logger, recycle: true);
-            if (res.Success)
+            var res = await ArchiveAndRemoveAsync(song, deleteProjChk.IsChecked == true);
+            if (res.Warnings.Count > 0)
+            {
+                WpfMessageBox.Show(string.Join("\n", res.Warnings), "Incomplete removal", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RefreshSongsList();
+                RefreshSaveBackups();
+            }
+            else if (res.Success)
             {
                 _selectedExportIds.Remove(song.SongId);
                 WpfMessageBox.Show(res.Message, "Song Deleted", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -8691,31 +8697,51 @@ public partial class MainWindow : Window
             .Where(q => q.FriendCode.Equals(normCode, StringComparison.OrdinalIgnoreCase))
             .ToList();
         if (queued.Count == 0 || !_activeQueuedSyncPeers.Add(normCode)) return;
+        var pending = queued.ToHashSet();
 
         try
         {
             var fr = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(normCode, StringComparison.OrdinalIgnoreCase));
             if (fr == null || !fr.IsTrusted) return;
             var (bestTarget, _, _) = await _friends.RaceBestEndpointAsync(normCode, fr.LastAddress, fr.Endpoints);
-            if (string.IsNullOrWhiteSpace(bestTarget)) return;
+            if (string.IsNullOrWhiteSpace(bestTarget))
+            {
+                _queueFailures.UnionWith(pending.Where(AppConfig.Current.QueuedSongDownloads.Contains));
+                return;
+            }
 
             var queuedSecret = string.IsNullOrWhiteSpace(fr.TrustToken) ? FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, normCode) : fr.TrustToken;
 
             int downloaded = 0;
-            foreach (var item in queued)
+            while (!AppConfig.Current.PauseQueuedDownloads &&
+                AppConfig.Current.QueuedSongDownloads.FirstOrDefault(pending.Contains) is { } item)
             {
-                if (AppConfig.Current.PauseQueuedDownloads) break;
-                if (!AppConfig.Current.QueuedSongDownloads.Contains(item)) continue;
-                var (ok, _) = await DownloadAndInstallPeerSongAsync(new CustomSongInfo { SongId = item.SongId, Title = item.SongTitle, Artist = item.Artist }, true, bestTarget, queuedSecret);
+                pending.Remove(item);
+                _downloading.Add(item);
+                _queueFailures.Remove(item);
+                bool ok;
+                try
+                {
+                    if (NavHome.IsChecked == true) UpdateHome();
+                    (ok, _) = await DownloadAndInstallPeerSongAsync(new CustomSongInfo { SongId = item.SongId, Title = item.SongTitle, Artist = item.Artist }, true, bestTarget, queuedSecret);
+                }
+                catch (Exception ex)
+                {
+                    _queueFailures.Add(item);
+                    _logger.LogWarn($"Queue interrupted — {ex.Message}");
+                    break;
+                }
+                finally { _downloading.Remove(item); }
+                if (!ok) _queueFailures.Add(item);
                 if (ok)
                 {
                     downloaded++;
                     AppConfig.Current.QueuedSongDownloads.RemoveAll(q => q.FriendCode.Equals(normCode, StringComparison.OrdinalIgnoreCase) && q.SongId.Equals(item.SongId, StringComparison.OrdinalIgnoreCase));
+                    AppConfig.Save();
                 }
             }
             if (downloaded > 0)
             {
-                AppConfig.Save();
                 Dispatcher.Invoke(() =>
                 {
                     RefreshSongsList();
@@ -8724,9 +8750,15 @@ public partial class MainWindow : Window
                 });
             }
         }
+        catch (Exception ex)
+        {
+            _queueFailures.UnionWith(pending.Where(AppConfig.Current.QueuedSongDownloads.Contains));
+            _logger.LogWarn($"Queue unavailable — {ex.Message}");
+        }
         finally
         {
             _activeQueuedSyncPeers.Remove(normCode);
+            if (NavHome.IsChecked == true) UpdateHome();
         }
     }
 

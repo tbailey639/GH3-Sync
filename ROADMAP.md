@@ -8,6 +8,7 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 - [x] Preserve failed session cleanup for retry. Preserve the backup, check kept files and avoid deleting pre-existing songs on re-sync.
 - [x] Hash new paired snapshots. Check them before restore and preserve the current state in a separate snapshot.
 - [x] Measure integrated loudness and true peak, skip unknown readings, use the chosen target, verify processed masters and report failed compilations.
+- [x] Detect setlist changes between lobby installs and across restart. Use selective cleanup when changed and verify new pre-session backups before replacement.
 - [ ] Test real PAK order and restoration with disposable game copies, including unrelated edits during a temporary session, staging and interrupted restore. Verify final in-game multistem audio separately.
 
 ## 2. Performance and testing
@@ -28,7 +29,8 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 ## 5. Library and saves
 - [x] Add album grid, song details, score and project filters, empty actions, queue pause/removal and backup history verification.
 - [x] Request Windows Recycle Bin for manual deletion. Availability depends on drive and OS settings.
-- [ ] Add in-app deleted-song restoration with configurable retention, custom playlist rules and full queue controls.
+- [x] Add local deleted-song recovery, opt-in retention, named dynamic playlists and paged downloads with pause, resume, reorder, status and peer retry.
+- [ ] Validate Windows recycling and recovery against disposable real projects. Test queue reordering and retries between two live clients, then add in-flight cancellation.
 
 ## 6. Multiplayer
 - [x] Add chat and next-song votes for trusted connected peers through the existing app relay, integrate picks into drafts, record local match history, separate background transfers from active peer selection and support stopping between tracks.
@@ -37,7 +39,8 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 ## 7. ONOGAMI Studio
 - [x] Add simple mode, five chart presets, .chart single-guitar note editing across existing difficulties, sustains, undo/redo and save-as-copy.
 - [x] Persist the local batch queue, retain failed jobs and link Chart Doctor from song details.
-- [ ] Add waveform timeline, BPM and section edits, loop playback, copy/paste, selective regeneration, project version history and full form autosave.
+- [x] Copy and paste four beats of fretted notes across difficulties with grouped undo. Set tempo and named sections in existing chart blocks.
+- [ ] Add waveform timeline, loop playback, selective regeneration, project version history and full form autosave.
 
 ## 8. Community and statistics
 - [x] Add score recap, copyable stats and a daily challenge using actual installed tracks.

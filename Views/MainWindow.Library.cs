@@ -33,6 +33,7 @@ public partial class MainWindow
 
     private void ClearLibrary_Click(object sender, RoutedEventArgs e)
     {
+        RuleList.SelectedIndex = -1;
         SongSearchBox.Clear();
         TagFilterCombo.SelectedIndex = SmartPlaylist.SelectedIndex = 0;
         FilterSongs_Click(FilterAllBtn, e);
@@ -45,6 +46,8 @@ public partial class MainWindow
             ? _lastPeerManifest?.Songs.Where(s => s.InstalledInGame != false).Select(s => s.SongId).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : null;
         var playlist = SmartPlaylist.SelectedIndex;
+        if (RuleList.SelectedItem is PlaylistRule rule)
+            filtered = filtered.Where(song => rule.Matches(song, AppConfig.GetSongTags));
         _visibleSongs = filtered.Where(song => playlist switch
         {
             1 => !scores.ContainsKey(song.SongId),

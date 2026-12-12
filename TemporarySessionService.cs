@@ -26,6 +26,8 @@ public class TempSessionState
     public DateTime StartedAtUtc { get; set; } = DateTime.UtcNow;
     public string PeerAddress { get; set; } = "";
     public string PreSessionCustomsPakBackup { get; set; } = "";
+    public string? OriginalIndexHash { get; set; }
+    public string? ExpectedIndexHash { get; set; }
     public bool CleanupPending { get; set; }
     public string GamePath { get; set; } = "";
     public bool AutoCleanOnGameExit { get; set; } = true;
@@ -140,6 +142,8 @@ public class TemporarySessionService
                 PeerAddress = peerAddress,
                 GamePath = _gh3.GamePath,
                 PreSessionCustomsPakBackup = backupPak,
+                OriginalIndexHash = IndexHash(backupPak),
+                ExpectedIndexHash = IndexHash(backupPak),
                 AutoCleanOnGameExit = autoCleanOnGameExit,
                 Songs = new List<TempSessionSong>()
             };
@@ -147,6 +151,13 @@ public class TemporarySessionService
             CurrentState = session;
             _logger.LogInfo($"[TEMP SESSION] Started Temporary Lobby Session for peer {peerAddress} (pre-session customs.pak.xen backed up).");
         }
+    }
+
+    private static string? IndexHash(string path)
+    {
+        if (!File.Exists(path)) return null;
+        using var file = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file));
     }
 
     private bool OriginalGameDetected() => _gh3.IsDetected &&
@@ -174,7 +185,15 @@ public class TemporarySessionService
                 BeginSessionIfNeeded(peer);
                 RegisterTempSong(song);
             }
+            // Once the user or another tool changes the index, use selective cleanup for the rest of the session.
+            var expected = CurrentState.ExpectedIndexHash;
+            bool known = CurrentState.Active && expected != null && expected == IndexHash(_gh3.CustomsPakPath);
             install();
+            if (CurrentState.Active)
+            {
+                CurrentState.ExpectedIndexHash = known ? IndexHash(_gh3.CustomsPakPath) : null;
+                WriteState(CurrentState);
+            }
         }
     }
 
@@ -309,12 +328,18 @@ public class TemporarySessionService
                 !File.Exists(Path.Combine(_gh3.MusicPath, song.SongId + ".fsb.xen")))
                 throw new IOException($"Missing chart or audio for kept song {song.SongId}.");
 
-        // Restore the index before removing files. Any error leaves the snapshot available for retry.
-        if (!string.IsNullOrWhiteSpace(backup))
+        // Replace the whole index only if its last writer was this session.
+        var currentHash = IndexHash(_gh3.CustomsPakPath);
+        if (!string.IsNullOrWhiteSpace(backup) &&
+            (currentHash == null || currentHash == CurrentState.ExpectedIndexHash))
         {
             if (new FileInfo(backup).Length == 0) throw new IOException("The session backup is empty.");
             var staging = _gh3.CustomsPakPath + ".restore";
             File.Copy(backup, staging, overwrite: true);
+            if (CurrentState.OriginalIndexHash != null && IndexHash(staging) != CurrentState.OriginalIndexHash)
+                throw new IOException("The pre-session setlist backup changed. Restore its original copy before retrying.");
+            if (currentHash != IndexHash(_gh3.CustomsPakPath))
+                throw new IOException("The game setlist changed during cleanup.");
             File.Move(staging, _gh3.CustomsPakPath, overwrite: true);
         }
         else

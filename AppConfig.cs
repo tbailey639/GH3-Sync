@@ -192,6 +192,8 @@ public class AppConfigData
     public bool StreamerPrivacyMode { get; set; } = false;
     public List<string> MatchHistory { get; set; } = new();
     public double EffectLevel { get; set; } = 100;
+    public List<PlaylistRule> PlaylistRules { get; set; } = [];
+    public int DeletedSongRetentionDays { get; set; }
     public bool StartAtHome { get; set; }
     public bool LargeControls { get; set; }
     public bool PauseQueuedDownloads { get; set; }
@@ -306,6 +308,7 @@ public static class AppConfig
                         Current.Usage ??= new FeatureUsageStats();
                         Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
                         Current.QueuedSongDownloads ??= new();
+                        Current.PlaylistRules ??= [];
                         bool migratedRelay = false;
                         if (string.IsNullOrWhiteSpace(Current.WorkerRelayUrl))
                         {
