@@ -34,11 +34,11 @@ A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets play
 
 ## Changes from v1.0.0 to v1.1.0
 
-- **Compiler Packaging Fix**: Restored `QBDebug/keys.txt`, `List Files/*`, and `MIDI/Sections.txt` into the release compiler bundle so songs compile and install into Guitar Hero III without missing-file errors.
-- **Uncompiled Song Status & Direct Compile**: Added a `Not Compiled` badge on uncompiled songs in **My Customs** and a **Compile & Install into GH3** right-click menu option for songs that have not been compiled yet.
-- **Tour Stats & Trophies UI**: Updated the **Tour Stats & Trophies** window to match the **Rock Hall of Fame** Achievements layout (progress bar, 3-column cards, and bottom Close button).
-- **Borderless Dialogs**: Removed the Windows title bar (`—`, `□`, `×`) from **Rock Hall of Fame** and **Tour Stats & Trophies**.
-- **Experimental Option Labels & Warnings**: Labeled **Auto-Generate Chart from Audio** and the five Song Creator enhancement checkboxes (**Stadium Sing-Along & Crowd Chants**, **Boss Battle Duel**, **Cryptographic Charter Signature**, **Trade-Off Solo Duels**, and **Lyric & Section Markers**) as `(Experimental)` and added a warning prompt when enabled.
+- **Home, Tour & Practice Tracking**: Added the **Home** page with **On rotation** (Favorites, Recently updated, Recently played), **Today's practice** goals, **Year in review** monthly Highway Preview stats, **Performance history** (last 500 runs), **Guided setup**, **Getting started**, **Recent notifications** (Home bell), **Setlist Draft** (best-of-3), and **Tournaments** (2–16 player local brackets).
+- **Controller Navigation & Accessibility**: Added optional gamepad/guitar navigation (`Ctrl+B` sidebar, `Ctrl+K` command palette, on-screen controller keyboard), **Theme accents** (`#RRGGBB` with contrast checks), **High Contrast** mode, and matching lane shapes.
+- **My Customs & Career Saves**: Added **Custom playlists** (rule-based filters), **Deleted songs** recovery archives (`%LOCALAPPDATA%\GH3-Sync\DeletedSongs`), **Downloads** queue controls (per-friend ordering, pause/resume/retry, optional local hold), and hash-verified **Career Saves**.
+- **Song Creator & Audio Tools**: Added inline `.chart` editing (4-beat copy/paste, BPM & section events, **Rebuild from Expert**), **Timeline audio** (4-beat loop, timing anchors), **Draft history** (15s autosave + **Save with files** ZIPs), **Soundcheck** loudness meter, and `(Experimental)` labels + warning prompts on **Auto-Generate Chart from Audio** and the 5 enhancement checkboxes.
+- **Compiler & UI Fixes**: Restored `QBDebug/keys.txt`, `List Files/*`, and `MIDI/Sections.txt` in the release compiler bundle; added the `Not Compiled` badge and **Compile & Install into GH3** menu option for uncompiled songs; matched **Tour Stats & Trophies** to the **Rock Hall of Fame** UI; and removed the Windows title bar from both dialogs.
 
 ---
 
