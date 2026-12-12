@@ -43,6 +43,8 @@ internal static class Program
         var lobby = (Expander)shell.FindName("LobbyNotes");
         lobby.Visibility = Visibility.Visible;
         lobby.IsExpanded = true;
+        ((Border)shell.FindName("PadStrip")).Visibility = Visibility.Visible;
+        ((TextBlock)shell.FindName("PadHints")).Text = "↑↓ Browse   •   Cross Preview   •   Circle Exit songs   •   Square Lobby   •   Triangle Favorite   •   L1/R1 pages";
         ((StackPanel)shell.FindName("SetupPanel")).Visibility = Visibility.Visible;
         ((TextBlock)shell.FindName("SetupInstructions")).Text = "Choose the folder containing GH3.exe. You can skip this step to work on charts without a game installation.";
         foreach (var page in pages)
@@ -73,7 +75,11 @@ internal static class Program
             var colors = new ResourceDictionary { Source = new Uri($"/UiChecks;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
             foreach (var key in new[] { "TextPrimary", "TextSecondary", "AccentFlameText", "BgCard", "CardSuccessTitle", "CardWarnTitle" })
                 if (!colors.Contains(key)) throw new Exception($"{theme} lacks {key}");
-            Console.WriteLine($"PASS {theme} palette");
+            if (!ThemeAccent.TryParse(theme == "Light" ? "#000000" : "#FFFFFF", out var accent) ||
+                ThemeAccent.Contrast(colors, accent) < 4.5 || ThemeAccent.TryParse("#FFFxyz", out _) ||
+                ThemeAccent.Contrast(colors, ((System.Windows.Media.SolidColorBrush)colors["BgStage"]).Color) > 1.01)
+                throw new Exception($"Contrast check failed for {theme}");
+            Console.WriteLine($"PASS {theme} palette and accent contrast");
         }
         var highway = new Canvas();
         for (int i = 0; i < 5; i++) FretSymbols.Draw(highway, i, i * 24, 10, 16);
@@ -88,7 +94,7 @@ internal static class Program
         foreach (var count in new[] { 100, 500, 1000, 5000 })
         {
             int built = 0;
-            var list = new SongList { MaxHeight = 550, BuildRow = item =>
+            var list = new SongList { MaxHeight = 550, DescribeRow = item => $"Track {item}", BuildRow = item =>
             {
                 built++;
                 return new TextBlock { Height = 60, Text = item.ToString() };
@@ -106,6 +112,17 @@ internal static class Program
             if (built == 0 || built >= count || list.ItemContainerGenerator.ContainerFromIndex(0) is not ListBoxItem { Content: TextBlock { Text: "1" } })
                 throw new Exception($"Unexpected initial viewport {built}/{count}");
             Console.WriteLine($"PASS {count} rows, {built} visual rows, first layout {watch.ElapsedMilliseconds} ms");
+            foreach (int index in new[] { count - 1, count / 2, 0 })
+            {
+                list.ScrollIntoView(list.Items[index]);
+                list.UpdateLayout();
+                if (list.ItemContainerGenerator.ContainerFromIndex(index) is not ListBoxItem row ||
+                    System.Windows.Automation.AutomationProperties.GetName(row) != $"Track {index + 1}" ||
+                    row.Content is not TextBlock text || text.Text != (index + 1).ToString())
+                    throw new Exception($"Wrong row or accessibility label after scrolling to {index + 1}");
+            }
+            if (built >= count) throw new Exception($"Scroll materialized the entire list at {count} items");
+            Console.WriteLine($"PASS recycled labels and rows after three jumps at {count} items");
         }
     }
 }

@@ -156,6 +156,7 @@ public partial class MainWindow : Window
     private readonly MediaPlayer _player = new();
     private readonly DispatcherTimer _playerTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private bool _isPlayerPlaying = false;
+    private int _previewRequest;
     private CustomSongInfo? _previewingSong;
     private bool _previewingGuitarStem = false;
 
@@ -1093,7 +1094,9 @@ public partial class MainWindow : Window
             return;
         }
         if (e.Key == System.Windows.Input.Key.Space && AudioPlayerBar.Visibility == Visibility.Visible &&
-            System.Windows.Input.Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+            System.Windows.Input.Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase
+                or PasswordBox or System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.Selector
+                or System.Windows.Controls.ListBoxItem or System.Windows.Controls.MenuItem))
         {
             PlayerPlayPauseBtn_Click(sender, new RoutedEventArgs());
             e.Handled = true;
@@ -1552,6 +1555,7 @@ public partial class MainWindow : Window
 
         try
         {
+            int request = ++_previewRequest;
             _previewingSong = song;
             _previewingGuitarStem = isGuitarStem;
             _vizIdleRendered = false;
@@ -1563,7 +1567,7 @@ public partial class MainWindow : Window
                 var ffmpeg = HoneycombCompilerService.EnsureFfmpeg(HoneycombCompilerService.FindHoneycombDirectory());
                 if (!string.IsNullOrEmpty(ffmpeg) && File.Exists(ffmpeg))
                 {
-                    var tmpWav = Path.Combine(Path.GetTempPath(), $"gh3_preview_{Path.GetFileNameWithoutExtension(filePath)}.wav");
+                    var tmpWav = PreviewCache.PathFor(new FileInfo(filePath));
                     if (!File.Exists(tmpWav))
                     {
                         await Task.Run(async () =>
@@ -1585,17 +1589,29 @@ public partial class MainWindow : Window
                                 psi.ArgumentList.Add("44100");
                                 psi.ArgumentList.Add("-ac");
                                 psi.ArgumentList.Add("2");
-                                psi.ArgumentList.Add(tmpWav);
+                                string pending = tmpWav + "." + Guid.NewGuid().ToString("N") + ".wav";
+                                psi.ArgumentList.Add(pending);
                                 using var p = Process.Start(psi);
                                 if (p != null)
                                 {
                                     using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                                    await p.WaitForExitAsync(cts.Token);
+                                    try
+                                    {
+                                        await p.WaitForExitAsync(cts.Token);
+                                        if (p.ExitCode == 0 && !File.Exists(tmpWav)) File.Move(pending, tmpWav);
+                                    }
+                                    catch (OperationCanceledException)
+                                    {
+                                        if (!p.HasExited) p.Kill();
+                                        await p.WaitForExitAsync();
+                                    }
+                                    finally { if (File.Exists(pending)) File.Delete(pending); }
                                 }
                             }
                             catch { }
                         });
                     }
+                    if (request != _previewRequest) return;
                     if (File.Exists(tmpWav)) playablePath = tmpWav;
                 }
             }
@@ -1639,6 +1655,7 @@ public partial class MainWindow : Window
     private void PlayAudioPreviewUrl(string audioUrl, string title, string artist)
     {
         if (string.IsNullOrWhiteSpace(audioUrl)) return;
+        _previewRequest++;
         try
         {
             _previewingSong = null;
@@ -1670,6 +1687,7 @@ public partial class MainWindow : Window
 
     private void StopAudioPreview()
     {
+        _previewRequest++;
         _playerTimer.Stop();
         _player.Stop();
         _player.Close();
@@ -1707,6 +1725,7 @@ public partial class MainWindow : Window
 
     private void PlayerStopBtn_Click(object sender, RoutedEventArgs e)
     {
+        _previewRequest++;
         _player.Stop();
         _isPlayerPlaying = false;
         PlayerPlayPauseBtn.Content = "▶";
@@ -2185,6 +2204,7 @@ public partial class MainWindow : Window
             Margin = new Thickness(0, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
+        System.Windows.Automation.AutomationProperties.SetName(selChk, $"Select {song.Title} by {song.Artist} for batch actions");
         selChk.Checked += (_, _) => { _selectedExportIds.Add(song.SongId); UpdateBatchSelectionBarUi(); };
         selChk.Unchecked += (_, _) => { _selectedExportIds.Remove(song.SongId); UpdateBatchSelectionBarUi(); };
 
@@ -2200,6 +2220,8 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "Toggle Favorite"
         };
+        System.Windows.Automation.AutomationProperties.SetName(favBtn,
+            song.IsFavorite ? $"Remove {song.Title} from favorites" : $"Add {song.Title} to favorites");
         favBtn.Click += (_, _) =>
         {
             AppConfig.ToggleFavorite(song.SongId);
@@ -2371,6 +2393,8 @@ public partial class MainWindow : Window
             Margin = new Thickness(0, 0, 4, 0),
             ToolTip = "Toggle Lobby Auto-Sync Setlist"
         };
+        System.Windows.Automation.AutomationProperties.SetName(lobbyBtn,
+            song.IsInLobbySetlist ? $"Remove {song.Title} from lobby" : $"Add {song.Title} to lobby");
         lobbyBtn.Click += (_, _) =>
         {
             var (nowInLobby, msg) = AppConfig.ToggleLobbySetlist(song.SongId);
@@ -2390,6 +2414,7 @@ public partial class MainWindow : Window
             Margin = new Thickness(0, 0, 4, 0),
             ToolTip = "Edit Song"
         };
+        System.Windows.Automation.AutomationProperties.SetName(editBtn, $"Edit {song.Title} by {song.Artist}");
         editBtn.Click += (_, _) => OpenEditSongDialog(song);
         btnRow.Children.Add(editBtn);
 
@@ -2402,6 +2427,7 @@ public partial class MainWindow : Window
             Padding = new Thickness(6, 2, 6, 2),
             ToolTip = "More Actions"
         };
+        System.Windows.Automation.AutomationProperties.SetName(moreBtn, $"More actions for {song.Title} by {song.Artist}");
         moreBtn.Click += (_, _) =>
         {
             var menu = CreateSongContextMenuShell();
@@ -11161,6 +11187,7 @@ public partial class MainWindow : Window
         {
             var themeUri = new Uri(xamlFile, UriKind.Relative);
             var newThemeDict = new ResourceDictionary { Source = themeUri };
+            LoadThemeAccent(newThemeDict, normalized);
             if (Resources.MergedDictionaries.Count > 0)
                 Resources.MergedDictionaries[0] = newThemeDict;
             else
@@ -11174,6 +11201,7 @@ public partial class MainWindow : Window
             AppConfig.Save();
         }
 
+        SyncAccentEditor();
         ApplyWindowChromeTheme();
         UpdateThemeCardSelection();
 

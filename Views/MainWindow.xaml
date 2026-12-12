@@ -354,6 +354,16 @@
             <!-- CONTENT PAGES -->
             <Grid Grid.Column="1" Panel.ZIndex="1" ClipToBounds="True">
 
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Border Grid.Row="1" x:Name="PadStrip" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource AccentFlameText}" BorderThickness="0,1,0,0" Padding="16,8" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock x:Name="PadSelection" TextTrimming="CharacterEllipsis" FontWeight="Bold" FontSize="15" Foreground="{DynamicResource TextPrimary}" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock x:Name="PadHints" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
                 <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" Padding="24,20">
                     <Grid>
                     <StackPanel x:Name="PageHome" Visibility="Collapsed">
@@ -376,6 +386,7 @@
                                     <Button Content="Game settings" Tag="settings" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,12,6"/>
                                     <CheckBox x:Name="StartAtHome" Content="Open Home on startup" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
                                     <CheckBox x:Name="CouchMode" Content="Large controls" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                    <CheckBox x:Name="ControllerMenusOption" Content="Controller navigation" Click="ControllerMenus_Click" VerticalAlignment="Center" Margin="0,0,12,6" ToolTip="Use the D-pad, shoulder buttons or guitar strum in the main window."/>
                                     <CheckBox x:Name="ReducedMotion" Content="Reduce motion" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
                                 </WrapPanel>
                                 <StackPanel x:Name="SetupPanel" Visibility="Collapsed" Margin="0,12,0,0">
@@ -434,7 +445,15 @@
                         <Border Style="{StaticResource GhCard}" Padding="16">
                             <StackPanel>
                                 <TextBlock Text="Recent notifications" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <TextBlock x:Name="HomeNotifications" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                                <WrapPanel x:Name="NoticeTools" Margin="0,8,0,0">
+                                    <TextBlock Text="Search" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="NoticeSearch" Width="170" Margin="6,0,10,0" AutomationProperties.Name="Search this session’s notifications" TextChanged="NoticeFilter_Changed"/>
+                                    <CheckBox x:Name="NoticeUnread" Content="Unread only" Click="NoticeFilter_Changed" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <Button Content="Mark all read" Click="NoticeRead_Click" Style="{StaticResource OutlineButton}" Margin="0,0,6,0"/>
+                                    <Button Content="Clear history" Click="NoticeClear_Click" Style="{StaticResource OutlineButton}"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="HomeNotifications" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" AutomationProperties.LiveSetting="Polite"/>
+                                <StackPanel x:Name="NoticeRows"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -2063,6 +2082,18 @@
                                 <StackPanel>
                                     <CheckBox x:Name="FretSymbolsOption" Content="Show matching shapes on notes, fret targets and the chart grid" Click="FretSymbols_Click" Margin="0,0,0,12" Foreground="{DynamicResource TextPrimary}"/>
                                     <TextBlock Text="Stage Theme Studio" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
+                                    <Expander Header="Customize this theme’s accent" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14">
+                                        <StackPanel Margin="8,8,0,0">
+                                            <WrapPanel>
+                                                <Border x:Name="AccentSample" Height="32" Width="42" BorderThickness="1" BorderBrush="{DynamicResource TextPrimary}" CornerRadius="5"/>
+                                                <TextBox x:Name="AccentHex" AutomationProperties.Name="Accent color in hexadecimal" Width="110" MaxLength="7" TextChanged="AccentHex_Changed" Margin="8,0"/>
+                                                <Button Content="Pick color" Click="PickAccent_Click" Style="{StaticResource OutlineButton}"/>
+                                                <Button x:Name="ApplyAccent" Content="Apply accent" Click="ApplyAccent_Click" Style="{StaticResource BlueButton}" Margin="8,0"/>
+                                                <Button Content="Reset accent" Click="ResetAccent_Click" Style="{StaticResource OutlineButton}"/>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="AccentStatus" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                        </StackPanel>
+                                    </Expander>
 
                                     <UniformGrid Columns="2" Margin="0,0,0,10">
                                         <!-- Dark GH3 Theme Card -->

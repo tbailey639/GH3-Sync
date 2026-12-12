@@ -9,6 +9,7 @@
   <ItemGroup>
     <None Include="../../Views/MainWindow.xaml" Link="Shell.xaml" CopyToOutputDirectory="PreserveNewest"/>
     <Page Include="../../Views/*Theme.xaml" Link="Themes/%(Filename)%(Extension)" />
+    <Compile Include="../../Views/ThemeAccent.cs" />
     <Compile Include="../../Views/FretSymbols.cs" />
     <Compile Include="../../Views/SongList.cs" />
   </ItemGroup>

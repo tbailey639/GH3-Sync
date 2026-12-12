@@ -8,6 +8,10 @@
   <ItemGroup>
     <Compile Include="../../PlaylistRule.cs" />
     <Compile Include="../../SongRecovery.cs" />
+    <Compile Include="../../PreviewCache.cs" />
+    <Compile Include="../../NotificationHistory.cs" />
+    <Compile Include="../../MenuInput.cs" />
+    <Compile Include="../../UnifiedControllerService.cs" />
     <Compile Include="../../Rematch.cs" />
     <Compile Include="../../TourHistory.cs" />
     <Compile Include="../../StudioDraft.cs" />

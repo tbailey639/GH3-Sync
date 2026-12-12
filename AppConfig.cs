@@ -146,7 +146,8 @@ public class AppConfigData
     public string CustomPublicAddress { get; set; } = ""; // DDNS or manually configured Public IP/Port
     public bool AutoPortMap { get; set; } = true;         // UPnP / NAT-PMP enabled
     public bool P2pOnlineEnabled { get; set; } = true;    // Online/Offline P2P switch
-    public string ThemeMode { get; set; } = "Dark";       // Dark or Light custom GH3 theme
+    public string ThemeMode { get; set; } = "Dark";
+    public Dictionary<string, string> ThemeAccents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool AutoCheckUpdates { get; set; } = true;
     public bool AutoRollbackOnFailedUpdate { get; set; } = true;
     public bool HasAcknowledgedFirstTimeSaveNotice { get; set; } = false;
@@ -194,6 +195,7 @@ public class AppConfigData
     public double EffectLevel { get; set; } = 100;
     public List<PlaylistRule> PlaylistRules { get; set; } = [];
     public int DeletedSongRetentionDays { get; set; }
+    public bool ControllerMenus { get; set; }
     public bool FretSymbols { get; set; }
     public int SetupStep { get; set; }
     public bool StartAtHome { get; set; }
@@ -311,6 +313,7 @@ public static class AppConfig
                         Current.FriendRequests ??= new();
                         Current.Usage ??= new FeatureUsageStats();
                         Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
+                        Current.ThemeAccents ??= new(StringComparer.OrdinalIgnoreCase);
                         Current.PreviewHistory ??= new();
                         Current.PreviewHistory.Months ??= new();
                         Current.LifetimeStats ??= new();

@@ -14,6 +14,7 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 ## 2. Performance and testing
 - [x] Virtualize notebook rows and album rows, cache thumbnails, discard outdated background scans and bound filtered selection.
 - [x] Add diagnostic summary export, Windows build workflow and isolated checks.
+- [x] Separate preview cache files by source path, size and modification time and ignore superseded conversions.
 - [ ] Measure actual library scanning, scrolling, memory and thumbnail decoding. Extend common retry and error handling to remaining operations.
 
 ## 3. Maintainability
@@ -25,7 +26,8 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 - [x] Move import under Library, add Ctrl+B, extend Ctrl+K search beyond 40 tracks and wrap crowded controls.
 - [x] Preserve the notebook, spotlight and particle layers, Rock Meter and theme resources. Fix paperclip overlap and GPU settings label contrast.
 - [x] Add resumable guided setup with optional game selection, snapshot verification and links to import and creation.
-- [ ] Improve notification history and test live DPI and controller navigation.
+- [x] Add session notification search, unread counts, dismiss and clear, duplicate grouping and privacy clearing.
+- [ ] Test live DPI and physical controller navigation.
 
 ## 5. Library and saves
 - [x] Add album grid, song details, score and project filters, empty actions, queue pause/removal and backup history verification.
@@ -55,11 +57,13 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 ## 9. Accessibility and customization
 - [x] Add larger content option, reduced-motion shortcut, independent effect volume, labeled controls and additional streamer masking.
 - [x] Add a high-contrast stage palette and optional matching symbols for the highway notes, targets and chart grid.
-- [ ] Full couch navigation, controller prompts, screen reader audit, live contrast checks and theme editing.
+- [x] Add optional main-window controller navigation with device prompts, focus outline and filtered song browsing. Add screen reader names for virtualized song rows and actions.
+- [x] Save per-theme accent choices with contrast checks and a reset control.
+- [ ] Extend controller support to custom dialogs, text entry and the command palette. Audit with a screen reader and verify live background contrast.
 
 ## 10. Release preparation
 - [x] Document local build, test commands, installer separation and new controls in README.
 - [ ] Add sanitized screenshots and video, hardware guidance, clean-install tests and upgrade/rollback verification. Keep publishing separate.
 
 ## Validation
-Run the commands in README on Windows with .NET 10. The isolated regression suite uses temporary game and career files, fake PAK operations and an optional FFmpeg tone. UI checks load six palettes, test five fret symbols, lay out ten static pages at three widths in Dark and High Contrast and count virtualized rows for 100 to 5,000 synthetic items. The shell test removes event handlers, replaces custom controls and skips startup. It does not validate live animations, real songs, multiplayer, production accounts, the installer or the running game.
+Run the commands in README on Windows with .NET 10. The isolated regression suite uses temporary game and career files, fake PAK operations and an optional FFmpeg tone. UI checks load six palettes, test five fret symbols, lay out ten static pages at three widths in Dark and High Contrast and check virtualized rows and recycled accessibility names across 100 to 5,000 synthetic items. The shell test removes event handlers, replaces custom controls and skips startup. It does not validate live animations, real songs, multiplayer, production accounts, the installer or the running game.

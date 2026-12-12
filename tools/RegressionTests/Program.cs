@@ -6,6 +6,46 @@ static void Check(bool ok, string label)
     Console.WriteLine("PASS " + label);
 }
 
+var alerts = new NotificationHistory();
+var time = DateTime.Today;
+alerts.Add("Sync", "Done", time);
+alerts.Add("Sync", "Done", time.AddSeconds(12));
+Check(alerts.Filter("done", true).Single().Count == 2 && alerts.Unread == 1, "group repeated notices and search details");
+alerts.MarkRead();
+alerts.Add("Sync", "Done", time.AddMinutes(1));
+Check(alerts.Filter("sync", false).Count() == 2 && alerts.Unread == 1, "separate later notices");
+alerts.Dismiss(alerts.Filter("", true).Single());
+Check(alerts.Unread == 0, "dismiss unread notice");
+for (int idx = 0; idx < 55; idx++) alerts.Add("Alert", idx.ToString(), time);
+Check(alerts.Filter("", false).Count() == 50 && alerts.Filter("", true).First().Detail == "54", "bounded notification history");
+alerts.Clear();
+Check(!alerts.Filter("", false).Any() && alerts.Unread == 0, "privacy clears notices");
+var menu = new MenuInput();
+var pad = new UnifiedControllerSnapshot { Connected = true, Backend = "XInput", EffectiveGamepadMode = true, RawButtonsMask = XInputNative.A };
+Check(menu.Read(pad, 0) == MenuAction.None, "ignore held controller buttons on activation");
+pad.RawButtonsMask = 0;
+menu.Read(pad, 10);
+pad.RawButtonsMask = XInputNative.A;
+Check(menu.Read(pad, 20) == MenuAction.Select && menu.Read(pad, 800) == MenuAction.None, "controller selection does not auto-repeat");
+pad.RawButtonsMask = 0;
+menu.Read(pad, 810);
+pad.StrumDown = true;
+Check(menu.Read(pad, 820) == MenuAction.Down && menu.Read(pad, 990) == MenuAction.None && menu.Read(pad, 1220) == MenuAction.Down, "delayed directional repeat");
+pad.Connected = false;
+menu.Read(pad, 1300);
+pad.Connected = true;
+Check(menu.Read(pad, 1400) == MenuAction.None, "reconnect requires neutral");
+pad.StrumDown = false;
+pad.Backend = "PlayStation HID";
+menu.Read(pad, 1410);
+pad.RawButtonsMask = 2;
+Check(menu.Read(pad, 1420) == MenuAction.Select, "PlayStation cross selects");
+pad.RawButtonsMask = 0;
+menu.Read(pad, 1430);
+pad.IsGuitarDevice = true;
+pad.Frets[3] = true;
+Check(menu.Read(pad, 1440) == MenuAction.Songs, "blue guitar fret opens songs");
+
 var playerA = new Rematch();
 var playerB = new Rematch();
 var nowUtc = DateTimeOffset.UtcNow;
@@ -150,6 +190,15 @@ try
         var after = await Loudness.ProcessAsync(args[0], resultPath, -16, default);
         Check(before.Outside(-16) && Math.Abs(after.Integrated + 16) < 1 && File.Exists(source), $"FFmpeg {before.Integrated} to {after.Integrated} LUFS");
     }
+    var firstSong = Path.Combine(game.GamePath, "song.ogg");
+    var otherSong = Path.Combine(Directory.CreateDirectory(Path.Combine(game.GamePath, "other")).FullName, "song.ogg");
+    File.WriteAllText(firstSong, "first");
+    File.WriteAllText(otherSong, "other");
+    File.SetLastWriteTimeUtc(otherSong, File.GetLastWriteTimeUtc(firstSong));
+    var cache = PreviewCache.PathFor(new(firstSong));
+    Check(cache != PreviewCache.PathFor(new(otherSong)), "distinguish same-name audio across projects");
+    File.AppendAllText(firstSong, " edited");
+    Check(cache != PreviewCache.PathFor(new(firstSong)), "invalidate edited preview audio");
     var folder = Path.Combine(game.GamePath, "drafts");
     var history = new StudioHistory(folder);
     var draft = new StudioDraft { Artist = "artist", Bpm = "12.", Year = "", Stems = true, Cover = [4,5,6], TrimIn = 1.75 };

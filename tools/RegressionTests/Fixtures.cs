@@ -3,6 +3,7 @@ namespace GH3_Sync;
 // This project links only the two services under test. No WPF startup, network or real save files.
 internal static class Environment
 {
+    public static long TickCount64 => System.Environment.TickCount64;
     public enum SpecialFolder { LocalApplicationData, ApplicationData, MyDocuments }
     public static string Root { get; } = Directory.CreateTempSubdirectory("gh3-tests-").FullName;
     public static string GetFolderPath(SpecialFolder _) => Root;
@@ -46,6 +47,9 @@ public class SyncLogger
 public class AppConfig
 {
     public string GamePath = "";
+    public string CustomControllerMode = "Auto";
+    public int[] CustomPadButtonIndices = [];
+    public int ControllerDebounceMs;
     public static AppConfig Current = new();
     public HashSet<string> KeptFriendSongIds = [];
     public static void MarkSongAsKept(string id) => Current.KeptFriendSongIds.Add(id);

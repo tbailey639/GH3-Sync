@@ -55,6 +55,8 @@ public partial class MainWindow
             _backupCodesRevealed = false;
             AccountBackupCodesBox?.Clear();
             _notifications.Clear();
+            NoticeSearch?.Clear();
+            RefreshNotifications();
             if (LobbyNotes != null) LobbyNotes.Visibility = Visibility.Collapsed;
         }
         else if (CanChat) LobbyNotes.Visibility = Visibility.Visible;
@@ -305,10 +307,12 @@ public partial class MainWindow
         var rightBtns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
         var editBtn = new System.Windows.Controls.Button { Content = "Edit", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 5, 0) };
+        System.Windows.Automation.AutomationProperties.SetName(editBtn, $"Edit {song.Title} by {song.Artist}");
         editBtn.Click += (_, _) => OpenEditSongDialog(song);
         rightBtns.Children.Add(editBtn);
 
         var moreBtn = new System.Windows.Controls.Button { Content = "⋮", Style = (Style)FindResource("OutlineButton"), FontWeight = FontWeights.Bold, Padding = new Thickness(8, 2, 8, 2), ToolTip = "More Actions" };
+        System.Windows.Automation.AutomationProperties.SetName(moreBtn, $"More actions for {song.Title} by {song.Artist}");
         moreBtn.Click += (_, _) =>
         {
             var menu = CreateSongContextMenuShell();

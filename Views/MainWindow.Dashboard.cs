@@ -13,7 +13,7 @@ namespace GH3_Sync.Views;
 
 public partial class MainWindow
 {
-    private readonly Queue<string> _notifications = new();
+    private readonly NotificationHistory _notifications = new();
     private int _scanGeneration;
     private List<CustomSongInfo> _visibleSongs = [];
 
@@ -66,6 +66,7 @@ public partial class MainWindow
         var config = AppConfig.Current;
         _effectTimer.Tick += (_, _) => { _effectTimer.Stop(); AppConfig.Save(); };
         EffectLevel.Value = config.EffectLevel;
+        InitializeControllerMenus();
         FretSymbolsOption.IsChecked = config.FretSymbols;
         StartAtHome.IsChecked = config.StartAtHome;
         if (config.SetupStep is >= 1 and <= 3) ShowSetup(config.SetupStep);
@@ -112,9 +113,8 @@ public partial class MainWindow
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => RecordNotification(headline, detail)); return; }
         if (AppConfig.Current.StreamerPrivacyMode) return;
-        _notifications.Enqueue($"{DateTime.Now:t}  {headline} • {detail}");
-        while (_notifications.Count > 8) _notifications.Dequeue();
-        if (PageHome?.IsVisible == true) HomeNotifications.Text = string.Join("\n", _notifications.Reverse());
+        _notifications.Add(headline ?? "", detail ?? "", DateTime.Now);
+        RefreshNotifications();
     }
 
     private void UpdateHome()
@@ -142,7 +142,7 @@ public partial class MainWindow
         var pick = daily.Count == 0 ? null : daily[DateOnly.FromDateTime(DateTime.Today).DayNumber % daily.Count];
         TourRecap.Text = $"{scores.Count} songs scored   •   {scores.Count(s => s.IsFullCombo)} full combos   •   {scores.Select(s => s.BestStreak).DefaultIfEmpty().Max():N0} longest streak" +
             (pick == null ? "" : $"\nDaily challenge • Earn five stars on {pick.Artist} — {pick.Title}");
-        HomeNotifications.Text = privacy ? "Notifications hidden" : _notifications.Count == 0 ? "No notifications this session." : string.Join("\n", _notifications.Reverse());
+        RefreshNotifications();
         RecentTiles.Children.Clear();
         foreach (var song in _allSongs.OrderByDescending(s => s.LastModified).Take(4))
             RecentTiles.Children.Add(AlbumTile(song, true));

@@ -125,7 +125,14 @@ public partial class MainWindow
                 AnimatePanelEntrance(card);
             return card;
         };
+        SongsListPanel.DescribeRow = item => item switch
+        {
+            CustomSongInfo song => $"{song.Title} by {song.Artist}",
+            CustomSongInfo[] songs => string.Join(", ", songs.Select(s => s.Title)),
+            _ => item.ToString() ?? ""
+        };
         SongsListPanel.ItemsSource = rows;
+        IndexPadSongs();
     }
 
     private Button AlbumTile(CustomSongInfo song, bool home)

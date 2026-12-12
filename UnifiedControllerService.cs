@@ -83,6 +83,8 @@ public class UnifiedControllerSnapshot
     public bool EffectiveGamepadMode { get; set; } // true = Official GH3 L2/L1/R1/R2/Cross auto-strum
 
     public bool[] Frets { get; set; } = new bool[5]; // G, R, Y, B, O
+    public bool MenuLeft { get; set; }
+    public bool MenuRight { get; set; }
     public bool StrumUp { get; set; }
     public bool StrumDown { get; set; }
     public bool StarPowerPressed { get; set; }
@@ -204,7 +206,7 @@ public static class UnifiedControllerService
     /// Polls all connected XInput and Native Windows HID (DualSense Edge / DualSense / DS4 / Guitar)
     /// devices and returns a unified GH3-mapped snapshot.
     /// </summary>
-    public static UnifiedControllerSnapshot Poll(ControllerInputMode? modeOverride = null)
+    public static UnifiedControllerSnapshot Poll(ControllerInputMode? modeOverride = null, bool forMenu = false)
     {
         var mode = modeOverride ?? ParseConfiguredMode();
 
@@ -236,6 +238,8 @@ public static class UnifiedControllerService
             snap.RightTrigger = xState.Gamepad.bRightTrigger / 255.0;
             snap.StrumUp = (b & XInputNative.DPAD_UP) != 0;
             snap.StrumDown = (b & XInputNative.DPAD_DOWN) != 0;
+            snap.MenuLeft = (b & 4) != 0;
+            snap.MenuRight = (b & 8) != 0;
             snap.StartPressed = (b & XInputNative.START) != 0;
             snap.BackPressed = (b & XInputNative.BACK) != 0;
 
@@ -247,7 +251,7 @@ public static class UnifiedControllerService
                 snap.Frets[2] = (b & XInputNative.RIGHT_SHOULDER) != 0;
                 snap.Frets[3] = xState.Gamepad.bRightTrigger > 35;
                 snap.Frets[4] = (b & XInputNative.A) != 0;
-                snap.WhammyNormalized = Math.Clamp(Math.Max(Math.Abs(xState.Gamepad.sThumbLX), Math.Abs(xState.Gamepad.sThumbLY)) / 32768.0, 0.0, 1.0);
+                snap.WhammyNormalized = Math.Clamp(Math.Max(Math.Abs((int)xState.Gamepad.sThumbLX), Math.Abs((int)xState.Gamepad.sThumbLY)) / 32768.0, 0.0, 1.0);
                 snap.StarPowerPressed = snap.BackPressed;
             }
             else
@@ -264,7 +268,7 @@ public static class UnifiedControllerService
             }
 
             ApplyCustomRawButtonOverrides(snap);
-            ApplyDebounceFilter(snap);
+            if (!forMenu) ApplyDebounceFilter(snap);
             return snap;
         }
 
@@ -313,6 +317,8 @@ public static class UnifiedControllerService
                 {
                     snap.StrumUp = ji.dwPOV <= 4500 || ji.dwPOV >= 31500;
                     snap.StrumDown = ji.dwPOV >= 13500 && ji.dwPOV <= 22500;
+                    snap.MenuRight = ji.dwPOV is >= 4500 and <= 13500;
+                    snap.MenuLeft = ji.dwPOV is >= 22500 and <= 31500;
                 }
 
                 // DualSense / DualSense Edge / DS4 Windows HID Button Mapping:
@@ -368,7 +374,7 @@ public static class UnifiedControllerService
                 }
 
                 ApplyCustomRawButtonOverrides(snap);
-                ApplyDebounceFilter(snap);
+                if (!forMenu) ApplyDebounceFilter(snap);
                 return snap;
             }
         }
