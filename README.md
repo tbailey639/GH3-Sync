@@ -2,6 +2,8 @@
 
 A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets players sync custom songs peer-to-peer, manage accounts and friends, create new playable charts, convert Clone Hero tracks, and protect career save files.
 
+![GH3-Sync Home](docs/screenshots/home.jpg)
+
 ---
 
 ## Core Features
@@ -11,6 +13,8 @@ A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets play
 - **Direct & Relayed Transfers**: Transfers songs directly over your local network or UPnP/NAT traversal when available, falling back automatically to an encrypted WebSocket relay when peers are behind strict NATs.
 - **Offline Friend Catalogs**: Browse a friend's synced song list even while they are offline and queue missing tracks to download automatically as soon as they launch GH3-Sync or keep it running in the system tray.
 - **Library Management**: Scan `DATA\SONGS`, inspect `.sgh` setlists, remove duplicate or unwanted custom tracks, and launch batch actions directly from your song list.
+
+![GH3-Sync My Customs](docs/screenshots/my-customs.jpg)
 
 ### Account, Profiles, Friends & Recovery
 - **Account & Profile Tab**: Upload a compressed profile photo, edit your Stage Name, pick your Favorite Song, manage your password with show/hide confirmation checks, view, regenerate, or download backup recovery codes (`.txt`), configure security questions, and sign out or switch accounts safely without touching local GH3 songs.
@@ -29,6 +33,8 @@ A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets play
 ### Career Saves & Online Setup
 - **Save Backups & Repair**: Back up `.sgh` career progress files locally and repair common save corruption issues.
 - **OpenSpy Patcher**: Configure Guitar Hero III PC to connect to community OpenSpy servers with automatic hosts restoration.
+
+![GH3-Sync Settings & Hardware](docs/screenshots/settings.jpg)
 
 ---
 
