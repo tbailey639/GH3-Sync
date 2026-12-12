@@ -49,6 +49,17 @@ public partial class MainWindow
     private void ApplyStreamerPrivacyVisuals()
     {
         bool priv = AppConfig.Current.StreamerPrivacyMode;
+        if (AccountEmailBox != null) AccountEmailBox.Visibility = priv ? Visibility.Hidden : Visibility.Visible;
+        if (priv)
+        {
+            _backupCodesRevealed = false;
+            AccountBackupCodesBox?.Clear();
+            _notifications.Clear();
+            if (LobbyNotes != null) LobbyNotes.Visibility = Visibility.Collapsed;
+        }
+        else if (CanChat) LobbyNotes.Visibility = Visibility.Visible;
+        if (RecentMatches != null) MatchHistory_Expanded(this, new RoutedEventArgs());
+        if (NavHome?.IsChecked == true) UpdateHome();
         if (StreamerPrivacyBtn != null)
         {
             StreamerPrivacyBtn.Content = priv ? "🔒 Privacy: ON" : "👁 Privacy";
@@ -124,14 +135,21 @@ public partial class MainWindow
             ("📋 Copy Discord Setlist", "Copy formatted setlist with stars & tiers", () => CopyDiscordSetlistBtn_Click(this, new RoutedEventArgs()))
         };
 
-        foreach (var song in _allSongs.Take(40))
+        actions.Add(("★ Home", "Stats, notifications and queued downloads", () => NavHome.IsChecked = true));
+        if (q.Length > 0)
+        {
+            foreach (var friend in AppConfig.Current.Friends.Where(f => !AppConfig.Current.StreamerPrivacyMode && f.Username.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(4))
+                actions.Add(($"Friend • {friend.Username}", "Friends & Trust", () => NavFriends.IsChecked = true));
+        }
+        foreach (var song in _allSongs.Where(s => q.Length > 0 && (s.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || s.Artist.Contains(q, StringComparison.OrdinalIgnoreCase) || s.SongId.Contains(q, StringComparison.OrdinalIgnoreCase))).Take(12))
         {
             var captured = song;
             actions.Add(($"🎵 {captured.Title} — {captured.Artist}", $"Play audio preview • {captured.SongId}", () =>
             {
                 var ap = Gh3Service.FindSongAudioPath(captured);
                 if (!string.IsNullOrEmpty(ap)) PlayAudioPreview(ap, captured.Title, captured);
-                else ShowStageToast("No Audio Found", $"No preview audio in '{captured.Title}'.", "#EAB308");
+                else ShowSongDetails(captured);
             }));
         }
 
@@ -649,9 +667,11 @@ public partial class MainWindow
         }
 
         var rng = new Random();
-        var hostPick = _allSongs[rng.Next(_allSongs.Count)];
+        var hostPick = _allSongs.FirstOrDefault(s => CanChat && s.SongId == _myVote) ?? _allSongs[rng.Next(_allSongs.Count)];
         var pool = _lastPeerManifest?.Songs?.Count > 0 ? _lastPeerManifest.Songs : _allSongs;
-        var peerPick = pool.FirstOrDefault(s => !s.SongId.Equals(hostPick.SongId, StringComparison.OrdinalIgnoreCase)) ?? _allSongs.Last();
+        var peerPick = pool.FirstOrDefault(s => CanChat && s.SongId == _theirVote && s.SongId != hostPick.SongId)
+            ?? pool.FirstOrDefault(s => !s.SongId.Equals(hostPick.SongId, StringComparison.OrdinalIgnoreCase))
+            ?? _allSongs.First(s => !s.SongId.Equals(hostPick.SongId, StringComparison.OrdinalIgnoreCase));
         var tiebreaker = _allSongs.FirstOrDefault(s => !s.SongId.Equals(hostPick.SongId, StringComparison.OrdinalIgnoreCase) && !s.SongId.Equals(peerPick.SongId, StringComparison.OrdinalIgnoreCase)) ?? hostPick;
 
         var summary =
@@ -665,7 +685,6 @@ public partial class MainWindow
         {
             AppConfig.Current.LobbySetlistIds = new[] { hostPick.SongId, peerPick.SongId, tiebreaker.SongId }
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            AppConfig.Current.LifetimeStats.TotalMatchesPlayed++;
             AppConfig.Save();
             RefreshSongsList();
             AudioWaveformAndSfxService.PlayStarPowerChime();

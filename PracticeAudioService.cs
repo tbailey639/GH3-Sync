@@ -13,18 +13,15 @@ public class SongLoudnessReport
 {
     public CustomSongInfo Song { get; set; } = new();
     public string AudioPath { get; set; } = "";
-    public double MeanVolumeDb { get; set; } = -14.0;
-    public double MaxVolumeDb { get; set; } = -1.0;
-    public bool NeedsNormalization => Math.Abs(MeanVolumeDb - (-14.0)) > 2.5 || MaxVolumeDb > -0.2;
-    public string StatusLabel =>
-        MaxVolumeDb > -0.2 ? $"Clipping ({MeanVolumeDb:F1} dB)" :
-        MeanVolumeDb < -17.5 ? $"Too Quiet ({MeanVolumeDb:F1} dB)" :
-        MeanVolumeDb > -10.5 ? $"Too Loud ({MeanVolumeDb:F1} dB)" :
-        $"Balanced ({MeanVolumeDb:F1} dB)";
+    public Loudness? Reading { get; set; }
+    public double Target { get; set; }
+    public bool NeedsNormalization => Reading?.Outside(Target) == true;
+    public string StatusLabel => Reading is { } value
+        ? $"{value.Integrated:F1} LUFS • {value.TruePeak:F1} dBTP" : "Unknown";
 }
 
 /// <summary>
-/// Handles Batch Library Volume Soundcheck (-14 LUFS loudness scanning & normalization)
+/// Handles integrated loudness measurements for project masters
 /// and Real-Guitar Practice Stem Exports (Guitarless Backing, Solo Guitar, 75% Slowdown Practice MP3).
 /// </summary>
 public class PracticeAudioService
@@ -42,64 +39,71 @@ public class PracticeAudioService
 
     public async Task<List<SongLoudnessReport>> ScanLibraryLoudnessAsync(
         List<CustomSongInfo> songs,
-        Action<int, string>? onProgress = null)
+        Action<int, string>? onProgress = null, CancellationToken token = default)
     {
-        var results = new List<SongLoudnessReport>();
+        var reports = new List<SongLoudnessReport>();
         var ff = HoneycombCompilerService.EnsureFfmpeg(HoneycombCompilerService.FindHoneycombDirectory());
-        if (string.IsNullOrEmpty(ff) || !File.Exists(ff)) return results;
-
-        var candidates = songs
-            .Select(s => (Song: s, Audio: Gh3Service.FindSongAudioPath(s, preferGuitarStem: false)))
-            .Where(x => !string.IsNullOrEmpty(x.Audio) && File.Exists(x.Audio))
-            .ToList();
-
-        for (int i = 0; i < candidates.Count; i++)
+        if (!File.Exists(ff)) throw new FileNotFoundException("Install FFmpeg to use Soundcheck.");
+        var target = Loudness.Target(AppConfig.Current.AudioTargetLufs);
+        foreach (var song in songs)
         {
-            var (song, audio) = candidates[i];
-            onProgress?.Invoke((int)((i + 1) * 100.0 / Math.Max(1, candidates.Count)), $"Scanning volume: {song.Title}...");
-            var (meanDb, maxDb) = await Task.Run(() => MeasureVolumeDb(ff, audio!));
-            results.Add(new SongLoudnessReport
-            {
-                Song = song,
-                AudioPath = audio!,
-                MeanVolumeDb = meanDb,
-                MaxVolumeDb = maxDb
-            });
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(song.ProjectDirectory)) continue;
+            var audio = new[] { "song_processed.mp3", "song_processed.ogg", "song_processed.wav", "song.mp3", "song.ogg", "song.wav", "song.flac" }
+                .Select(name => Path.Combine(song.ProjectDirectory, name)).FirstOrDefault(File.Exists);
+            if (audio == null) continue;
+            onProgress?.Invoke(reports.Count, song.Title);
+            var report = new SongLoudnessReport { Song = song, AudioPath = audio, Target = target };
+            try { report.Reading = await Loudness.ProcessAsync(ff, audio, target, token); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { _logger.LogWarn($"[SOUNDCHECK] {song.Title}: {ex.Message}"); }
+            reports.Add(report);
         }
-
-        return results;
+        return reports;
     }
 
     public async Task<(int Normalized, int Failed, string Summary)> NormalizeSongsBatchAsync(
-        List<SongLoudnessReport> targets,
-        Action<int, string>? onProgress = null)
+        List<SongLoudnessReport> targets, Action<int, string>? onProgress = null, CancellationToken token = default)
     {
+        var ff = HoneycombCompilerService.EnsureFfmpeg(HoneycombCompilerService.FindHoneycombDirectory());
         int ok = 0;
-        int fail = 0;
-        for (int i = 0; i < targets.Count; i++)
+        foreach (var item in targets)
         {
-            var item = targets[i];
-            var projDir = item.Song.ProjectDirectory;
-            if (string.IsNullOrWhiteSpace(projDir) || !Directory.Exists(projDir)) { fail++; continue; }
-
-            onProgress?.Invoke((int)((i * 100.0) / Math.Max(1, targets.Count)), $"[{i + 1}/{targets.Count}] Normalizing {item.Song.Title} to -14 LUFS...");
-            var normPath = await Task.Run(() => SongCreatorService.TryPreprocessAudioWithFfmpeg(item.AudioPath, projDir, 0, 0, 0, normalizeLoudness: true));
-            if (string.IsNullOrEmpty(normPath)) { fail++; continue; }
-
-            var ghproj = Directory.GetFiles(projDir, "*.ghproj").FirstOrDefault();
-            if (!string.IsNullOrEmpty(ghproj))
+            token.ThrowIfCancellationRequested();
+            var dir = item.Song.ProjectDirectory;
+            var output = Path.Combine(dir, "song_processed.mp3");
+            var temporary = Path.Combine(dir, $"{Guid.NewGuid():N}.mp3");
+            var backup = output + "." + Guid.NewGuid().ToString("N") + ".bak";
+            bool replaced = false;
+            try
             {
-                onProgress?.Invoke((int)(((i + 0.5) * 100.0) / Math.Max(1, targets.Count)), $"[{i + 1}/{targets.Count}] Recompiling {item.Song.Title} into GH3...");
-                var comp = await _compiler.CompileSongProjectAsync(ghproj);
-                if (comp.Success) ok++;
-                else fail++;
+                if (!item.NeedsNormalization || item.Target != Loudness.Target(AppConfig.Current.AudioTargetLufs))
+                    throw new InvalidOperationException("Rescan after changing the loudness target.");
+                var project = Directory.GetFiles(dir, "*.ghproj").Single();
+                onProgress?.Invoke(ok, item.Song.Title);
+                await Loudness.ProcessAsync(ff, item.AudioPath, item.Target, token, temporary);
+                var after = await Loudness.ProcessAsync(ff, temporary, item.Target, token);
+                if (after.Outside(item.Target)) throw new InvalidDataException("Processed master outside target.");
+                if (File.Exists(output)) File.Replace(temporary, output, backup);
+                else File.Move(temporary, output);
+                replaced = true;
+                var compiled = await _compiler.CompileSongProjectAsync(project);
+                if (!compiled.Success) throw new InvalidOperationException("Compilation failed.");
+                ok++;
+                _logger.LogInfo($"[SOUNDCHECK] {item.Song.Title}: {item.StatusLabel} → {after.Integrated:F1} LUFS, {after.TruePeak:F1} dBTP");
             }
-            else ok++;
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (replaced)
+                {
+                    if (File.Exists(backup)) File.Move(backup, output, true);
+                    else File.Delete(output);
+                }
+                _logger.LogWarn($"[SOUNDCHECK] {item.Song.Title}: {ex.Message}");
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
-
-        var msg = $"Soundcheck complete: normalized {ok} song(s) to -14 LUFS{(fail > 0 ? $" ({fail} failed/skipped)" : "")}.";
-        _logger.LogInfo($"[SOUNDCHECK] {msg}");
-        return (ok, fail, msg);
+        return (ok, targets.Count - ok, $"Verified project masters and recompiled {ok} of {targets.Count}. See Logs for details. In-game mixes may differ.");
     }
 
     /// <summary>
@@ -183,32 +187,7 @@ public class PracticeAudioService
         }
     }
 
-    private static (double MeanDb, double MaxDb) MeasureVolumeDb(string ffmpeg, string audioPath)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = ffmpeg,
-                Arguments = $"-i \"{audioPath}\" -t 90 -af volumedetect -f null NUL",
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var p = Process.Start(psi);
-            if (p == null) return (-14.0, -1.0);
-            var err = p.StandardError.ReadToEnd();
-            p.WaitForExit(15000);
 
-            double mean = -14.0, max = -1.0;
-            var mm = Regex.Match(err, @"mean_volume:\s*([-\d\.]+)\s*dB");
-            if (mm.Success) double.TryParse(mm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out mean);
-            var mx = Regex.Match(err, @"max_volume:\s*([-\d\.]+)\s*dB");
-            if (mx.Success) double.TryParse(mx.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out max);
-            return (mean, max);
-        }
-        catch { return (-14.0, -1.0); }
-    }
 
     private static bool RunFfmpeg(string ffmpeg, string args)
     {

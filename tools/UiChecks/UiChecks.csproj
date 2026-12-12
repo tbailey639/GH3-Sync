@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../Views/MainWindow.xaml" Link="Shell.xaml" CopyToOutputDirectory="PreserveNewest"/>
+    <Page Include="../../Views/*Theme.xaml" Link="Themes/%(Filename)%(Extension)" />
+    <Compile Include="../../Views/SongList.cs" />
+  </ItemGroup>
+</Project>

@@ -90,6 +90,18 @@ public static class AudioWaveformAndSfxService
         {
             try
             {
+                // All built-in effects use WrapPcm16MonoWav with the standard 44-byte header.
+                var gain = Math.Clamp(AppConfig.Current.EffectLevel / 100, 0, 1);
+                if (gain == 0) return;
+                if (gain < 1)
+                {
+                    wavBytes = (byte[])wavBytes.Clone();
+                    for (int i = 44; i + 1 < wavBytes.Length; i += 2)
+                    {
+                        short value = BitConverter.ToInt16(wavBytes, i);
+                        BitConverter.TryWriteBytes(wavBytes.AsSpan(i, 2), (short)(value * gain));
+                    }
+                }
                 using var ms = new MemoryStream(wavBytes, writable: false);
                 using var sp = new SoundPlayer(ms);
                 sp.Play();

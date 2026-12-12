@@ -28,6 +28,7 @@ public class CustomSongInfo
     public long PakSizeBytes { get; set; }
     public long FsbSizeBytes { get; set; }
     public long TotalSizeBytes => PakSizeBytes + FsbSizeBytes;
+    public bool? InstalledInGame { get; set; }
     public string PakHash { get; set; } = "";
     public string FsbHash { get; set; } = "";
     public DateTime LastModified { get; set; }
@@ -68,6 +69,7 @@ public class LibraryManifest
 {
     public string MachineName { get; set; } = Environment.MachineName;
     public DateTime GeneratedAt { get; set; } = DateTime.UtcNow;
+    public string[]? SlotOrder { get; set; }
     public string CustomsPakHash { get; set; } = "";
     public long CustomsPakSize { get; set; }
     public int MaxLobbyAutoSyncSongs { get; set; } = 10;
@@ -530,6 +532,7 @@ public class Gh3Service
                 IsCloneHeroImport = isCloneHero,
                 OnogamiFingerprint = ComputeFingerprint(title, artist),
                 IsProject = true,
+                InstalledInGame = false,
                 ProjectDirectory = dirPath,
                 IsCompiled = hasStandalonePak,
                 GhprojPath = ghprojPath,
@@ -729,6 +732,7 @@ public class Gh3Service
                         IsCloneHeroImport = isCloneHero,
                         OnogamiFingerprint = ComputeFingerprint(title, artist),
                         IsProject = false,
+                        InstalledInGame = pakInfo.Length > 0 && fsbInfo?.Length > 0,
                         IsCompiled = true
                     });
                     seenSongIds.Add(songId);
@@ -899,6 +903,7 @@ public class Gh3Service
             var fi = new FileInfo(CustomsPakPath);
             manifest.CustomsPakSize = fi.Length;
             manifest.CustomsPakHash = ComputeSha256(CustomsPakPath);
+            manifest.SlotOrder = CustomsPakService.ReadSlotOrder(GamePath);
         }
 
         var songs = GetInstalledCustomSongs();
@@ -910,7 +915,7 @@ public class Gh3Service
             if (File.Exists(pakFile)) song.PakHash = ComputeSha256(pakFile);
             if (File.Exists(fsbFile)) song.FsbHash = ComputeSha256(fsbFile);
 
-            if (song.IsProject && !string.IsNullOrEmpty(song.ProjectDirectory))
+            if (!File.Exists(pakFile) && song.IsProject && !string.IsNullOrEmpty(song.ProjectDirectory))
             {
                 var iniPath = Path.Combine(song.ProjectDirectory, "song.ini");
                 if (File.Exists(iniPath)) song.PakHash = ComputeSha256(iniPath);
@@ -1298,6 +1303,14 @@ public class Gh3Service
             return "";
         }
     }
+    private static void RemoveSongFile(string file, bool recycle)
+    {
+        if (!recycle) File.Delete(file);
+        else Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(file,
+            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+            Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+    }
 
     public class DeleteSongResult
     {
@@ -1316,7 +1329,7 @@ public class Gh3Service
         CustomSongInfo song,
         bool deleteProjectFolder = true,
         SaveManager? saveManager = null,
-        SyncLogger? logger = null)
+        SyncLogger? logger = null, bool recycle = false)
     {
         var result = new DeleteSongResult();
 
@@ -1341,7 +1354,8 @@ public class Gh3Service
             }
             catch (Exception ex)
             {
-                result.Warnings.Add($"Career save backup note: {ex.Message}");
+                result.Message = $"Backup failed. Nothing was removed. {ex.Message}";
+                return result;
             }
 
             string id = song.SongId.Trim();
@@ -1361,7 +1375,7 @@ public class Gh3Service
                             name.Equals($"{id}.pak.xen", StringComparison.OrdinalIgnoreCase) ||
                             name.StartsWith($"{id}_song.", StringComparison.OrdinalIgnoreCase))
                         {
-                            File.Delete(file);
+                            RemoveSongFile(file, recycle);
                             result.DeletedItems.Add(file);
                         }
                     }
@@ -1384,12 +1398,9 @@ public class Gh3Service
                         if (name.Equals($"{id}.fsb.xen", StringComparison.OrdinalIgnoreCase) ||
                             name.Equals($"{id}.dat.xen", StringComparison.OrdinalIgnoreCase) ||
                             name.Equals($"{id}_preview.fsb.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.Equals($"{id}_preview.dat.xen", StringComparison.OrdinalIgnoreCase) ||
-                            name.StartsWith($"{id}_", StringComparison.OrdinalIgnoreCase) &&
-                            (name.EndsWith(".fsb.xen", StringComparison.OrdinalIgnoreCase) ||
-                             name.EndsWith(".dat.xen", StringComparison.OrdinalIgnoreCase)))
+                            name.Equals($"{id}_preview.dat.xen", StringComparison.OrdinalIgnoreCase))
                         {
-                            File.Delete(file);
+                            RemoveSongFile(file, recycle);
                             result.DeletedItems.Add(file);
                         }
                     }
@@ -1398,6 +1409,12 @@ public class Gh3Service
                 {
                     result.Warnings.Add($"Error cleaning {musicDir}: {ex.Message}");
                 }
+            }
+
+            if (result.Warnings.Count > 0 && recycle)
+            {
+                result.Message = "Some files could not be recycled. Kept the source project and setlist entry. " + string.Join(" ", result.Warnings);
+                return result;
             }
 
             // 4. Delete source ONOGAMI project directory & stems if requested
@@ -1423,7 +1440,12 @@ public class Gh3Service
                 {
                     try
                     {
-                        Directory.Delete(normProj, recursive: true);
+                        if (recycle)
+                            Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(normProj,
+                                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+                                Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+                        else Directory.Delete(normProj, recursive: true);
                         result.DeletedItems.Add(normProj + " (entire project folder & stems)");
                     }
                     catch (Exception ex)

@@ -1747,7 +1747,7 @@ public class HoneycombCompilerService
             psi.ArgumentList.Add("-i");
             psi.ArgumentList.Add(crowdWav);
             psi.ArgumentList.Add("-filter_complex");
-            psi.ArgumentList.Add("[0:a][1:a]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-13.5:TP=-1.0:LRA=11,alimiter=limit=0.97[out]");
+            psi.ArgumentList.Add($"[0:a][1:a]amix=inputs=2:duration=first:normalize=0,loudnorm=I={Loudness.Format(AppConfig.Current.AudioTargetLufs)}:TP=-1.0:LRA=11,alimiter=limit=0.97[out]");
             psi.ArgumentList.Add("-map");
             psi.ArgumentList.Add("[out]");
             psi.ArgumentList.Add("-ar");
@@ -1760,7 +1760,7 @@ public class HoneycombCompilerService
             using var p = Process.Start(psi);
             p?.WaitForExit(120_000);
             bool ok = File.Exists(outStadiumWav) && new FileInfo(outStadiumWav).Length > 100_000;
-            if (ok) log("[AUDIO] Blended full-song stadium crowd stem into Backing Stream 2 (-13.5 LUFS, TP -1.0 dB).");
+            if (ok) log("[AUDIO] Blended full-song stadium crowd stem into Backing Stream 2 (configured LUFS target, TP -1.0 dB).");
             return ok;
         }
         catch { return false; }
@@ -1787,8 +1787,8 @@ public class HoneycombCompilerService
                 labelSb.Append($"[{i}:a]");
             }
             string fc = inputs.Count == 1
-                ? "[0:a]loudnorm=I=-13.5:TP=-1.0:LRA=11,alimiter=limit=0.97[out]"
-                : $"{labelSb}amix=inputs={inputs.Count}:duration=longest:normalize=0,loudnorm=I=-13.5:TP=-1.0:LRA=11,alimiter=limit=0.97[out]";
+                ? $"[0:a]loudnorm=I={Loudness.Format(AppConfig.Current.AudioTargetLufs)}:TP=-1.0:LRA=11,alimiter=limit=0.97[out]"
+                : $"{labelSb}amix=inputs={inputs.Count}:duration=longest:normalize=0,loudnorm=I={Loudness.Format(AppConfig.Current.AudioTargetLufs)}:TP=-1.0:LRA=11,alimiter=limit=0.97[out]";
             psi.ArgumentList.Add("-filter_complex");
             psi.ArgumentList.Add(fc);
             psi.ArgumentList.Add("-map");

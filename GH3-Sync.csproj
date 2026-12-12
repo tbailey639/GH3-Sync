@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <Compile Remove="tools\**" />
+    <Page Remove="tools\**" />
     <Content Remove="tools\**" />
     <None Remove="tools\**" />
   </ItemGroup>

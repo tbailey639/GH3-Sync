@@ -1,43 +1,55 @@
 # GH3-Sync development checklist
 
-The starting point for Phase 1 is main at a1ffb32. Checked items have build or isolated test coverage. Live multiplayer, the real PAK compiler and installed-game behavior still need integration testing.
+The development branch starts from main at a1ffb32. The first recovery checkpoint is 23540b7. Checked items describe local implementation. See the validation section for the limits of the tests. The four-page GH3-Sync and GH3-Sync-Admin feature reference describes existing features across separate applications. No Admin deployment or live Worker change is included here.
 
 ## 1. Reliability
-- [x] Use one song ID comparison for lobby display, full catalogs and downloads. Report partial transfers.
-- [x] Preserve recovery state on cleanup failure, protect existing songs from temporary deletion and retry cleanup.
-- [x] Exercise isolated comparisons, restart, locked files, kept tracks and stale backups.
-- [ ] Verify chart and audio hashes, installed vs project-only songs, and setlist slot ordering separately.
-- [ ] Test with disposable GH3 fixtures and two clients, including staging, concurrent library changes, crash recovery and backup restore.
-- [ ] Measure integrated LUFS and true peak, honor the configured target, surface failed measurements and verify compiled audio.
+- [x] Share the song comparison between list, batch transfer and offline queue. Distinguish installed audio and charts from project-only songs.
+- [x] Compare chart and audio SHA-256 independently. Read slot order only when tier and download arrays can both be mapped and agree.
+- [x] Preserve failed session cleanup for retry. Preserve the backup, check kept files and avoid deleting pre-existing songs on re-sync.
+- [x] Hash new paired snapshots. Check them before restore and preserve the current state in a separate snapshot.
+- [x] Measure integrated loudness and true peak, skip unknown readings, use the chosen target, verify processed masters and report failed compilations.
+- [ ] Test real PAK order and restoration with disposable game copies, including unrelated edits during a temporary session, staging and interrupted restore. Verify final in-game multistem audio separately.
 
 ## 2. Performance and testing
-- [ ] Benchmark 100 to 5,000 songs. Virtualize rows, cache artwork and metadata, cancel stale work.
-- [ ] Standardize errors, retries and diagnostic export. Automate Windows builds and isolated regression checks.
+- [x] Virtualize notebook rows and album rows, cache thumbnails, discard outdated background scans and bound filtered selection.
+- [x] Add diagnostic summary export, Windows build workflow and isolated checks.
+- [ ] Measure actual library scanning, scrolling, memory and thumbnail decoding. Extend common retry and error handling to remaining operations.
 
 ## 3. Maintainability
-- [ ] Extract library and lobby views and view models incrementally. Preserve settings and old data formats.
+- [x] Separate core comparison, timeline, sound measurement, list control and dashboard, library, lobby and timeline handlers.
+- [ ] Continue extracting the original window into independent WPF views and view models.
 
-## 4. Navigation and UI
-- [ ] Dashboard, setup wizard, collapsible navigation, global search, notifications and responsive toolbars.
-- [ ] Verify five themes, keyboard access and scaled displays before switching defaults.
+## 4. Navigation and interface
+- [x] Add Home with contextual setup help, recent songs, notifications, online count, launch and creation actions. Keep My Customs as default for configured installs.
+- [x] Move import under Library, add Ctrl+B, extend Ctrl+K search beyond 40 tracks and wrap crowded controls.
+- [x] Preserve the notebook, spotlight and particle layers, Rock Meter and theme resources. Fix paperclip overlap and GPU settings label contrast.
+- [ ] Complete step-by-step setup wizard, richer notifications and live DPI and controller testing.
 
 ## 5. Library and saves
-- [ ] Album grid, smart playlists, detail view, empty states, download manager, recycle bin and backup timeline.
+- [x] Add album grid, song details, score and project filters, empty actions, queue pause/removal and backup history verification.
+- [x] Request Windows Recycle Bin for manual deletion. Availability depends on drive and OS settings.
+- [ ] Add in-app deleted-song restoration with configurable retention, custom playlist rules and full queue controls.
 
 ## 6. Multiplayer
-- [ ] Invitations, voting, turn selection, chat, progress, resume, reconnect, bandwidth controls and match history.
+- [x] Add chat and next-song votes for trusted connected peers through the existing app relay, integrate picks into drafts, record local match history, separate background transfers from active peer selection and support stopping between tracks.
+- [ ] Test delivery and ordering with two updated clients. Add coordinated turn rotation, byte-range resume, bandwidth caps, invitations through Discord and rematches.
 
 ## 7. ONOGAMI Studio
-- [ ] Simple and advanced modes, presets, quality reports, timeline editing, section regeneration, autosave and project history.
+- [x] Add simple mode, five chart presets, .chart single-guitar note editing across existing difficulties, sustains, undo/redo and save-as-copy.
+- [x] Persist the local batch queue, retain failed jobs and link Chart Doctor from song details.
+- [ ] Add waveform timeline, BPM and section edits, loop playback, copy/paste, selective regeneration, project version history and full form autosave.
 
 ## 8. Community and statistics
-- [ ] Personal dashboard, discovery, ratings, challenges, activity, tournaments and shareable recaps.
+- [x] Add score recap, copyable stats and a daily challenge using actual installed tracks.
+- [ ] Add community ratings, seasonal challenges, expanded tournaments, advanced analytics and a graphical year-end recap.
 
 ## 9. Accessibility and customization
-- [ ] Couch mode, controller prompts, text scaling, contrast, fret indicators, screen reader labels, motion and volume controls.
+- [x] Add larger content option, reduced-motion shortcut, independent effect volume, labeled controls and additional streamer masking.
+- [ ] Full couch navigation, controller prompts, screen reader audit, high contrast, colorblind fret patterns and theme editing.
 
 ## 10. Release preparation
-- [ ] Document clean builds separately from signing. Add screenshots, hardware requirements, troubleshooting and compatibility notes.
-- [ ] Verify upgrade and rollback with disposable data. Keep publication separate from development.
+- [x] Document local build, test commands, installer separation and new controls in README.
+- [ ] Add sanitized screenshots and video, hardware guidance, clean-install tests and upgrade/rollback verification. Keep publishing separate.
 
-Run the isolated checks on Windows with the .NET 10 SDK using `dotnet run --project tools/RegressionTests/RegressionTests.csproj`. The test project substitutes file fixtures for the game index and uses temporary application data.
+## Validation
+Run the commands in README on Windows with .NET 10. The isolated regression suite uses temporary game and career files, fake PAK operations and an optional FFmpeg tone. UI checks load five palettes, lay out ten static pages at three widths and count virtualized rows for 100 to 5,000 synthetic items. The shell test removes event handlers, replaces custom controls and skips startup. It does not validate live animations, real songs, multiplayer, production accounts, the installer or the running game.

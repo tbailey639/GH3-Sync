@@ -13,6 +13,8 @@ public class SaveBackupInfo
     public string Reason { get; set; } = "";
     public string Timestamp { get; set; } = "";
     public string Path { get; set; } = "";
+    public Dictionary<string, string>? FileHashes { get; set; }
+    public long TotalBytes { get; set; }
     public int FileCount { get; set; }
     public bool IncludesCustomsPak { get; set; }
     public bool IsVanillaSave { get; set; }
@@ -74,11 +76,15 @@ public class SaveManager
             ? $"SaveBackup_{DateTime.Now:yyyyMMdd_HHmmss}"
             : $"Profile_{Sanitize(profileName)}_{DateTime.Now:yyyyMMdd_HHmmss}";
 
+        safeName += "_" + Guid.NewGuid().ToString("N")[..10];
         info.BackupId = safeName;
         info.ProfileName = string.IsNullOrWhiteSpace(profileName) ? reason : profileName.Trim();
 
         var targetDir = Path.Combine(BackupFolder, safeName);
         var saveSubDir = Path.Combine(targetDir, "SaveFiles");
+        Directory.CreateDirectory(targetDir);
+        var pending = Path.Combine(targetDir, "snapshot.pending");
+        File.WriteAllText(pending, "Incomplete snapshot");
         Directory.CreateDirectory(saveSubDir);
         info.Path = targetDir;
 
@@ -115,6 +121,7 @@ public class SaveManager
             catch (Exception ex)
             {
                 _logger.LogWarn($"[SAVES] Could not pair customs.pak.xen in snapshot: {ex.Message}");
+                throw;
             }
         }
         info.IsVanillaSave = !info.IncludesCustomsPak ||
@@ -123,16 +130,44 @@ public class SaveManager
 
         info.FileCount = count;
 
-        try
-        {
-            File.WriteAllText(
-                Path.Combine(targetDir, "snapshot.json"),
-                JsonSerializer.Serialize(info, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch { }
+        info.FileHashes = HashSnapshot(targetDir, out var bytes);
+        info.TotalBytes = bytes;
+        File.WriteAllText(Path.Combine(targetDir, "snapshot.json"),
+            JsonSerializer.Serialize(info, new JsonSerializerOptions { WriteIndented = true }));
+        File.Delete(pending);
 
         _logger.LogInfo($"[SAVES] Snapshot '{info.ProfileName}' saved ({count} files, customs.pak paired: {info.IncludesCustomsPak}).");
         return info;
+    }
+
+    private static Dictionary<string, string> HashSnapshot(string dir, out long bytes)
+    {
+        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bytes = 0;
+        foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(dir, file);
+            if (relative is "snapshot.json" or "snapshot.pending") continue;
+            using var stream = File.OpenRead(file);
+            hashes[relative] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+            bytes += stream.Length;
+        }
+        return hashes;
+    }
+
+    public static string VerifySnapshot(string dir)
+    {
+        if (File.Exists(Path.Combine(dir, "snapshot.pending"))) throw new InvalidDataException("Snapshot was interrupted.");
+        var meta = Path.Combine(dir, "snapshot.json");
+        var info = File.Exists(meta) ? JsonSerializer.Deserialize<SaveBackupInfo>(File.ReadAllText(meta)) : null;
+        if (info?.IncludesCustomsPak == true && !File.Exists(Path.Combine(dir, "customs.pak.xen")))
+            throw new InvalidDataException("Paired setlist is missing.");
+        var actual = HashSnapshot(dir, out _);
+        if (actual.Count == 0) throw new InvalidDataException("Snapshot is empty.");
+        if (info?.FileHashes == null) return "Legacy snapshot • no original hashes available.";
+        if (actual.Count != info.FileHashes.Count || info.FileHashes.Any(p => !actual.TryGetValue(p.Key, out var hash) || hash != p.Value))
+            throw new InvalidDataException("Snapshot files are missing or changed.");
+        return $"Verified {actual.Count} files against the original snapshot.";
     }
 
     public bool RestoreLatestBackup(string? gamePath = null)
@@ -156,6 +191,14 @@ public class SaveManager
 
         try
         {
+            VerifySnapshot(snapshotDir);
+            var pairedPak = Path.Combine(snapshotDir, "customs.pak.xen");
+            var targetPak = ResolveCustomsPakPath(gamePath);
+            if (File.Exists(pairedPak) && !Directory.Exists(Path.GetDirectoryName(targetPak)))
+                throw new IOException("Select the GH3 game folder before restoring a paired snapshot.");
+            if (HasSaves || File.Exists(targetPak))
+                BackupCurrentSaves("Before-Restore", gamePath: gamePath);
+
             // Support both new paired layout (SaveFiles/) and legacy flat backups
             var saveSrcDir = Directory.Exists(Path.Combine(snapshotDir, "SaveFiles"))
                 ? Path.Combine(snapshotDir, "SaveFiles")
@@ -179,8 +222,6 @@ public class SaveManager
             }
 
             // Also restore paired customs.pak.xen if included in snapshot!
-            var pairedPak = Path.Combine(snapshotDir, "customs.pak.xen");
-            var targetPak = ResolveCustomsPakPath(gamePath);
             if (File.Exists(pairedPak) && !string.IsNullOrEmpty(targetPak))
             {
                 var dataDir = Path.GetDirectoryName(targetPak);
@@ -220,6 +261,7 @@ public class SaveManager
 
         foreach (var dir in Directory.GetDirectories(BackupFolder).OrderByDescending(d => Directory.GetCreationTime(d)))
         {
+            if (File.Exists(Path.Combine(dir, "snapshot.pending"))) continue;
             var metaPath = Path.Combine(dir, "snapshot.json");
             if (File.Exists(metaPath))
             {

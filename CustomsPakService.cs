@@ -175,6 +175,33 @@ public static class CustomsPakService
     /// <summary>
     /// Reads all custom song entries from DATA\customs.pak.xen and returns a map keyed by songId (lowercase).
     /// </summary>
+    public static string[]? ReadSlotOrder(string gamePath)
+    {
+        lock (_pakLock)
+        {
+            try
+            {
+                var loaded = LoadCoreAssembly(gamePath);
+                if (loaded == null) return null;
+                var (asm, _) = loaded.Value;
+                var (_, _, qb) = DecompileCustomsPak(asm, Path.Combine(gamePath, "DATA", "customs.pak.xen"));
+                if (string.IsNullOrWhiteSpace(qb)) return null;
+                var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in ParseSongPropsFromQbText(qb))
+                {
+                    keys[entry.Checksum] = entry.SongId;
+                    keys[entry.SongId] = entry.SongId;
+                }
+                return LibraryVerification.ReadOrder(qb, keys);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Slot order unavailable: {ex.Message}");
+                return null;
+            }
+        }
+    }
+
     public static Dictionary<string, CustomsPakSongEntry> ReadSongMetadataMap(string gamePath)
     {
         var map = new Dictionary<string, CustomsPakSongEntry>(StringComparer.OrdinalIgnoreCase);

@@ -912,6 +912,24 @@ public class SignalingRelayService
         return okReq;
     }
 
+    public event Action<string, string, string, string>? OnLobbyNote;
+
+    public async Task<bool> SendLobbyNoteAsync(string target, string kind, string text)
+    {
+        // The general signaling fallback uses a public notification service. Keep player notes on the app relay.
+        if (!IsWorkerConfigured() || kind is not ("message" or "vote") || text.Length is 0 or > 280) return false;
+        var senderCode = NormalizeCode(AppConfig.Current.FriendCode);
+        var body = JsonSerializer.Serialize(new
+        {
+            type = "LOBBY_NOTE", senderCode, toCode = NormalizeCode(target), kind, text,
+            noteId = Guid.NewGuid().ToString("N"), timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        });
+        using var request = BuildSignedWorkerPost("/api/friends/signal", body, senderCode);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var result = await _http.SendAsync(request, timeout.Token);
+        return result.IsSuccessStatusCode;
+    }
+
     public Task<bool> SendLobbyReadyPacketAsync(string targetCode, string myCode, bool isReady)
     {
         var normMe = NormalizeCode(myCode);
@@ -1525,6 +1543,17 @@ public class SignalingRelayService
                 if (WasUnfriendedSince(tCode, msgTs)) return;
                 _friends.ProcessTrustUpgradeAccepted(tCode, tName, tAddr, tTok);
                 _logger?.LogInfo($"[SIGNALING] Remote friend {tName} ({tCode}) accepted trust upgrade!");
+            }
+            else if (type == "LOBBY_NOTE")
+            {
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (msgTs < now - 600 || msgTs > now + 60 || WasUnfriendedSince(sCode, msgTs)) return;
+                var id = mr.GetProperty("noteId").GetString();
+                var kind = mr.GetProperty("kind").GetString();
+                var text = mr.GetProperty("text").GetString();
+                if (id is { Length: 32 } && kind is "message" or "vote" && text is { Length: > 0 and <= 280 } &&
+                    NormalizeCode(mr.GetProperty("toCode").GetString() ?? "") == myNorm)
+                    OnLobbyNote?.Invoke(NormalizeCode(sCode), id, kind, text);
             }
             else if (type == "LOBBY_READY_STATE" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
             {

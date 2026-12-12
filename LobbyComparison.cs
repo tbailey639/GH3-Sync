@@ -13,8 +13,8 @@ public sealed class LobbyComparison
     public LobbyComparison(IEnumerable<CustomSongInfo> local, LibraryManifest remote, bool fullLibrary)
     {
         var comparer = StringComparer.OrdinalIgnoreCase;
-        LocalIds = local.Select(s => s.SongId).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(comparer);
-        var songs = remote.Songs.Where(s => !string.IsNullOrWhiteSpace(s.SongId))
+        LocalIds = local.Where(s => s.InstalledInGame != false).Select(s => s.SongId).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(comparer);
+        var songs = remote.Songs.Where(s => s.InstalledInGame != false && !string.IsNullOrWhiteSpace(s.SongId))
             .DistinctBy(s => s.SongId, comparer).ToList();
         var ids = songs.Select(s => s.SongId).ToHashSet(comparer);
         LocalOnly = LocalIds.Count(id => !ids.Contains(id));

@@ -49,9 +49,22 @@ Requirements on Windows x64:
 
 ```powershell
 dotnet publish GH3-Sync.csproj -c Release -r win-x64 --self-contained true
-powershell -NoProfile -ExecutionPolicy Bypass -File dist\build_and_sign.ps1
-bin\Release\net10.0-windows\win-x64\publish\GH3-Sync.exe --self-test
+dotnet run --project tools/RegressionTests/RegressionTests.csproj
+dotnet run --project tools/UiChecks/UiChecks.csproj
 ```
+
+The desktop build and isolated checks do not require installer signing. The maintainer's release scripts in `dist` are local. FFmpeg is separate from a clean checkout. To run the optional normalization check, append `-- "C:\path\to\ffmpeg.exe"` to the regression command. The application's `--self-test` is an integration suite that uses live services. Use a separate test profile for it.
+
+### Development branch guide
+
+- **Home** shows a tour recap, recent tracks, a daily pick, in-session alerts and queued downloads. Opt into Home at startup or keep My Customs. Ctrl+B toggles the sidebar. Ctrl+K searches commands, songs and friends.
+- **My Customs** retains the notebook. Album grid opens song details. Smart filters include unscored songs, full combos, projects and shared songs. Select All applies to the filtered list. Manual removals request Windows Recycle Bin where supported. A career snapshot does not include original song audio.
+- **Song Creator** offers simple mode and presets. Edit .chart supports existing single-guitar tracks, quarter-beat steps, sustains and undo/redo. Save a new file, then preview it. The Windows user's local queue is saved under `%LOCALAPPDATA%\GH3-Sync\studio-queue.json`, including project paths and selected cover data. Failed jobs stay queued.
+- **Soundcheck** measures project masters, skips unknown measurements and keeps originals. Select Cancel Soundcheck in Studio Tools to stop. The meter measures the project master before game mixing.
+- **Career Saves** records hashes for new snapshots. Verify checks those files. Older backups lack original hashes. A restore creates a snapshot of current files first when present.
+- **Lobby** compares installed IDs. Verify files and slots uses the connected peer's latest catalog. Older clients may lack slot data. Chat and votes require a connected trusted friend and two updated clients. Messages use the app relay inbox and are not private from the service operator. Delivery is not guaranteed. Reconnect and refresh the comparison to resume missing tracks.
+
+See [the development checklist](ROADMAP.md) for limitations and testing still needed.
 
 ---
 

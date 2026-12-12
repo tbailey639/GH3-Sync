@@ -190,6 +190,13 @@ public class AppConfigData
     public List<string> UnlockedAchievements { get; set; } = new(); // Hall of Fame achievement IDs
 
     public bool StreamerPrivacyMode { get; set; } = false;
+    public List<string> MatchHistory { get; set; } = new();
+    public double EffectLevel { get; set; } = 100;
+    public bool StartAtHome { get; set; }
+    public bool LargeControls { get; set; }
+    public bool PauseQueuedDownloads { get; set; }
+    public bool AlbumGrid { get; set; }
+    public bool SimpleCreator { get; set; }
     public bool CompactSetlistView { get; set; } = false;
     public string GroupByMode { get; set; } = "None"; // None, Artist, Tier
     public bool RequireHostDownloadApproval { get; set; } = false;

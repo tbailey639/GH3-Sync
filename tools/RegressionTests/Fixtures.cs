@@ -3,13 +3,14 @@ namespace GH3_Sync;
 // This project links only the two services under test. No WPF startup, network or real save files.
 internal static class Environment
 {
-    public enum SpecialFolder { ApplicationData }
+    public enum SpecialFolder { ApplicationData, MyDocuments }
     public static string Root { get; } = Directory.CreateTempSubdirectory("gh3-tests-").FullName;
     public static string GetFolderPath(SpecialFolder _) => Root;
 }
 
 public class LibraryManifest
 {
+    public string[]? SlotOrder { get; set; }
     public List<CustomSongInfo> Songs = [];
     public List<string> LobbySetlistIds = [];
     public int MaxLobbyAutoSyncSongs = 10;
@@ -18,6 +19,8 @@ public class LibraryManifest
 public class CustomSongInfo(string id)
 {
     public string SongId = id, Title = id, Artist = "", Charter = "", Year = "", Album = "";
+    public bool? InstalledInGame { get; set; }
+    public string PakHash = "", FsbHash = "";
     public bool IsInLobbySetlist;
 }
 
@@ -31,15 +34,17 @@ public class Gh3Service
     public List<CustomSongInfo> GetInstalledCustomSongs() => [];
 }
 
-public class SaveManager { public void BackupCurrentSaves(string reason) { } }
+
 public class SyncLogger
 {
+    public void LogError(string text, Exception ex) { }
     public void LogInfo(string text) { }
     public void LogWarn(string text) { }
 }
 
 public class AppConfig
 {
+    public string GamePath = "";
     public static AppConfig Current = new();
     public HashSet<string> KeptFriendSongIds = [];
     public static void MarkSongAsKept(string id) => Current.KeptFriendSongIds.Add(id);

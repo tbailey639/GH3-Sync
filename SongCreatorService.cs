@@ -268,11 +268,11 @@ public class SongCreatorService
             bool needTrim = meta.TrimStartSeconds > 0.1 || meta.TrimEndSeconds > 1.0;
             bool needFade = meta.FadeOutSeconds > 0.2;
             bool needLoudnorm = meta.NormalizeLoudness;
-            if (needTrim || needFade || needLoudnorm)
+            if (needTrim || needFade || needLoudnorm || audioExt.Equals(".flac", StringComparison.OrdinalIgnoreCase))
             {
                 onProgress?.Invoke(9, needTrim
-                    ? "Applying audio trim, fade-out & linear -13.5 LUFS master normalization..."
-                    : "Mastering audio loudness (-13.5 LUFS @ 48 kHz) to match official GH3 volume...");
+                    ? "Applying audio trim and master settings…"
+                    : $"Preparing 48 kHz audio • target {Loudness.Format(AppConfig.Current.AudioTargetLufs)} LUFS…");
                 var processedPath = TryPreprocessAudioWithFfmpeg(audioFullPath, targetDir, meta.TrimStartSeconds, meta.TrimEndSeconds, meta.FadeOutSeconds, needLoudnorm);
                 if (!string.IsNullOrEmpty(processedPath) && File.Exists(processedPath))
                 {
@@ -1181,7 +1181,7 @@ public class SongCreatorService
                 // Pass 1: measure true integrated LUFS / True Peak / LRA / Offset for linear two-pass normalization
                 try
                 {
-                    var p1Filters = new List<string>(baseFilters) { "loudnorm=I=-13.5:TP=-1.0:LRA=11:print_format=json" };
+                    var p1Filters = new List<string>(baseFilters) { $"loudnorm=I={Loudness.Format(AppConfig.Current.AudioTargetLufs)}:TP=-1.0:LRA=11:print_format=json" };
                     var psi1 = new System.Diagnostics.ProcessStartInfo
                     {
                         FileName = ff,
@@ -1211,7 +1211,7 @@ public class SongCreatorService
                             string mi = GetJ("input_i"), mtp = GetJ("input_tp"), mlra = GetJ("input_lra"), mth = GetJ("input_thresh"), moff = GetJ("target_offset");
                             if (!string.IsNullOrEmpty(mi) && !mi.Contains("inf", StringComparison.OrdinalIgnoreCase))
                             {
-                                loudnormFilter = $"loudnorm=I=-13.5:TP=-1.0:LRA=11:measured_I={mi}:measured_TP={mtp}:measured_LRA={mlra}:measured_thresh={mth}:offset={moff}:linear=true:print_format=summary";
+                                loudnormFilter = $"loudnorm=I={Loudness.Format(AppConfig.Current.AudioTargetLufs)}:TP=-1.0:LRA=11:measured_I={mi}:measured_TP={mtp}:measured_LRA={mlra}:measured_thresh={mth}:offset={moff}:linear=true:print_format=summary";
                             }
                         }
                     }
@@ -1219,7 +1219,7 @@ public class SongCreatorService
                 catch { }
 
                 if (string.IsNullOrEmpty(loudnormFilter))
-                    loudnormFilter = "loudnorm=I=-13.5:TP=-1.0:LRA=11:linear=true";
+                    loudnormFilter = $"loudnorm=I={Loudness.Format(AppConfig.Current.AudioTargetLufs)}:TP=-1.0:LRA=11:linear=true";
             }
 
             var pass2Filters = new List<string>(baseFilters);
@@ -1248,7 +1248,9 @@ public class SongCreatorService
             psi.ArgumentList.Add("2");
             psi.ArgumentList.Add(outPath);
             using var p = System.Diagnostics.Process.Start(psi);
-            p?.WaitForExit(90_000);
+            if (p == null) return null;
+            if (!p.WaitForExit(90_000)) { p.Kill(); return null; }
+            if (p.ExitCode != 0) return null;
 
             if (File.Exists(outPath) && new FileInfo(outPath).Length > 10_000)
             {

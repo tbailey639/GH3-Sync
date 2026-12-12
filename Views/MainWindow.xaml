@@ -63,7 +63,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="0"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- Brand -->
@@ -84,7 +84,8 @@
                 </StackPanel>
 
                 <!-- Right Actions + Animated GH3 Rock Meter -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Viewbox Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="8,0,0,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- Iconic GH3 Rock Meter Gauge -->
                     <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
                             CornerRadius="12" Padding="8,3" Margin="0,0,10,0" VerticalAlignment="Center"
@@ -125,7 +126,8 @@
                     <Button x:Name="HeaderSignInBtn" Content="🔑 Sign In" Style="{StaticResource BlueButton}" Padding="11,7" Margin="0,0,6,0" Visibility="Collapsed" Click="OpenAccountSignInBtn_Click"/>
                     <Button Content="▶ Launch GH3" Style="{StaticResource GreenButton}" Padding="13,7" Margin="0,0,8,0" Click="LaunchGh3Btn_Click"/>
                     <Button x:Name="HeaderUpdateBtn" Content="Check Updates" Style="{StaticResource OutlineButton}" Click="CheckUpdatesBtn_Click"/>
-                </StackPanel>
+                    </StackPanel>
+                </Viewbox>
             </Grid>
         </Border>
 
@@ -189,7 +191,7 @@
         <!-- ==================== MAIN BODY ==================== -->
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="228"/>
+                <ColumnDefinition x:Name="SidebarColumn" Width="228"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
@@ -288,6 +290,7 @@
 
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
                         <StackPanel>
+                            <RadioButton x:Name="NavHome" Style="{StaticResource NavButtonStyle}" Content="★  Home" Checked="Nav_Checked"/>
                             <TextBlock Text="LIBRARY" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSectionHeader}" Margin="18,6,0,6"/>
                             <RadioButton x:Name="NavCustoms" Style="{StaticResource NavButtonStyle}" IsChecked="True" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -308,6 +311,7 @@
                                 </StackPanel>
                             </RadioButton>
 
+                            <RadioButton x:Name="NavImport" Style="{StaticResource NavButtonStyle}" Content="●  Import &amp; Convert" Checked="Nav_Checked"/>
                             <TextBlock Text="MULTIPLAYER" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSectionHeader}" Margin="18,14,0,6"/>
                             <RadioButton x:Name="NavFriends" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -321,12 +325,7 @@
                                     <TextBlock Text="P2P Sync &amp; Lobby"/>
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="NavImport" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Ellipse Width="9" Height="9" Fill="#22C55E" Stroke="#DCFCE7" StrokeThickness="1" Margin="0,0,9,0"/>
-                                    <TextBlock Text="Import &amp; Convert"/>
-                                </StackPanel>
-                            </RadioButton>
+
 
                             <TextBlock Text="SYSTEM" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSectionHeader}" Margin="18,14,0,6"/>
                             <RadioButton x:Name="NavAccount" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked">
@@ -355,9 +354,62 @@
             <!-- CONTENT PAGES -->
             <Grid Grid.Column="1" Panel.ZIndex="1" ClipToBounds="True">
 
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20">
+                <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" Padding="24,20">
                     <Grid>
-
+                    <StackPanel x:Name="PageHome" Visibility="Collapsed">
+                        <TextBlock x:Name="HomeTitle" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                        <TextBlock x:Name="HomeSummary" FontSize="14" TextWrapping="Wrap" Margin="0,6,0,16" Foreground="{DynamicResource TextSecondary}"/>
+                        <WrapPanel Margin="0,0,0,12">
+                            <Button Content="▶ Launch GH3" Style="{StaticResource FlameButton}" Click="LaunchGh3Btn_Click" Margin="0,0,8,6"/>
+                            <Button Content="Import songs" Tag="import" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,8,6"/>
+                            <Button Content="Create a song" Tag="create" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,8,6"/>
+                            <Button Content="Play online" Tag="lobby" Style="{StaticResource BlueButton}" Click="HomeJump_Click" Margin="0,0,8,6"/>
+                            <Button Content="Save history" Tag="saves" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,8,6"/>
+                            <Button Content="Refresh" Style="{StaticResource OutlineButton}" Click="RefreshHome_Click" Margin="0,0,8,6"/>
+                        </WrapPanel>
+                        <Border Style="{StaticResource GhCard}" Padding="16">
+                            <StackPanel>
+                                <TextBlock Text="Getting started" FontWeight="Bold" FontSize="16" Foreground="{DynamicResource AccentFlameText}"/>
+                                <TextBlock x:Name="HomeSetup" Margin="0,6,0,10" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}"/>
+                                <WrapPanel>
+                                    <Button Content="Game settings" Tag="settings" Style="{StaticResource OutlineButton}" Click="HomeJump_Click" Margin="0,0,12,6"/>
+                                    <CheckBox x:Name="StartAtHome" Content="Open Home on startup" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                    <CheckBox x:Name="CouchMode" Content="Large controls" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                    <CheckBox x:Name="ReducedMotion" Content="Reduce motion" Click="HomeOptions_Click" VerticalAlignment="Center" Margin="0,0,12,6"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource GhCard}" Padding="16">
+                            <StackPanel>
+                                <TextBlock Text="Your tour" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                <TextBlock x:Name="TourRecap" Margin="0,8,0,12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                                <WrapPanel>
+                                    <Button Content="Copy recap" Style="{StaticResource OutlineButton}" Click="CopyRecap_Click" Margin="0,0,10,4"/>
+                                    <Button Content="Hall of Fame" Style="{StaticResource OutlineButton}" Click="HallOfFameBtn_Click" Margin="0,0,10,4"/>
+                                    <Button Content="Tournaments" Style="{StaticResource OutlineButton}" Click="TournamentBracketBtn_Click"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource GhCard}" Padding="16">
+                            <StackPanel>
+                                <TextBlock Text="Recently updated" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                <UniformGrid x:Name="RecentTiles" Columns="4" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource GhCard}" Padding="16">
+                            <StackPanel>
+                                <TextBlock Text="Downloads" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                <CheckBox x:Name="PauseDownloads" Content="Pause queued downloads after the current track" Click="HomeOptions_Click" Margin="0,8"/>
+                                <StackPanel x:Name="DownloadRows"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource GhCard}" Padding="16">
+                            <StackPanel>
+                                <TextBlock Text="Recent notifications" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                <TextBlock x:Name="HomeNotifications" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                     <!-- ==================== PAGE 1: MY CUSTOMS ==================== -->
                     <StackPanel x:Name="PageCustoms">
                         <views:StageHudProgressControl x:Name="PageCustoms_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
@@ -387,7 +439,7 @@
                                 <Button x:Name="StudioToolsMenuBtn" Content="🔧 Studio Tools ▾" Style="{StaticResource BlueButton}" Padding="11,6" Margin="0,0,6,0" Click="StudioToolsMenuBtn_Click" ToolTip="Soundcheck, Auto-Heal, Lag Calibration &amp; Scorecards">
                                     <Button.ContextMenu>
                                         <ContextMenu Background="#14121E" Foreground="White" BorderBrush="{DynamicResource BorderSubtle}">
-                                            <MenuItem Header="🔊 Soundcheck (-14 LUFS Batch Normalization)" Click="VolumeSoundcheckBtn_Click"/>
+                                            <MenuItem Header="🔊 Soundcheck (Batch Normalization)" Click="VolumeSoundcheckBtn_Click"/>
                                             <MenuItem Header="🩺 Auto-Heal Library &amp; PAK Integrity" Click="AutoHealLibraryBtn_Click"/>
                                             <MenuItem Header="⚖️ Chart Quality Scorecards &amp; Tier Analyzer" Click="CompareChartsBtn_Click"/>
                                             <MenuItem Header="🎯 Audio/Video Lag Calibration Mini-Game" Click="CalibrateLagBtn_Click"/>
@@ -412,21 +464,15 @@
 
                         <!-- Filter, Sort & Search Bar -->
                         <Border Style="{StaticResource GhCard}" Padding="12">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal">
+                            <WrapPanel>
+                                <WrapPanel Margin="0,8,14,0">
                                     <Button x:Name="FilterAllBtn" Content="All" Style="{StaticResource FlameButton}" Padding="11,6" Margin="0,0,6,0" Click="FilterSongs_Click" Tag="all"/>
                                     <Button x:Name="FilterCreatedBtn" Content="Made with Creator" Style="{StaticResource OutlineButton}" Padding="11,6" Margin="0,0,6,0" Click="FilterSongs_Click" Tag="created"/>
                                     <Button x:Name="FilterSyncedBtn" Content="Synced / Imported" Style="{StaticResource OutlineButton}" Padding="11,6" Margin="0,0,6,0" Click="FilterSongs_Click" Tag="synced"/>
                                     <Button x:Name="FilterFavBtn" Content="★ Favorites" Style="{StaticResource OutlineButton}" Padding="11,6" Margin="0,0,6,0" Click="FilterSongs_Click" Tag="favorites"/>
                                     <Button x:Name="FilterLobbyBtn" Content="Lobby Setlist (0/10)" Style="{StaticResource OutlineButton}" Padding="11,6" Click="FilterSongs_Click" Tag="lobby"/>
-                                </StackPanel>
-
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                </WrapPanel>
+                                <WrapPanel Margin="0,8,0,0">
                                     <Button x:Name="CompactViewBtn" Content="☰ Compact" Style="{StaticResource OutlineButton}" Padding="8,5" Margin="0,0,6,0" Click="CompactViewBtn_Click" ToolTip="Toggle Compact Setlist vs Full Visual Cards"/>
                                     <ComboBox x:Name="GroupByCombo" Width="118" Margin="0,0,6,0" SelectionChanged="GroupByCombo_SelectionChanged" SelectedIndex="0" ToolTip="Group library by Artist or 8-Tier GH3 Venue Tour">
                                         <ComboBoxItem Content="Group: None"/>
@@ -448,9 +494,22 @@
                                         <ComboBoxItem Content="Sort: Newest"/>
                                         <ComboBoxItem Content="Sort: Largest"/>
                                     </ComboBox>
-                                    <TextBox x:Name="SongSearchBox" Width="170" TextChanged="SongSearchBox_TextChanged" ToolTip="Search title, artist, or song ID (Ctrl+F)"/>
-                                </StackPanel>
-                            </Grid>
+                                    <TextBox x:Name="SongSearchBox" AutomationProperties.Name="Search by title, artist or song ID" Width="170" TextChanged="SongSearchBox_TextChanged" ToolTip="Search title, artist, or song ID (Ctrl+F)"/>
+                                    <Button Content="Clear" Click="ClearLibrary_Click" Style="{StaticResource OutlineButton}" Margin="6,0"/>
+                                <ComboBox x:Name="SmartPlaylist" Width="175" SelectedIndex="0" SelectionChanged="SongSortCombo_SelectionChanged" AutomationProperties.Name="Smart playlist">
+                                        <ComboBoxItem Content="All songs"/>
+                                        <ComboBoxItem Content="No recorded score"/>
+                                        <ComboBoxItem Content="Below five stars"/>
+                                        <ComboBoxItem Content="Full combos"/>
+                                        <ComboBoxItem Content="Missing artwork"/>
+                                        <ComboBoxItem Content="My projects"/>
+                                        <ComboBoxItem Content="Installed in GH3"/>
+                                        <ComboBoxItem Content="Shared with peer"/>
+                                    </ComboBox>
+                                    <CheckBox x:Name="AlbumGridMode" Content="Album grid" Click="AlbumGrid_Click" Margin="12,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LibraryCount" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}"/>
+                                </WrapPanel>
+                            </WrapPanel>
                         </Border>
 
                         <!-- Setlist Presets & Party Shuffle Bar -->
@@ -550,7 +609,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Margin="54,0,0,0">
+                                            <StackPanel Margin="82,0,0,0">
                                                 <TextBlock x:Name="CustomsTierHeader" Text="1. OPENING ACT • CUSTOM SETLIST" FontSize="26" FontWeight="Black" FontFamily="Impact, Arial Black" Foreground="#B91C1C"/>
                                                 <TextBlock x:Name="CustomsVenueSub" Text="BETTERGH3 CUSTOM SONGS • CAREER SCORES &amp; RATINGS" FontSize="11.5" FontWeight="Bold" Foreground="#78350F" Margin="2,0,0,0"/>
                                             </StackPanel>
@@ -571,7 +630,23 @@
                                         </Canvas>
 
                                         <!-- Ruled Paper Song List Container -->
-                                        <StackPanel Grid.Row="1" x:Name="SongsListPanel" Margin="0,0,0,8"/>
+                                        <views:SongList x:Name="SongsListPanel" PreviewMouseWheel="SongList_Wheel" Grid.Row="1" Margin="0,0,0,8" MaxHeight="550"
+                                            Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch"
+                                            ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                                            VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                            VirtualizingPanel.ScrollUnit="Pixel" AutomationProperties.Name="Filtered custom songs">
+                                            <views:SongList.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem">
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="ListBoxItem">
+                                                                <ContentPresenter HorizontalAlignment="Stretch"/>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </views:SongList.ItemContainerStyle>
+                                        </views:SongList>
 
                                         <!-- Bottom Controller Navigation Pills Bar (UP/DOWN, SELECT, BONUS, DOWNLOADS) -->
                                         <Border Grid.Row="2" Background="#ECE4D0" BorderBrush="#D8CEB7" BorderThickness="0,1.5,0,0" Padding="16,10">
@@ -619,7 +694,19 @@
                     <StackPanel x:Name="PageCreator" Visibility="Collapsed">
                         <views:StageHudProgressControl x:Name="PageCreator_StageHud" Visibility="Collapsed" Margin="0,0,0,12"/>
                         <TextBlock Text="ONOGAMI Song Creator" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
-
+                        <WrapPanel Margin="0,0,0,12">
+                            <CheckBox x:Name="SimpleCreator" Content="Simple mode" Click="CreatorOptions_Click" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                            <ComboBox x:Name="ChartPreset" Width="180" SelectedIndex="0" SelectionChanged="ChartPreset_Changed" AutomationProperties.Name="Chart style preset">
+                                <ComboBoxItem Content="Choose a preset"/>
+                                <ComboBoxItem Content="Beginner"/>
+                                <ComboBoxItem Content="Classic"/>
+                                <ComboBoxItem Content="Shred"/>
+                                <ComboBoxItem Content="Bass"/>
+                                <ComboBoxItem Content="Party"/>
+                            </ComboBox>
+                            <Button Content="Edit .chart" Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="EditTimeline_Click"/>
+                            <TextBlock Text="1  Choose audio    •    2  Preview    •    3  Compile" VerticalAlignment="Center" Margin="14,0" Foreground="{DynamicResource TextSecondary}"/>
+                        </WrapPanel>
                         <!-- Compiler & Auto-Install Bar -->
                         <Border Style="{StaticResource GhCard}" Background="{DynamicResource CardSuccessBg}" BorderBrush="{DynamicResource CardSuccessBorder}" Padding="14">
                             <Grid>
@@ -715,7 +802,7 @@
                                     </Grid.ColumnDefinitions>
 
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Audio File (.mp3, .wav, .ogg) *" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Audio File (.mp3, .wav, .ogg, .flac) *" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right" Content="▶ Preview" Style="{StaticResource OutlineButton}" Margin="6,0,0,0" Click="PreviewCreatorAudioBtn_Click"/>
                                             <Button DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="6,0,0,0" Click="BrowseAudioBtn_Click"/>
@@ -915,7 +1002,7 @@
                                         </DockPanel>
                                         <!-- Audio Mastering: Loudness Norm (-14 LUFS), Trim/Fade, Sync Offset -->
                                         <WrapPanel VerticalAlignment="Center">
-                                            <CheckBox x:Name="CrNormalizeLoudnessChk" IsChecked="True" Content="Normalize Volume (-14 LUFS)" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Matches official Guitar Hero III loudness automatically via FFmpeg EBU R128"/>
+                                            <CheckBox x:Name="CrNormalizeLoudnessChk" IsChecked="True" Content="Normalize Volume (settings target)" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Matches official Guitar Hero III loudness automatically via FFmpeg EBU R128"/>
                                             <CheckBox x:Name="CrFadeOutChk" IsChecked="False" Content="2s Smooth Fade-Out" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Applies a 2-second fade-out at the Trim Out point"/>
                                             <TextBlock Text="Sync Offset (ms):" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                             <TextBox x:Name="CrOffsetBox" Width="54" Text="0" Padding="5,2" Margin="0,0,14,0" ToolTip="Shift generated notes earlier (negative) or later (positive) in milliseconds"/>
@@ -968,7 +1055,7 @@
                                 </Grid>
 
                                 <!-- Exclusive Enhancements (Compact 2-Column Stage Features) -->
-                                <UniformGrid Columns="2" Margin="0,12,0,0">
+                                <UniformGrid x:Name="CreatorEnhancements" Columns="2" Margin="0,12,0,0">
                                     <CheckBox x:Name="CrStadiumChantsChk" Content="🏟️ Stadium Sing-Along &amp; Crowd Chants" IsChecked="True" Margin="0,0,12,6"/>
                                     <CheckBox x:Name="CrBossBattleChk" Content="⚡ Boss Battle Duel (Power-Ups)" IsChecked="False" Margin="0,0,0,6"/>
                                     <CheckBox x:Name="CrSignCharterChk" Content="🔏 Cryptographic Charter Signature (.gh3sig)" IsChecked="True" Margin="0,0,12,6"/>
@@ -978,7 +1065,7 @@
 
                                 <!-- Actions + Interactive Editable Batch Queue -->
                                 <StackPanel Margin="0,16,0,0">
-                                    <StackPanel Orientation="Horizontal">
+                                    <WrapPanel>
                                         <Button x:Name="CreateSongSubmitBtn" Content="Create &amp; Compile Song" Style="{StaticResource FlameButton}" Padding="20,10" FontSize="13.5" Click="CreateSongBtn_Click"/>
                                         <Button x:Name="CreatorPreviewHighwayBtn" Content="🎸 Preview Highway" Style="{StaticResource BlueButton}" Margin="8,0,0,0" Click="CreatorPreviewHighwayBtn_Click" ToolTip="Preview your uploaded or newly generated chart on a live 5-fret highway"/>
                                         <Button x:Name="AddToQueueBtn" Content="+ Add to Batch Queue" Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="AddToQueueBtn_Click"/>
@@ -986,7 +1073,7 @@
                                         <Button x:Name="RunQueueBtn" Content="Compile Batch Queue (0)" Style="{StaticResource GreenButton}" Margin="8,0,0,0" Visibility="Collapsed" Click="RunQueueBtn_Click"/>
                                         <Button x:Name="ClearQueueBtn" Content="Clear Queue" Style="{StaticResource OutlineButton}" Margin="6,0,0,0" Visibility="Collapsed" Click="ClearQueueBtn_Click"/>
                                         <TextBlock x:Name="CrProgressLabel" Text="" FontSize="12" Foreground="{DynamicResource CardWarnTitle}" VerticalAlignment="Center" Margin="14,0,0,0"/>
-                                    </StackPanel>
+                                    </WrapPanel>
 
                                     <Border x:Name="BatchQueueContainer" Visibility="Collapsed" Margin="0,12,0,0"
                                             Background="{DynamicResource BgCardHover}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="12">
@@ -1382,7 +1469,38 @@
                             </Grid>
                         </Border>
 
+                        <Expander Header="Match history • Local results" Foreground="{DynamicResource TextPrimary}" Expanded="MatchHistory_Expanded" Margin="0,0,0,12">
+                            <Border Style="{StaticResource GhCard}" Padding="14">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <Button Content="Record win" Tag="Win" Style="{StaticResource GreenButton}" Click="RecordMatch_Click" Margin="0,0,8,0"/>
+                                        <Button Content="Record loss" Tag="Loss" Style="{StaticResource OutlineButton}" Click="RecordMatch_Click" Margin="0,0,8,0"/>
+                                        <Button Content="Draw" Tag="Draw" Style="{StaticResource OutlineButton}" Click="RecordMatch_Click" Margin="0,0,8,0"/>
+                                        <Button Content="Undo latest" Tag="Undo" Style="{StaticResource OutlineButton}" Click="RecordMatch_Click"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="RecentMatches" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" Margin="0,10,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </Expander>
+                        <Button x:Name="PauseBatch" Content="Stop after current song" HorizontalAlignment="Left" Style="{StaticResource OutlineButton}" Click="PauseBatch_Click" Visibility="Collapsed" Margin="0,0,0,8"/>
                         <!-- Lobby Readiness Banner + Auto-Sync Action -->
+                        <Expander x:Name="LobbyNotes" Visibility="Collapsed" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
+                            <Border Style="{StaticResource GhCard}" Padding="12">
+                                <StackPanel>
+                                    <TextBlock Text="Both players need the updated app. Messages and votes are stored by the GH3-Sync relay." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="NoteFeed" TextWrapping="Wrap" Margin="0,8" Foreground="{DynamicResource TextPrimary}"/>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <Button DockPanel.Dock="Right" Content="Send" Click="SendNote_Click" Style="{StaticResource BlueButton}" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="NoteInput" MaxLength="280" AutomationProperties.Name="Message to connected friend"/>
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="Vote for next song" Tag="vote" Click="SendNote_Click" Style="{StaticResource OutlineButton}" Margin="8,0,0,0"/>
+                                        <ComboBox x:Name="VoteSong" DisplayMemberPath="Title" SelectedValuePath="SongId" AutomationProperties.Name="Shared song"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="VoteResult" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource AccentFlameText}"/>
+                                </StackPanel>
+                            </Border>
+                        </Expander>
                         <Border x:Name="LobbyMatchBanner" Visibility="Collapsed" CornerRadius="8" Padding="12" Margin="0,0,0,12" Background="{DynamicResource CardSuccessBg}" BorderBrush="{DynamicResource CardSuccessBorder}" BorderThickness="1">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -1390,8 +1508,8 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock x:Name="LobbyMatchTitle" Text="100% Lobby Matched — Ready for Online Match!" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource CardSuccessTitle}"/>
-                                    <TextBlock x:Name="LobbyMatchSub" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessFg}" Margin="0,2,0,0"/>
+                                    <TextBlock x:Name="LobbyMatchTitle" TextWrapping="Wrap" Text="Comparing song IDs…" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource CardSuccessTitle}"/>
+                                    <TextBlock x:Name="LobbyMatchSub" TextWrapping="Wrap" Text="" FontSize="12" Foreground="{DynamicResource CardSuccessFg}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <CheckBox x:Name="FilterMissingOnlyChk" Content="Only Show Songs I Don't Have" Margin="0,0,10,0" Checked="FilterMissingOnly_Changed" Unchecked="FilterMissingOnly_Changed" ToolTip="Hide songs you already have and show only missing tracks to sync"/>
@@ -1402,6 +1520,10 @@
                             </Grid>
                         </Border>
 
+                        <DockPanel Margin="0,0,0,8">
+                            <Button x:Name="VerifyLibraryButton" DockPanel.Dock="Left" Content="Verify files and slots" Style="{StaticResource OutlineButton}" Click="VerifyLibrary_Click" Margin="0,0,12,0"/>
+                            <TextBlock Text="Compare chart and audio files with the connected player's last scan." VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}"/>
+                        </DockPanel>
                         <TextBlock x:Name="PeerCompareStatus" Text="" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,8"/>
 
                         <!-- Guitar Hero III Authentic Setlist Notebook Stage Container -->
@@ -1429,7 +1551,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Margin="54,0,0,0">
+                                            <StackPanel Margin="82,0,0,0">
                                                 <TextBlock x:Name="Gh3TierHeader" Text="4. LOBBY SETLIST" FontSize="26" FontWeight="Black" FontFamily="Impact, Arial Black" Foreground="#B91C1C"/>
                                                 <TextBlock x:Name="Gh3VenueSub" Text="HEAD-TO-HEAD ONLINE SHOWDOWN • SYNCED TRACKS" FontSize="11.5" FontWeight="Bold" Foreground="#78350F" Margin="2,0,0,0"/>
                                             </StackPanel>
@@ -1800,6 +1922,10 @@
                                 <StackPanel>
                                     <TextBlock Text="Stage Animations &amp; Sound Effects" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SettingsAnimationsChk" Content="Enable Stage Spotlights &amp; UI Animations" IsChecked="True" Margin="0,0,0,6" Checked="SettingsAnimationsChk_Changed" Unchecked="SettingsAnimationsChk_Changed"/>
+                                    <DockPanel Margin="0,6,0,10">
+                                        <TextBlock Text="Effect volume" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" Margin="0,0,12,0"/>
+                                        <Slider x:Name="EffectLevel" Minimum="0" Maximum="100" Value="100" Width="170" HorizontalAlignment="Left" AutomationProperties.Name="Sound effect volume" ValueChanged="EffectLevel_Changed"/>
+                                    </DockPanel>
                                     <CheckBox x:Name="SettingsSfxChk" Content="Enable GH3 Sound Effects" IsChecked="True" Checked="SettingsSfxChk_Changed" Unchecked="SettingsSfxChk_Changed"/>
                                 </StackPanel>
                             </Border>
@@ -1811,7 +1937,7 @@
                                         <Border DockPanel.Dock="Right" Background="#0C4A6E" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
                                             <TextBlock x:Name="GpuTelemetryStatusBadge" Text="HARDWARE ACCELERATED" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" FontFamily="Consolas"/>
                                         </Border>
-                                        <TextBlock Text="⚡ Hardware GPU Acceleration" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentCyanText}"/>
+                                        <TextBlock Text="⚡ Hardware GPU Acceleration" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
                                     </DockPanel>
 
                                     <Grid Margin="0,0,0,10">
@@ -1829,9 +1955,9 @@
                                     <!-- Visual Effects Quality Profile -->
                                     <TextBlock Text="Stage Visual Effects Quality Profile" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,4"/>
                                     <UniformGrid Columns="3" Margin="0,0,0,10">
-                                        <RadioButton x:Name="QualityUltraRadio" Content="Ultra (144Hz + Spotlights + Particles)" GroupName="QualityGroup" IsChecked="True" Checked="QualityRadio_Checked" Margin="0,0,6,0"/>
-                                        <RadioButton x:Name="QualityBalancedRadio" Content="Balanced (60Hz + LED Meters)" GroupName="QualityGroup" Checked="QualityRadio_Checked" Margin="0,0,6,0"/>
-                                        <RadioButton x:Name="QualityBatteryRadio" Content="Battery Saver (30Hz Static)" GroupName="QualityGroup" Checked="QualityRadio_Checked"/>
+                                        <RadioButton x:Name="QualityUltraRadio" Content="Ultra (144Hz + Spotlights + Particles)" GroupName="QualityGroup" Foreground="{DynamicResource TextPrimary}" IsChecked="True" Checked="QualityRadio_Checked" Margin="0,0,6,0"/>
+                                        <RadioButton x:Name="QualityBalancedRadio" Content="Balanced (60Hz + LED Meters)" GroupName="QualityGroup" Foreground="{DynamicResource TextPrimary}" Checked="QualityRadio_Checked" Margin="0,0,6,0"/>
+                                        <RadioButton x:Name="QualityBatteryRadio" Content="Battery Saver (30Hz Static)" GroupName="QualityGroup" Foreground="{DynamicResource TextPrimary}" Checked="QualityRadio_Checked"/>
                                     </UniformGrid>
 
                                     <!-- Detected Hardware Telemetry Banner -->
@@ -2188,6 +2314,7 @@
                             <Border Style="{StaticResource GhCard}">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
+                                        <Button DockPanel.Dock="Right" Content="Export diagnostics" Style="{StaticResource OutlineButton}" Click="ExportDiagnostics_Click" Margin="8,0,0,0"/>
                                         <Button DockPanel.Dock="Right" Content="Refresh Logs" Style="{StaticResource OutlineButton}" Padding="10,4" Click="RefreshLogsBtn_Click"/>
                                         <TextBlock Text="Diagnostic Logs" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                                     </DockPanel>
