@@ -198,6 +198,7 @@ public class AppConfigData
     public bool LargeControls { get; set; }
     public bool PauseQueuedDownloads { get; set; }
     public bool AlbumGrid { get; set; }
+    public bool AutoSaveStudioDrafts { get; set; }
     public bool SimpleCreator { get; set; }
     public bool CompactSetlistView { get; set; } = false;
     public string GroupByMode { get; set; } = "None"; // None, Artist, Tier

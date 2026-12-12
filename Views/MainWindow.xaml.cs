@@ -421,6 +421,7 @@ public partial class MainWindow : Window
     {
         InitializeDashboard();
         RestoreStudioQueue();
+        InitializeDrafts();
         Title = $"GH3-Sync v{UpdateService.CurrentAppVersion}";
         if (HeaderVersionBadge != null) HeaderVersionBadge.Text = $"v{UpdateService.CurrentAppVersion}";
 
@@ -4068,11 +4069,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        int revision = _creatorRevision;
         UrlImportBtn.IsEnabled = false;
         CrProgressLabel.Text = "Grabbing audio & cover art via yt-dlp...";
         try
         {
-            var res = await _ytDlp.DownloadAudioFromUrlAsync(url, s => Dispatcher.Invoke(() => CrProgressLabel.Text = s));
+            var res = await _ytDlp.DownloadAudioFromUrlAsync(url, s => Dispatcher.Invoke(() => { if (revision == _creatorRevision) CrProgressLabel.Text = s; }));
+            if (revision != _creatorRevision) return;
             if (res.Success)
             {
                 CrAudioPathBox.Text = res.AudioPath;
@@ -4097,12 +4100,14 @@ public partial class MainWindow : Window
 
     private async void FetchCreatorMetaBtn_Click(object sender, RoutedEventArgs e)
     {
+        int revision = _creatorRevision;
         FetchCreatorMetaBtn.IsEnabled = false;
         PageCreator_StageHud.Report(20, "FETCHING METADATA & ALBUM ART", "Querying Deezer HD (1000×1000), Apple iTunes, and embedded tags...");
         CrProgressLabel.Text = "Fetching album art & track metadata...";
         try
         {
             var res = await _albumMeta.FetchMetadataAndCoverAsync(CrTitleBox.Text.Trim(), CrArtistBox.Text.Trim(), CrAudioPathBox?.Text?.Trim());
+            if (revision != _creatorRevision) return;
             if (res.Found)
             {
                 if (!string.IsNullOrWhiteSpace(res.Title)) CrTitleBox.Text = res.Title;
@@ -4351,7 +4356,9 @@ public partial class MainWindow : Window
     private async Task DetectBpmInternalAsync(string audioPath)
     {
         BpmStatusLabel.Text = "Analyzing tempo & beats...";
+        int revision = _creatorRevision;
         var res = await Task.Run(() => _audioAnalysis.AnalyzeAudio(audioPath));
+        if (revision != _creatorRevision || CrAudioPathBox.Text != audioPath) return;
         if (res.Success)
         {
             CrBpmBox.Text = res.Bpm.ToString("F1");
@@ -4797,6 +4804,10 @@ public partial class MainWindow : Window
 
     private void ClearCreatorFormBtn_Click(object sender, RoutedEventArgs e)
     {
+        SaveDraftIfChanged();
+        _creatorRevision++;
+        _editingQueueIndex = -1;
+        AddToQueueBtn.Content = "+ Add to Batch Queue";
         CrAudioPathBox.Text = "";
         CrChartPathBox.Text = "";
         CrTitleBox.Text = "";
@@ -4812,6 +4823,9 @@ public partial class MainWindow : Window
         _creatorTrimStartSec = 0.0;
         _creatorTrimEndSec = 0.0;
         _creatorCoverArtBytes = null;
+        _creatorCoverArtPath = null;
+        UpdateTrimSummaryLabel();
+        CrPreviewStartLabel.Text = "Menu Preview Start: 5.0s";
         _creatorArtworkCandidates?.Clear();
         CrArtImg1.Source = null;
         CrArtImg2.Source = null;

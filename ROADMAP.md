@@ -40,7 +40,10 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 - [x] Add simple mode, five chart presets, .chart single-guitar note editing across existing difficulties, sustains, undo/redo and save-as-copy.
 - [x] Persist the local batch queue, retain failed jobs and link Chart Doctor from song details.
 - [x] Copy and paste four beats of fretted notes across difficulties with grouped undo. Set tempo and named sections in existing chart blocks.
-- [ ] Add waveform timeline, loop playback, selective regeneration, project version history and full form autosave.
+- [x] Show a tempo-aware waveform, loop the visible four beats and regenerate a selected lower-difficulty passage from Expert.
+- [x] Add manual draft history and optional autosave for Song Creator inputs, artwork, preview and trim settings.
+- [x] Save optional project versions containing the selected source audio, chart and draft. Verify SHA-256 and restore to a separate folder.
+- [ ] Verify playback on real hardware, including charts with offsets, and add timing anchor support. Validate source recovery with large multi-stem projects.
 
 ## 8. Community and statistics
 - [x] Add score recap, copyable stats and a daily challenge using actual installed tracks.

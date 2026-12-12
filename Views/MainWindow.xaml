@@ -729,6 +729,20 @@
                             <Button Content="Edit .chart" Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="EditTimeline_Click"/>
                             <TextBlock Text="1  Choose audio    •    2  Preview    •    3  Compile" VerticalAlignment="Center" Margin="14,0" Foreground="{DynamicResource TextSecondary}"/>
                         </WrapPanel>
+                        <Expander Header="Draft history" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10">
+                            <StackPanel Margin="8,6">
+                                <TextBlock Text="Versions keep form settings, local file paths and selected artwork. Save with files also copies audio and chart into a local archive. Restore opens an independent draft." TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                                <WrapPanel Margin="0,6">
+                                    <CheckBox x:Name="DraftAuto" VerticalAlignment="Center" Content="Autosave every 15s (last 10)" Click="DraftAuto_Click" Margin="0,0,10,0"/>
+                                    <Button Style="{StaticResource OutlineButton}" Content="Save version" Click="DraftSave_Click"/>
+                                    <Button Style="{StaticResource OutlineButton}" Content="Save with files" Click="SourceSave_Click" Margin="6,0,0,0" ToolTip="Archive selected audio and chart with this draft. Uses extra disk space."/>
+                                    <ComboBox x:Name="DraftList" Width="230" Margin="6,0" AutomationProperties.Name="Studio draft versions"/>
+                                    <Button Style="{StaticResource OutlineButton}" Content="Restore" Click="DraftRestore_Click"/>
+                                    <Button Style="{StaticResource OutlineButton}" Content="Delete" Margin="6,0" Click="DraftDelete_Click"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="DraftStatus" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"/>
+                            </StackPanel>
+                        </Expander>
                         <!-- Compiler & Auto-Install Bar -->
                         <Border Style="{StaticResource GhCard}" Background="{DynamicResource CardSuccessBg}" BorderBrush="{DynamicResource CardSuccessBorder}" Padding="14">
                             <Grid>

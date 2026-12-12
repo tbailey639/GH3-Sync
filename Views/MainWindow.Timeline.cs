@@ -28,7 +28,7 @@ public partial class MainWindow
         var chart = new ChartTimeline(File.ReadLines(source, new System.Text.UTF8Encoding(false, true)));
         var panel = new StackPanel { Margin = new Thickness(22) };
         var editor = new Window { Owner = this, Title = "ONOGAMI • " + Path.GetFileName(source),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Width = 930, Height = 580, MinWidth = 740, MinHeight = 400,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Width = 930, Height = 710, MinWidth = 740, MinHeight = 400,
             Background = Background, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         var tools = new WrapPanel();
         panel.Children.Add(tools);
@@ -39,6 +39,7 @@ public partial class MainWindow
         var status = LabelText("");
         status.Margin = new Thickness(4, 10, 4, 10);
         panel.Children.Add(status);
+        var refreshAudio = AddTimelineAudio(editor, panel, chart, source);
         var grid = new UniformGrid { Rows = 5, Columns = 17, Height = 208 };
         panel.Children.Add(grid);
         var hint = LabelText("Each column is ¼ beat. Choose a sustain and click to add a note. Click again to remove. Off-grid notes stay in the file.");
@@ -64,6 +65,7 @@ public partial class MainWindow
                 {
                     chart.SetMarker(beat * chart.Resolution, tempo, box.Text);
                     box.Text = chart.ReadMarker(beat * chart.Resolution, tempo);
+                    if (tempo) refreshAudio(beat);
                     hint.Text = $"Updated {name} at beat {beat + 1}.";
                 }
                 catch (Exception ex) { hint.Text = ex.Message; }
@@ -80,6 +82,7 @@ public partial class MainWindow
         var names = new[] { "G", "R", "Y", "B", "O" };
         void Draw()
         {
+            refreshAudio(beat);
             grid.Children.Clear();
             foreach (var (tempo, box) in inputs)
                 if (box.IsEnabled) box.Text = chart.ReadMarker(beat * chart.Resolution, tempo);
@@ -145,6 +148,26 @@ public partial class MainWindow
             }
             catch (Exception ex) { hint.Text = ex.Message; }
         }));
+        if (chart.Tracks.Contains("ExpertSingle") && chart.Tracks.Length > 1)
+        {
+            var rebuild = ActionButton("Rebuild from Expert", () =>
+            {
+                var target = (string)track.SelectedItem;
+                if (GuitarHeroModalDialog.Show($"Replace fretted notes in {target}, beats {beat + 1}–{beat + 4}, with a simplified Expert pattern? Undo reverses the whole edit.",
+                    "Rebuild four beats", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                try
+                {
+                    var count = chart.RebuildDifficultyWindow(target, beat * chart.Resolution);
+                    Draw();
+                    hint.Text = $"Rebuilt {count} notes from Expert. Sustains stop at the next note or end of the window.";
+                }
+                catch (Exception ex) { hint.Text = ex.Message; }
+            });
+            rebuild.ToolTip = "Choose Easy, Medium or Hard to regenerate only these four beats.";
+            rebuild.IsEnabled = (string)track.SelectedItem != "ExpertSingle";
+            track.SelectionChanged += (_, _) => rebuild.IsEnabled = (string)track.SelectedItem != "ExpertSingle";
+            tools.Children.Add(rebuild);
+        }
         bool saved = false;
         panel.Children.Add(ActionButton("Save new copy and use in Song Creator", () =>
         {

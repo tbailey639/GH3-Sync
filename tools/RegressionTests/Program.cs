@@ -71,6 +71,24 @@ timed.Step(false);
 timed.Step(false);
 Check(timed.ReadMarker(0, true) == "120" && timed.ReadMarker(0, false) == "", "undo event insert and replacement");
 
+string[] layered = [..chartLines[..^1], "  48 = S 2 192", "  768 = N 1 24", "}"];
+var scale = new ChartTimeline(layered);
+Check(scale.RebuildDifficultyWindow("EasySingle", 0) == 1 && scale.Lines.Contains("  48 = S 2 192") &&
+    scale.Notes("EasySingle").SequenceEqual([(0L,1,0L),(768L,1,24L)]), "rebuild four beats keeps boundary and star power");
+scale.Step(false);
+Check(scale.Lines.SequenceEqual(layered), "single undo for rebuilt passage");
+var openNotes = new ChartTimeline([..chartLines[..^1], "  48 = N 7 0", "}"]);
+try { openNotes.RebuildDifficultyWindow("EasySingle", 0); throw new Exception("modified notes replaced"); }
+catch (InvalidOperationException) { Check(!openNotes.Changed, "rebuild refuses open notes"); }
+var variable = new ChartTimeline([..chartLines, "[SyncTrack]", "{", "  0 = B 120000", "  240 = B 60000", "}"]);
+var positions = variable.AudioGrid(0);
+Check(positions[5] == 0.625 && positions[16] == 3.375 && variable.AudioGrid(4)[0] == positions[16], "tempo change inside beat and contiguous windows");
+variable.SetMarker(240, true, "120");
+Check(variable.AudioGrid(0)[16] == 2, "tempo edits retime preview");
+variable.Step(false);
+Check(variable.AudioGrid(0)[16] == 3.375, "undo retimes preview");
+var shifted = new ChartTimeline(["Offset = -0.25", ..timed.Lines]);
+Check(shifted.AudioGrid(0)[0] == -0.25, "negative chart offset");
 var game = new Gh3Service();
 TemporarySessionService Open()
 {
@@ -88,10 +106,47 @@ try
         foreach (var arg in new[] { "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", source }) psi.ArgumentList.Add(arg);
         using var gen = System.Diagnostics.Process.Start(psi)!;
         await gen.WaitForExitAsync();
+        var preview = await TimelineAudio.DecodeAsync(args[0], source, shifted.AudioGrid(0), 0.5, default);
+        Check(preview.Wave.Length == 44 + 44100 * 4 && preview.Peaks.Take(20).All(v => v == 0) &&
+            preview.Peaks.Skip(20).All(v => v > 0.05), "loop length and silence before audio starts");
+        var muted = await TimelineAudio.DecodeAsync(args[0], source, variable.AudioGrid(4), 0, default);
+        Check(muted.Wave.Skip(44).All(b => b == 0) && muted.Peaks[0] > 0 && muted.Peaks[^1] == 0, "mute preserves waveform and pads final loop");
+        try { await TimelineAudio.DecodeAsync(args[0], source, positions, 1, new CancellationToken(true)); throw new Exception("cancel ignored"); }
+        catch (OperationCanceledException) { Check(true, "cancel preview"); }
         var before = await Loudness.ProcessAsync(args[0], source, -16, default, resultPath);
         var after = await Loudness.ProcessAsync(args[0], resultPath, -16, default);
         Check(before.Outside(-16) && Math.Abs(after.Integrated + 16) < 1 && File.Exists(source), $"FFmpeg {before.Integrated} to {after.Integrated} LUFS");
     }
+    var folder = Path.Combine(game.GamePath, "drafts");
+    var history = new StudioHistory(folder);
+    var draft = new StudioDraft { Artist = "artist", Bpm = "12.", Year = "", Stems = true, Cover = [4,5,6], TrimIn = 1.75 };
+    history.Save(draft, false);
+    var copy = history.Load(history.List().Single());
+    Check(copy.Cover is [4,5,6] && (copy with { Cover = draft.Cover }) == draft, "draft preserves incomplete text, art and trim");
+    File.WriteAllText(Path.Combine(folder, "other.auto.json"), "unrelated");
+    for (int n = 0; n < 12; n++) history.Save(draft with { Title = n.ToString() }, true);
+    Check(history.List().Count == 11 && history.List().Single(v => !v.Auto) != null &&
+        File.Exists(Path.Combine(folder, "other.auto.json")), "ten autosaves plus manual history");
+    Check(history.List().Any(v => history.Load(v).Title == "11"), "latest autosave retained");
+    var audioSource = Path.Combine(folder, "take.wav");
+    var noteSource = Path.Combine(folder, "take.chart");
+    File.WriteAllText(audioSource, "original audio");
+    File.WriteAllText(noteSource, "original chart");
+    history.SaveSources(draft with { Audio = audioSource, Chart = noteSource, Upload = true });
+    var fullVersion = history.List().Single(v => v.Sources);
+    File.WriteAllText(audioSource, "new audio");
+    File.Delete(noteSource);
+    var recovered = history.RestoreSources(fullVersion, folder);
+    Check(File.ReadAllText(recovered.Audio) == "original audio" && File.ReadAllText(recovered.Chart) == "original chart"
+        && File.ReadAllText(audioSource) == "new audio", "recover sources in separate folder without changing current audio");
+    using (var zip = System.IO.Compression.ZipFile.Open(fullVersion.Path, System.IO.Compression.ZipArchiveMode.Update))
+    {
+        zip.GetEntry("notes.chart")!.Delete();
+        using var output = new StreamWriter(zip.CreateEntry("notes.chart").Open());
+        output.Write("changed");
+    }
+    try { history.RestoreSources(fullVersion, folder); throw new Exception("damaged version restored"); }
+    catch (InvalidDataException) { Check(Directory.GetDirectories(folder).Length == 1, "reject changed chart and clean partial copy"); }
     var saves = new SaveManager(new(), game.GamePath);
     Directory.CreateDirectory(SaveManager.SaveFolder);
     var career = Path.Combine(SaveManager.SaveFolder, "s000.d");

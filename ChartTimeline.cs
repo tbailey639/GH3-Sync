@@ -126,6 +126,63 @@ public sealed class ChartTimeline
         Replace(first, i - first, output.ToArray());
     }
 
+    public int RebuildDifficultyWindow(string track, long tick)
+    {
+        var (gap, maxFret, chord) = track switch
+        {
+            "HardSingle" => (Resolution / 2, 4, 2),
+            "MediumSingle" => (Resolution * 3 / 4, 3, 2),
+            "EasySingle" => (Resolution, 2, 1),
+            _ => throw new InvalidOperationException("Choose Easy, Medium or Hard to rebuild from Expert.")
+        };
+        long limit = checked(tick + 4L * Resolution);
+        var expert = CopyBar("ExpertSingle", tick);
+        if (expert.Length == 0) throw new InvalidOperationException("No fretted Expert notes in these four beats.");
+        var (start, end) = Range(track);
+        int first = start;
+        long At(int index)
+        {
+            var evt = Event.Match(lines[index]);
+            if (!evt.Success || !long.TryParse(evt.Groups[1].Value, out var time))
+                throw new InvalidDataException("Unsupported event in this track.");
+            return time;
+        }
+        while (first < end && At(first) < tick) first++;
+        int after = first;
+        var events = new List<(long Tick, string Line)>();
+        while (after < end && At(after) < limit)
+        {
+            var line = lines[after];
+            if (!Note.IsMatch(line))
+            {
+                if (Regex.IsMatch(line, @"=\s*N\s+"))
+                    throw new InvalidOperationException("Open or modified notes in the destination need manual editing.");
+                events.Add((At(after), line));
+            }
+            after++;
+        }
+        if (Notes(track).Any(n => n.Tick < tick && n.Length > tick - n.Tick))
+            throw new InvalidOperationException("An earlier sustain crosses this window. Choose an earlier beat.");
+        int added = 0;
+        long last = -gap;
+        var groups = expert.GroupBy(n => n.Offset).OrderBy(g => g.Key).ToArray();
+        for (int i = 0; i < groups.Length; i++)
+        {
+            var group = groups[i];
+            if (group.Key - last < gap) continue;
+            last = group.Key;
+            long next = groups.Skip(i + 1).FirstOrDefault(g => g.Key - last >= gap)?.Key ?? limit - tick;
+            foreach (var n in group.OrderBy(n => n.Fret).DistinctBy(n => Math.Min(maxFret, n.Fret)).Take(chord))
+            {
+                long at = tick + n.Offset;
+                events.Add((at, $"  {at} = N {Math.Min(maxFret, n.Fret)} {Math.Min(n.Length, next - n.Offset)}"));
+                added++;
+            }
+        }
+        Replace(first, after - first, events.OrderBy(e => e.Tick).Select(e => e.Line).ToArray());
+        return added;
+    }
+
     private static readonly Regex Tempo = new(@"^B\s+(\d+)\s*$");
     private static readonly Regex Section = new("^E\\s+\"section\\s+([^\"]+)\"\\s*$", RegexOptions.IgnoreCase);
 
@@ -169,6 +226,51 @@ public sealed class ChartTimeline
             payload = $"E \"section {value}\"";
         }
         Replace(index, existing.Length == 0 ? 0 : 1, [$"  {tick} = {payload}"]);
+    }
+
+    // Audio positions at each of the sixteen grid columns and the end of the loop.
+    public double[] AudioGrid(long beat)
+    {
+        var (start, end) = Range("SyncTrack");
+        double seconds = 0;
+        var offset = lines.FirstOrDefault(s => Regex.IsMatch(s, @"^\s*Offset\s*=", RegexOptions.IgnoreCase));
+        if (offset != null && (!double.TryParse(offset.Split('=', 2)[1].Trim().Trim('"'),
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds)
+            || !double.IsFinite(seconds))) throw new InvalidDataException("Unsupported chart offset.");
+
+        var changes = new List<(long Tick, int Rate)>();
+        for (int i = start; i < end; i++)
+        {
+            var evt = Event.Match(lines[i]);
+            if (!evt.Success) continue;
+            var body = evt.Groups[2].Value;
+            if (Regex.IsMatch(body, @"^A\s")) throw new InvalidDataException("Audio preview does not support timing anchors.");
+            if (!Regex.IsMatch(body, @"^B\s")) continue;
+            var tempo = Tempo.Match(body);
+            if (!tempo.Success || !int.TryParse(tempo.Groups[1].Value, out var rate) || rate <= 0 ||
+                !long.TryParse(evt.Groups[1].Value, out var tick) || changes.Count > 0 && tick < changes[^1].Tick)
+                throw new InvalidDataException("Check tempo order and BPM values.");
+            changes.Add((tick, rate));
+        }
+        if (changes.Count == 0 || changes[0].Tick != 0)
+            throw new InvalidDataException("Set BPM at beat 1 for audio preview.");
+        double[] grid = new double[17];
+        int current = 0;
+        long last = 0;
+        double Elapsed(long at) => (at - last) * 60000d / Resolution / changes[current].Rate;
+        for (int i = 0; i < grid.Length; i++)
+        {
+            long target = checked(beat * Resolution + (long)i * Resolution / 4);
+            while (current + 1 < changes.Count && changes[current + 1].Tick <= target)
+            {
+                long next = changes[current + 1].Tick;
+                seconds += Elapsed(next);
+                last = next;
+                current++;
+            }
+            grid[i] = seconds + Elapsed(target);
+        }
+        return grid;
     }
 
     public void Step(bool forward)
