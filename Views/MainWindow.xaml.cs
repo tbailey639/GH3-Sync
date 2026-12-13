@@ -9409,6 +9409,11 @@ public partial class MainWindow : Window
 
     private async void HandleRemotePeerReadyChanged(string peerCode, bool isReady)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            await Dispatcher.InvokeAsync(() => HandleRemotePeerReadyChanged(peerCode, isReady));
+            return;
+        }
         _isRemoteLobbyReady = isReady;
         UpdateLobbyReadyUi();
 

@@ -256,6 +256,15 @@ public static class UnifiedControllerService
                 snap.Frets[4] = (b & XInputNative.A) != 0;
                 snap.WhammyNormalized = Math.Clamp(Math.Max(Math.Abs((int)xState.Gamepad.sThumbLX), Math.Abs((int)xState.Gamepad.sThumbLY)) / 32768.0, 0.0, 1.0);
                 snap.StarPowerPressed = snap.BackPressed;
+                if (forMenu)
+                {
+                    double lx = xState.Gamepad.sThumbLX / 32768.0;
+                    double ly = xState.Gamepad.sThumbLY / 32768.0;
+                    snap.StrumUp |= ly > 0.45;
+                    snap.StrumDown |= ly < -0.45;
+                    snap.MenuLeft |= lx < -0.45;
+                    snap.MenuRight |= lx > 0.45;
+                }
             }
             else
             {
@@ -347,9 +356,18 @@ public static class UnifiedControllerService
                 bool r2Pressed = btnR2Bit || (isSony && r2Axis > 0.22);
 
                 // Left Stick deflection for Whammy Bar
-                double lx = Math.Abs(NormalizeAxisSigned(ji.dwXpos, caps.wXmin, caps.wXmax));
-                double ly = Math.Abs(NormalizeAxisSigned(ji.dwYpos, caps.wYmin, caps.wYmax));
+                double slx = NormalizeAxisSigned(ji.dwXpos, caps.wXmin, caps.wXmax);
+                double sly = NormalizeAxisSigned(ji.dwYpos, caps.wYmin, caps.wYmax);
+                double lx = Math.Abs(slx);
+                double ly = Math.Abs(sly);
                 snap.WhammyNormalized = Math.Clamp(Math.Max(lx, ly), 0.0, 1.0);
+                if (forMenu && useGamepadLayout)
+                {
+                    snap.StrumUp |= sly < -0.45;
+                    snap.StrumDown |= sly > 0.45;
+                    snap.MenuLeft |= slx < -0.45;
+                    snap.MenuRight |= slx > 0.45;
+                }
 
                 // Right Stick Y axis (winmm dwRpos: top = -1, bottom = +1, so negate for up = +1, down = -1)
                 double rawRightY = -NormalizeAxisSigned(ji.dwRpos, caps.wRmin, caps.wRmax);
