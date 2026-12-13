@@ -167,16 +167,15 @@
             <!-- Footer Action Buttons -->
             <Border Grid.Row="5" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="20,14" CornerRadius="0,0,14,14">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                        <Button x:Name="AskToPlayTogetherBtn" Content="🎸 Ask to Play Together!" Style="{StaticResource FlameButton}" Padding="16,8" Margin="0,0,8,0" Click="AskToPlayTogetherBtn_Click" ToolTip="Send real-time multiplayer session invite: '[You] wants to ROCK OUT with you!'"/>
+                    <Button DockPanel.Dock="Right" Content="Close" Style="{StaticResource OutlineButton}" Padding="14,8" HorizontalAlignment="Right" Click="CloseBtn_Click"/>
+                    <WrapPanel Orientation="Horizontal">
+                        <Button x:Name="AskToPlayTogetherBtn" Content="🎸 Invite" Style="{StaticResource FlameButton}" Padding="16,8" Margin="0,0,8,0" Click="AskToPlayTogetherBtn_Click" ToolTip="Send real-time multiplayer session invite: '[You] wants to ROCK OUT with you!'"/>
                         <Button x:Name="SyncSongsBtn" Content="⚡ Sync Songs" Style="{StaticResource GreenButton}" Padding="14,8" Margin="0,0,8,0" Click="SyncSongsBtn_Click"/>
-                        <Button x:Name="RequestTrustUpgradeBtn" Content="⭐ Request Trust Upgrade" Style="{StaticResource FlameButton}" Padding="14,8" Margin="0,0,8,0" Click="RequestTrustUpgradeBtn_Click"/>
+                        <Button x:Name="RequestTrustUpgradeBtn" Content="⭐ Request trusted friendship" Style="{StaticResource FlameButton}" Padding="14,8" Margin="0,0,8,0" Click="RequestTrustUpgradeBtn_Click"/>
                         <Button x:Name="AddRegularFriendBtn" Content="➕ Add Friend" Style="{StaticResource OutlineButton}" Padding="14,8" Margin="0,0,8,0" Click="AddRegularFriendBtn_Click"/>
                         <Button x:Name="AddTrustedFriendBtn" Content="⭐ Add Trusted Friend" Style="{StaticResource FlameButton}" Padding="14,8" Margin="0,0,8,0" Click="AddTrustedFriendBtn_Click"/>
                         <Button x:Name="ManageSavesBtn" Content="💾 Career Saves" Style="{StaticResource BlueButton}" Padding="14,8" Margin="0,0,8,0" Click="ManageSavesBtn_Click"/>
-                    </StackPanel>
-
-                    <Button DockPanel.Dock="Right" Content="Close" Style="{StaticResource OutlineButton}" Padding="14,8" HorizontalAlignment="Right" Click="CloseBtn_Click"/>
+                    </WrapPanel>
                 </DockPanel>
             </Border>
         </Grid>

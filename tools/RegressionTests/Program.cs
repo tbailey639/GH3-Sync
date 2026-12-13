@@ -6,6 +6,16 @@ static void Check(bool ok, string label)
     Console.WriteLine("PASS " + label);
 }
 
+var proposal = new FriendRequestItem();
+Check(proposal.IsPending("Incoming", "Friend") && !proposal.GrantsTrust(true), "regular request cannot grant trust");
+proposal.IsTrustedRequest = true;
+Check(!proposal.GrantsTrust(false) && proposal.GrantsTrust(true), "trusted request requires both approvals");
+proposal.RequestType = "TrustUpgrade";
+Check(proposal.IsPending("Incoming", "TrustUpgrade") && !proposal.IsPending("Outgoing", "TrustUpgrade") &&
+    !proposal.IsPending("Incoming", "Friend"), "upgrade distinct from ordinary acceptance");
+proposal.Status = "Declined";
+Check(!proposal.IsPending("Incoming", "TrustUpgrade") && !proposal.GrantsTrust(true), "declined request stays inactive");
+
 static async Task VerifyLibraryRefresh()
 {
     var scans = new LibraryRefresh<int>();
@@ -102,6 +112,9 @@ await QueueChecks.Run(Check);
 var localPolicy = new DownloadQueuePolicy(false, true);
 Check(!localPolicy.NotifyPeer && !localPolicy.CanStart(false), "local queue blocks relay notification and automatic downloads");
 Check(localPolicy.Include(true, true, true) && !localPolicy.Include(false, true, false), "manual start only includes selected song");
+Check(new[] { 401, 403, 429 }.All(code => DownloadQueuePolicy.PeerFailure((System.Net.HttpStatusCode)code) != null)
+    && DownloadQueuePolicy.PeerFailure(System.Net.HttpStatusCode.NotFound) == null,
+    "peer failures stop the batch while a missing song stays item-specific");
 var regularPolicy = new DownloadQueuePolicy(false, false);
 Check(regularPolicy.Include(false, false, false) && !regularPolicy.Include(true, false, false), "canceled song stays on hold during automatic sync");
 Check(!new DownloadQueuePolicy(true, false).CanStart(true), "global pause blocks manual download from queue");
@@ -143,6 +156,58 @@ for (int idx = 0; idx < 55; idx++) alerts.Add("Alert", idx.ToString(), time);
 Check(alerts.Filter("", false).Count() == 50 && alerts.Filter("", true).First().Detail == "54", "bounded notification history");
 alerts.Clear();
 Check(!alerts.Filter("", false).Any() && alerts.Unread == 0, "privacy clears notices");
+var taps = new CalibrationSamples();
+Check(taps.Add(2, -10) && !taps.Add(2, 20) && !taps.Add(3, 221) && taps.Recommendation == null,
+    "calibration ignores repeated taps and out-of-window input");
+taps.Add(3, 15);
+taps.Add(4, 25);
+taps.Add(5, 200);
+Check(taps.Recommendation == 20, "even tap count uses median midpoint");
+taps.Clear();
+Check(taps.Recommendation == null && taps.Count == 0, "calibration restart drops old samples");
+var telemetry = new ControllerSamples();
+telemetry.Observe(new() { Connected = true, Backend = "PlayStation HID", MenuX = -.5 }, 0);
+for (int i = 0; i <= 8; i++)
+{
+    telemetry.Observe(new() { Connected = true, Backend = "PlayStation HID", MenuX = i / 10d }, i * 10);
+    if (i < 8) Check(telemetry.Report(i * 10).FrequencyHz == 0, $"no fabricated rate at {i} intervals");
+}
+Check(telemetry.Report(80) is { FrequencyHz: 100, JitterMs: 0, TotalPackets: 9 }, "observed input rate from timed changes");
+Check(telemetry.Report(600).FrequencyHz == 0, "idle controller clears stale rate");
+telemetry.Observe(new() { Connected = true, Backend = "XInput" }, 610);
+Check(telemetry.Report(610).TotalPackets == 0, "switching controller clears samples");
+telemetry.Observe(new(), 620);
+Check(!telemetry.Report(620).IsConnected, "disconnect clears tester");
+var analogInput = new MenuInput();
+var stickPad = new UnifiedControllerSnapshot { Connected = true, EffectiveGamepadMode = true };
+analogInput.Read(stickPad, 0);
+stickPad.MenuX = .8;
+Check(analogInput.Read(stickPad, 10) == MenuAction.Right && analogInput.Read(stickPad, 300) == MenuAction.None &&
+    analogInput.Read(stickPad, 320) == MenuAction.Right, "left stick tap and delayed first repeat");
+stickPad.MenuY = .82;
+Check(analogInput.Read(stickPad, 380) == MenuAction.None && analogInput.Read(stickPad, 1720) == MenuAction.Right &&
+    analogInput.Read(stickPad, 1776) == MenuAction.Right, "diagonal stability and accelerated hold");
+stickPad.MenuX = 0;
+Check(analogInput.Read(stickPad, 1780) == MenuAction.Up && analogInput.Read(stickPad, 1860) == MenuAction.None,
+    "turn resets navigation ramp");
+double Travel(int rate)
+{
+    var motion = new StickMotion();
+    motion.Sample(-1);
+    return Enumerable.Range(0, rate).Sum(_ => motion.Advance(1d / rate));
+}
+Check(Math.Abs(Travel(30) - Travel(144)) < .01 && Travel(60) > 1100, "consistent scroll at 30, 60 and 144 Hz");
+var scrollMotion = new StickMotion();
+scrollMotion.Sample(.21);
+Check(!scrollMotion.Moving, "right stick drift ignored");
+scrollMotion.Sample(.65);
+Check(scrollMotion.Advance(.016) < 0, "right stick up scrolls up");
+scrollMotion.Sample(-1);
+Check(scrollMotion.Advance(.016) > 0 && scrollMotion.Advance(2) <= 50, "reverse immediately and cap stalled frames");
+scrollMotion.Sample(0);
+for (int i = 0; i < 20; i++) scrollMotion.Advance(.016);
+Check(!scrollMotion.Moving, "release settles to idle");
+
 var menu = new MenuInput();
 var pad = new UnifiedControllerSnapshot { Connected = true, Backend = "XInput", EffectiveGamepadMode = true, RawButtonsMask = XInputNative.A };
 Check(menu.Read(pad, 0) == MenuAction.None, "ignore held controller buttons on activation");
@@ -297,6 +362,34 @@ Check(!rule.Matches(track, _ => ["party"]), "installed playlist excludes unknown
 
 var peer = new LibraryManifest { Songs = [new("A"), new("B"), new("C")], LobbySetlistIds = ["a", "B"] };
 CustomSongInfo[] local = [new("a"), new("B")];
+var joinGate = new LobbyJoinGate();
+Check(joinGate.Accept("B", 0) && !joinGate.Accept("b", 100) && joinGate.Accept("B", 5500),
+    "repeated incoming lobby joins coalesce without blocking later requests");
+var hostReady = new LobbyReadiness();
+var guestReady = new LobbyReadiness();
+hostReady.Select("guest");
+guestReady.Select("host");
+var hStamp = hostReady.SetLocal(true, 100000);
+var gStamp = guestReady.SetLocal(true, 100000);
+Check(!hostReady.Receive("other", true, gStamp, 100010) &&
+    !hostReady.Receive("guest", true, 1000, 100010), "ignore unrelated and stale readiness");
+Check(guestReady.Receive("host", true, hStamp, 100010) && !guestReady.CanLaunch &&
+    !hostReady.CanLaunch, "one-way ready cannot launch without confirmation");
+Check(hostReady.Confirm("guest", hStamp) && !hostReady.CanLaunch &&
+    hostReady.Receive("guest", true, gStamp, 100020) && guestReady.Confirm("host", gStamp) &&
+    hostReady.CanLaunch && guestReady.CanLaunch, "two clients converge with opposite receipt ordering");
+var launchRevision = hostReady.Revision;
+Check(!hostReady.Receive("guest", true, gStamp, 100030) && !hostReady.Confirm("guest", hStamp) &&
+    hostReady.Revision == launchRevision, "duplicate delivery cannot restart countdown");
+Check(hostReady.TakeReceipt("guest", gStamp) && !hostReady.TakeReceipt("guest", gStamp) &&
+    !hostReady.TakeReceipt("other", gStamp) && hostReady.Revision == launchRevision,
+    "delayed direct response allows one relay receipt without a countdown echo");
+var canceledStamp = guestReady.SetLocal(false, 100040);
+Check(hostReady.Receive("guest", false, canceledStamp, 100045) && !hostReady.CanLaunch &&
+    hostReady.Revision != launchRevision && !guestReady.CanLaunch &&
+    !hostReady.Receive("guest", true, gStamp, 100050), "cancel interrupts countdown and overrides late ready");
+hostReady.Select("another");
+Check(!hostReady.Remote && !hostReady.Local && !hostReady.Confirm("guest", hStamp), "peer switch invalidates ready receipts");
 var outgoingCompare = new LobbyCompareAttempt(false);
 Check(outgoingCompare.Announce && outgoingCompare.TryAlternate() && !outgoingCompare.Announce &&
     !outgoingCompare.TryAlternate(), "one lobby announcement and bounded fallback");
@@ -308,6 +401,9 @@ Check(OfflineQueuedSong.Enqueue(keepQueue, new() { FriendCode = "A", SongId = "S
     keepQueue.Single() is { OnHold: true, KeepForever: true }, "upgrade queue to keep without duplicate or unpausing");
 Check(System.Text.Json.JsonSerializer.Deserialize<OfflineQueuedSong>(
     System.Text.Json.JsonSerializer.Serialize(keepQueue[0]))!.KeepForever, "preserve keep across restart");
+Check(System.Text.Json.JsonSerializer.Deserialize<OfflineQueuedSong>(
+    System.Text.Json.JsonSerializer.Serialize(keepQueue[0]))!.LogId == keepQueue[0].LogId &&
+    new OfflineQueuedSong().LogId != keepQueue[0].LogId, "queue diagnostic ID survives restart and distinguishes transfers");
 var lobby = new LobbyComparison(local, peer, false);
 Check(!lobby.SameIds && lobby.PeerOnly == 1 && lobby.Missing.Count == 0, "lobby match with extra peer song");
 Check(new LobbyComparison(local, peer, true).Missing.Single().SongId == "C", "full selection");
@@ -590,10 +686,28 @@ try
         Check(Open().CurrentState.Songs.Single().SongId == "temp", "records recovery before install");
         File.WriteAllText(chart, "temp");
         File.WriteAllText(game.CustomsPakPath, "changed");
-    });
+    }, "regular");
+    AppConfig.Current.Friends.Add(("regular", false));
+    AppConfig.Current.Friends.Add(("trusted", true));
+    Check(!Open().KeepSongPermanently("temp") && service.KeepAllSongsPermanently() == 0, "regular sync survives restart as temporary only");
     var snapshot = service.CurrentState.PreSessionCustomsPakBackup;
+    Check(service.PrepareForLaunch() && service.CurrentState.Active && File.Exists(chart) &&
+        File.ReadAllText(snapshot) == "original" && File.ReadAllText(game.CustomsPakPath) == "changed",
+        "launch preserves live lobby chart, merged index and backup");
+    var testBankPath = Path.Combine(game.GamePath, "bank.fsb.xen");
+    var indexFile = Path.Combine(game.GamePath, "bank.dat.xen");
+    File.WriteAllText(testBankPath, "audio");
+    Check(!LibraryVerification.HasGameAudio(game.GamePath, "bank"), "bank alone is incomplete");
+    File.WriteAllText(indexFile, "index");
+    Check(LibraryVerification.HasGameAudio(game.GamePath, "bank"), "installed audio needs no creator project");
+    File.WriteAllText(testBankPath, "");
+    Check(!LibraryVerification.HasGameAudio(game.GamePath, "bank"), "empty bank triggers warning");
     service.InstallTemporarySong("fixture", new("kept"), () =>
-        File.WriteAllText(Path.Combine(game.GamePath, "kept_song.pak.xen"), "chart"));
+        File.WriteAllText(Path.Combine(game.GamePath, "kept_song.pak.xen"), "chart"), "trusted");
+    Check(service.CanKeepSong("kept") && !service.CanKeepSong("temp"), "mixed session keeps only trusted songs");
+    AppConfig.Current.Friends.Remove(("trusted", true));
+    Check(!service.KeepSongPermanently("kept"), "removed friend cannot authorize Keep");
+    AppConfig.Current.Friends.Add(("trusted", true));
     var busyAudio = Path.Combine(game.GamePath, "temp.fsb.xen");
     using (File.Open(busyAudio, FileMode.Create, FileAccess.Write, FileShare.None))
     {
@@ -605,6 +719,7 @@ try
     service.EndSessionAndCleanup();
     Check(service.CurrentState.CleanupPending && File.Exists(snapshot) && File.Exists(chart), "missing kept audio preserves recovery");
     File.WriteAllText(Path.Combine(game.GamePath, "kept.fsb.xen"), "audio");
+    Check(!service.PrepareForLaunch() && File.Exists(snapshot), "pending recovery blocks launch without retrying cleanup");
     var preserved = File.ReadAllBytes(snapshot);
     File.WriteAllText(snapshot, "corrupt");
     service.EndSessionAndCleanup();
@@ -628,10 +743,21 @@ try
     service.InstallTemporarySong("fixture", new("another"), () => File.AppendAllText(game.CustomsPakPath, "\nanother"));
     Open().EndSessionAndCleanup();
     Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept\nunrelated", "preserve unrelated edits across sync and restart");
+    service = Open();
+    service.InstallTemporarySong("fixture", new("temp"), () => File.WriteAllText(chart, "temp"), "regular");
+    service.InstallTemporarySong("fixture", new("bulk"), () =>
+    {
+        File.WriteAllText(Path.Combine(game.GamePath, "bulk_song.pak.xen"), "chart");
+        File.WriteAllText(Path.Combine(game.GamePath, "bulk.fsb.xen"), "audio");
+    }, "trusted");
+    Check(service.KeepAllSongsPermanently() == 1 && File.Exists(snapshot) && service.CurrentState.Active,
+        "bulk Keep preserves mixed session recovery");
+    Check(Open().EndSessionAndCleanup() is (1, 1, _) && !File.Exists(chart) &&
+        File.Exists(Path.Combine(game.GamePath, "bulk.fsb.xen")), "mixed cleanup removes only regular song");
     File.WriteAllText(snapshot, "stale");
     AppConfig.Current.KeptFriendSongIds.Clear();
     Open().ReconcileLibraryIntegrity();
-    Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept\nunrelated", "orphan snapshot leaves newer library alone");
+    Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept\nunrelated\nbulk", "orphan snapshot leaves newer library alone");
 }
 finally
 {

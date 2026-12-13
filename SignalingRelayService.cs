@@ -127,7 +127,9 @@ public class SignalingRelayService
             ? (IsWorkerWebSocketConnected ? "Cloudflare D1 + DO WebSocket" : "Cloudflare D1 HTTPS")
             : "Rendezvous Signaling + Direct P2P";
 
-    public event Action<string, bool>? OnPeerReadyChanged;
+    public event Action<string, bool, long, bool>? OnPeerReadyChanged;
+    public event Action<string, long>? OnReadyReceipt;
+    public Func<string, bool, long, Task<bool>>? DirectReady { get; set; }
     public event Action<string, int, List<string>>? OnPeerRouletteRoll;
     public event Action<string, string, string>? OnPeerActivityUpdated;
     public event Action<string, string>? OnPeerHypeSfx;
@@ -814,7 +816,7 @@ public class SignalingRelayService
         catch { return false; }
     }
 
-    public Task<bool> SendFriendRequestPacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress, string senderToken, bool isTrusted = true)
+    public Task<bool> SendFriendRequestPacketAsync(string targetCode, string senderCode, string senderUsername, string senderAddress, string senderToken, bool isTrusted = false)
     {
         var normSender = NormalizeCode(senderCode);
         var normTarget = NormalizeCode(targetCode);
@@ -838,7 +840,7 @@ public class SignalingRelayService
         var normTarget = NormalizeCode(targetCode);
         return DispatchSignalAsync(normTarget, normSender, "gh3sync-req", new
         {
-            type = "TRUST_UPGRADE_REQUEST",
+            type = "TRUST_UPGRADE_REQUEST", isTrusted = true,
             senderCode = normSender,
             toCode = normTarget,
             senderUsername = senderUsername ?? "Player",
@@ -855,7 +857,7 @@ public class SignalingRelayService
         var normTarget = NormalizeCode(targetCode);
         return DispatchSignalAsync(normTarget, normMe, "gh3sync-ack", new
         {
-            type = "TRUST_UPGRADE_ACCEPT",
+            type = "TRUST_UPGRADE_ACCEPT", isTrusted = true,
             senderCode = normMe,
             toCode = normTarget,
             targetCode = normMe,
@@ -867,13 +869,13 @@ public class SignalingRelayService
         });
     }
 
-    public Task<bool> SendFriendAcceptPacketAsync(string senderCode, string myCode, string myUsername, string myAddress, string myToken)
+    public Task<bool> SendFriendAcceptPacketAsync(string senderCode, string myCode, string myUsername, string myAddress, string myToken, bool isTrusted)
     {
         var normMe = NormalizeCode(myCode);
         var normTarget = NormalizeCode(senderCode);
         return DispatchSignalAsync(normTarget, normMe, "gh3sync-ack", new
         {
-            type = "FRIEND_ACCEPT",
+            type = "FRIEND_ACCEPT", isTrusted,
             senderCode = normMe,
             toCode = normTarget,
             targetCode = normMe,
@@ -930,7 +932,7 @@ public class SignalingRelayService
         return result.IsSuccessStatusCode;
     }
 
-    public Task<bool> SendLobbyReadyPacketAsync(string targetCode, string myCode, bool isReady)
+    public Task<bool> SendLobbyReadyPacketAsync(string targetCode, string myCode, bool isReady, long readyStamp)
     {
         var normMe = NormalizeCode(myCode);
         var normTarget = NormalizeCode(targetCode);
@@ -939,7 +941,7 @@ public class SignalingRelayService
             type = "LOBBY_READY_STATE",
             senderCode = normMe,
             toCode = normTarget,
-            isReady,
+            isReady, readyStamp,
             timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         });
     }
@@ -959,7 +961,28 @@ public class SignalingRelayService
         });
     }
 
-    public void TriggerPeerReadyChanged(string code, bool isReady) => OnPeerReadyChanged?.Invoke(code, isReady);
+    public void TriggerPeerReadyChanged(string code, bool isReady, long stamp = 0) =>
+        OnPeerReadyChanged?.Invoke(NormalizeCode(code), isReady, stamp, false);
+
+    // Receipts travel only on the existing socket. Never persist or acknowledge a receipt.
+    public async Task SendReadyReceiptAsync(string peer, long stamp)
+    {
+        var ws = _activeWs;
+        if (ws?.State != WebSocketState.Open) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new {
+                kind = "forward", toCode = peer,
+                payload = new { type = "LOBBY_READY_RECEIPT", senderCode = NormalizeCode(AppConfig.Current.FriendCode),
+                    toCode = peer, readyStamp = stamp }
+            });
+            await _wsSendLock.WaitAsync(timeout.Token);
+            try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, timeout.Token); }
+            finally { _wsSendLock.Release(); }
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or InvalidOperationException) { }
+    }
     public void TriggerPeerRouletteRoll(string code, int seed, List<string> songIds) => OnPeerRouletteRoll?.Invoke(code, seed, songIds);
     public void TriggerPlayInvite(string code, string username, string address) => OnPeerPlayInvite?.Invoke(code, username, address);
 
@@ -1502,7 +1525,7 @@ public class SignalingRelayService
             string sName = mr.TryGetProperty("senderUsername", out var sn) ? sn.GetString() ?? "Friend" : "Friend";
             string sAddr = mr.TryGetProperty("senderAddress", out var sa) ? sa.GetString() ?? "" : "";
             string sTok = mr.TryGetProperty("senderToken", out var st) ? st.GetString() ?? "" : "";
-            bool isTrusted = !mr.TryGetProperty("isTrusted", out var it) || it.GetBoolean();
+            bool isTrusted = mr.TryGetProperty("isTrusted", out var it) && it.GetBoolean();
             long msgTs = mr.TryGetProperty("timestamp", out var tsP) && tsP.TryGetInt64(out var pTs) ? pTs : 0;
 
             string tCode = mr.TryGetProperty("targetCode", out var tc) ? tc.GetString() ?? "" : sCode;
@@ -1512,6 +1535,17 @@ public class SignalingRelayService
 
             var myNorm = NormalizeCode(AppConfig.Current.FriendCode);
 
+            if (type is "LOBBY_READY_STATE" or "LOBBY_READY_RECEIPT" or "LOBBY_SESSION_JOIN")
+            {
+                if (!mr.TryGetProperty("toCode", out var recipient) || NormalizeCode(recipient.GetString() ?? "") != myNorm) return;
+                if (msgTs > 0 && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (double)msgTs) > 60) return;
+            }
+            if (type == "LOBBY_READY_RECEIPT")
+            {
+                if (mr.TryGetProperty("readyStamp", out var receipt) && receipt.TryGetInt64(out long stamp))
+                    OnReadyReceipt?.Invoke(NormalizeCode(sCode), stamp);
+                return;
+            }
             if (type == "UNFRIEND" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
             {
                 _friends.ReceiveUnfriend(sCode);
@@ -1535,7 +1569,7 @@ public class SignalingRelayService
             else if (type == "FRIEND_ACCEPT" && !string.IsNullOrWhiteSpace(tCode) && !NormalizeCode(tCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
             {
                 if (WasUnfriendedSince(tCode, msgTs)) return;
-                _friends.HandleRemoteAcceptance(tCode, tName, tAddr, tTok);
+                _friends.HandleRemoteAcceptance(tCode, tName, tAddr, tTok, isTrusted);
                 _logger?.LogInfo($"[SIGNALING] Remote friend {tName} ({tCode}) accepted friend request!");
             }
             else if (type == "TRUST_UPGRADE_ACCEPT" && !string.IsNullOrWhiteSpace(tCode) && !NormalizeCode(tCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
@@ -1558,9 +1592,8 @@ public class SignalingRelayService
             else if (type == "LOBBY_READY_STATE" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
             {
                 bool isReady = mr.TryGetProperty("isReady", out var rp) && rp.GetBoolean();
-                var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(NormalizeCode(sCode), StringComparison.OrdinalIgnoreCase));
-                if (existingFriend != null) existingFriend.IsLobbyReady = isReady;
-                OnPeerReadyChanged?.Invoke(sCode, isReady);
+                long stamp = mr.TryGetProperty("readyStamp", out var rs) && rs.TryGetInt64(out var n) ? n : 0;
+                OnPeerReadyChanged?.Invoke(NormalizeCode(sCode), isReady, stamp, true);
             }
             else if (type == "LOBBY_ROULETTE_ROLL" && !string.IsNullOrWhiteSpace(sCode) && !NormalizeCode(sCode).Equals(myNorm, StringComparison.OrdinalIgnoreCase))
             {
@@ -1670,7 +1703,9 @@ public class SignalingRelayService
                         var targetClean = CleanTopicCode(pending.FriendCode);
                         if (!string.IsNullOrWhiteSpace(targetClean))
                         {
-                            await SendFriendRequestPacketAsync(pending.FriendCode, myCode, AppConfig.Current.Username, myBestAddress, pending.ProposedTrustToken, pending.IsTrustedRequest);
+                            if (pending.RequestType == "TrustUpgrade")
+                                await SendTrustUpgradePacketAsync(pending.FriendCode, myCode, AppConfig.Current.Username, myBestAddress, pending.ProposedTrustToken);
+                            else await SendFriendRequestPacketAsync(pending.FriendCode, myCode, AppConfig.Current.Username, myBestAddress, pending.ProposedTrustToken, pending.IsTrustedRequest);
                         }
                     }
                 }
@@ -2360,7 +2395,7 @@ public class SignalingRelayService
                                     LastAddress = fAddr,
                                     ShowcaseSong = fShow,
                                     IsTrusted = fTrusted,
-                                    TrustToken = fTrusted ? FriendService.DeriveSharedSecret(restoredCode, fCode) : ""
+                                    TrustToken = FriendService.DeriveSharedSecret(restoredCode, fCode)
                                 });
                                 restoredFriends++;
                             }
@@ -2389,7 +2424,7 @@ public class SignalingRelayService
                             Username = fName,
                             AvatarBase64 = fAv,
                             ShowcaseSong = fShow,
-                            IsTrusted = true,
+                            IsTrusted = gf.TryGetProperty("isTrusted", out var level) && level.ValueKind == JsonValueKind.True,
                             TrustToken = FriendService.DeriveSharedSecret(restoredCode, fCode)
                         });
                         restoredFriends++;

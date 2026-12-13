@@ -94,7 +94,7 @@ public partial class UserProfileDialog : Window
         }
         else if (_isFriend)
         {
-            RelationshipBadgeText.Text = _isTrusted ? "⭐ Trusted Friend (Song Sync Enabled)" : "👥 Regular Friend (Setlist View Only)";
+            RelationshipBadgeText.Text = _isTrusted ? "⭐ Trusted friend • Sync or keep" : "👥 Regular friend • Temporary sync";
             RelationshipBadgeBorder.Background = (WpfBrush)new BrushConverter().ConvertFromString(_isTrusted ? "#261B0E" : "#18181B")!;
             RelationshipBadgeBorder.BorderBrush = (WpfBrush)new BrushConverter().ConvertFromString(_isTrusted ? "#F59E0B" : "#3F3F46")!;
             RelationshipBadgeText.Foreground = (WpfBrush)new BrushConverter().ConvertFromString(_isTrusted ? "#F59E0B" : "#D4D4D8")!;
@@ -143,7 +143,7 @@ public partial class UserProfileDialog : Window
         PopulateAchievements(TrophiesWrapPanel, allAchievements);
 
         // Action Buttons Visibility
-        AskToPlayTogetherBtn.Visibility = (!_isSelf && _isFriend && _isTrusted && _isOnline) ? Visibility.Visible : Visibility.Collapsed;
+        AskToPlayTogetherBtn.Visibility = (!_isSelf && _isFriend && _isOnline) ? Visibility.Visible : Visibility.Collapsed;
         SyncSongsBtn.Visibility = (!_isSelf && _isFriend) ? Visibility.Visible : Visibility.Collapsed;
         RequestTrustUpgradeBtn.Visibility = (!_isSelf && _isFriend && !_isTrusted) ? Visibility.Visible : Visibility.Collapsed;
         AddRegularFriendBtn.Visibility = (!_isSelf && !_isFriend) ? Visibility.Visible : Visibility.Collapsed;

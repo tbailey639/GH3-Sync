@@ -97,20 +97,6 @@ public class SongRequestItem
     public DateTime RequestedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
-public class FriendRequestItem
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
-    public string FriendCode { get; set; } = "";
-    public string Username { get; set; } = "";
-    public string Address { get; set; } = "";
-    public string Direction { get; set; } = "Incoming"; // "Incoming" (they asked me) or "Outgoing" (I asked them)
-    public string Status { get; set; } = "Pending";     // "Pending", "Accepted", "Declined"
-    public string ProposedTrustToken { get; set; } = "";
-    public bool IsTrustedRequest { get; set; } = true;
-    public string RequestType { get; set; } = "Friend"; // "Friend" or "TrustUpgrade"
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-}
-
 public class FeedbackItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -304,7 +290,7 @@ public static class AppConfig
                             {
                                 f.Endpoints ??= new();
                                 f.TrustToken = UnprotectToken(f.TrustToken);
-                                if (f.IsTrusted && string.IsNullOrEmpty(f.TrustToken) && !string.IsNullOrEmpty(Current.FriendCode) && !string.IsNullOrEmpty(f.FriendCode))
+                                if (string.IsNullOrEmpty(f.TrustToken) && !string.IsNullOrEmpty(Current.FriendCode) && !string.IsNullOrEmpty(f.FriendCode))
                                 {
                                     f.TrustToken = FriendService.DeriveSharedSecret(Current.FriendCode, f.FriendCode);
                                 }

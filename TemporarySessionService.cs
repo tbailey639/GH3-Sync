@@ -11,6 +11,7 @@ namespace GH3_Sync;
 
 public class TempSessionSong
 {
+    public string SourceFriendCode { get; set; } = "";
     public string SongId { get; set; } = "";
     public string Title { get; set; } = "";
     public string Artist { get; set; } = "";
@@ -175,7 +176,7 @@ public class TemporarySessionService
     }
 
     // Serialize the install with cleanup. A re-sync must never mark an existing local song for deletion.
-    public void InstallTemporarySong(string peer, CustomSongInfo song, Action install)
+    public void InstallTemporarySong(string peer, CustomSongInfo song, Action install, string sourceFriendCode = "")
     {
         lock (_lock)
         {
@@ -183,8 +184,13 @@ public class TemporarySessionService
             if (!SongFiles(song.SongId).Any(File.Exists))
             {
                 BeginSessionIfNeeded(peer);
-                RegisterTempSong(song);
+                RegisterTempSong(song, sourceFriendCode);
             }
+            else if (!string.IsNullOrEmpty(sourceFriendCode) &&
+                (!Trusted(sourceFriendCode) || CurrentState.Songs.Any(s => !s.Kept &&
+                    s.SongId.Equals(song.SongId, StringComparison.OrdinalIgnoreCase) &&
+                    !sourceFriendCode.Equals(s.SourceFriendCode, StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidOperationException("A local or session song already uses this ID. End the session or check your library.");
             // Once the user or another tool changes the index, use selective cleanup for the rest of the session.
             var expected = CurrentState.ExpectedIndexHash;
             bool known = CurrentState.Active && expected != null && expected == IndexHash(_gh3.CustomsPakPath);
@@ -197,7 +203,7 @@ public class TemporarySessionService
         }
     }
 
-    private void RegisterTempSong(CustomSongInfo song)
+    private void RegisterTempSong(CustomSongInfo song, string sourceFriendCode)
     {
         lock (_lock)
         {
@@ -207,6 +213,7 @@ public class TemporarySessionService
 
             CurrentState.Songs.Add(new TempSessionSong
             {
+                SourceFriendCode = sourceFriendCode,
                 SongId = song.SongId,
                 Title = song.Title,
                 Artist = song.Artist,
@@ -224,17 +231,25 @@ public class TemporarySessionService
         }
     }
 
+    private static bool Trusted(string code) => !string.IsNullOrWhiteSpace(code) &&
+        AppConfig.Current.Friends.Any(f => f.IsTrusted && string.Equals(f.FriendCode, code, StringComparison.OrdinalIgnoreCase));
+
+    public bool CanKeepSong(string songId)
+    {
+        lock (_lock)
+            return CurrentState.Active && !CurrentState.CleanupPending && CurrentState.Songs.Any(s =>
+                !s.Kept && s.SongId.Equals(songId, StringComparison.OrdinalIgnoreCase) && Trusted(s.SourceFriendCode));
+    }
+
     public bool KeepSongPermanently(string songId)
     {
         lock (_lock)
         {
             if (CurrentState.CleanupPending) return false;
             var s = CurrentState.Songs.FirstOrDefault(x => x.SongId.Equals(songId, StringComparison.OrdinalIgnoreCase));
-            if (s != null)
-            {
-                s.Kept = true;
-                SaveState();
-            }
+            if (s == null || !CanKeepSong(songId)) return false;
+            s.Kept = true;
+            SaveState();
             AppConfig.MarkSongAsKept(songId);
             _logger.LogInfo($"[TEMP SESSION] Promoted '{songId}' to permanent library.");
             return true;
@@ -249,22 +264,16 @@ public class TemporarySessionService
             int count = 0;
             foreach (var s in CurrentState.Songs)
             {
-                if (!s.Kept)
+                if (!s.Kept && Trusted(s.SourceFriendCode))
                 {
                     s.Kept = true;
                     AppConfig.MarkSongAsKept(s.SongId);
                     count++;
                 }
             }
-            CurrentState.Active = false;
-            if (!string.IsNullOrWhiteSpace(CurrentState.PreSessionCustomsPakBackup) && File.Exists(CurrentState.PreSessionCustomsPakBackup))
-            {
-                try { File.Delete(CurrentState.PreSessionCustomsPakBackup); } catch { }
-                CurrentState.PreSessionCustomsPakBackup = "";
-            }
-            CurrentState.Songs.Clear();
-            SaveState();
-            _logger.LogInfo($"[TEMP SESSION] Promoted all {count} synced song(s) to permanent library. Temporary session cleared.");
+            // Preserve the recovery journal and backup for any remaining temporary songs.
+            if (count > 0) SaveState();
+            _logger.LogInfo($"[TEMP SESSION] Kept {count} songs from trusted friends.");
             return count;
         }
     }
@@ -278,7 +287,7 @@ public class TemporarySessionService
                 return (0, 0, "No active temporary lobby session.");
             }
 
-            var toRemove = CurrentState.Songs.Where(s => !s.Kept && !AppConfig.IsKeptFriendSong(s.SongId)).ToList();
+            var toRemove = CurrentState.Songs.Where(s => !s.Kept).ToList();
             var toKeep = CurrentState.Songs.Except(toRemove).ToList();
             var backup = CurrentState.PreSessionCustomsPakBackup;
             string message;
@@ -398,6 +407,23 @@ public class TemporarySessionService
         }
     }
 
+    // Recovery is a startup operation. Launching during a live lobby must preserve
+    // both the merged index and the pre-session snapshot until the game exits.
+    public bool PrepareForLaunch()
+    {
+        lock (_lock)
+        {
+            if (CurrentState.CleanupPending) return false;
+            if (CurrentState.Active)
+            {
+                _logger.LogInfo($"[TEMP SESSION] Preserving {CurrentState.Songs.Count} lobby entries for launch.");
+                return true;
+            }
+            ReconcileLibraryIntegrity();
+            return true;
+        }
+    }
+
     public (int CleanedCount, int KeptCount, string Message) ReconcileLibraryIntegrity()
     {
         lock (_lock)
@@ -446,7 +472,9 @@ public class TemporarySessionService
                 try
                 {
                     await Task.Delay(4000, ct);
-                    bool running = Process.GetProcessesByName("GH3").Length > 0;
+                    var games = Process.GetProcessesByName("GH3");
+                    bool running = games.Length > 0;
+                    foreach (var game in games) game.Dispose();
                     if (running)
                     {
                         _sawGh3Running = true;

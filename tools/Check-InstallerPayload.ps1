@@ -16,7 +16,7 @@ if (!$payload -or ($payload -split '\r?\n' | Where-Object { $_ -notmatch '^Sourc
 $payload = $payload.Replace('; Permissions: users-modify','')
 function New-PayloadFixture([string]$build, [string]$name) {
     $folder = (Get-Item -LiteralPath (Join-Path $repo $build)).FullName
-    $files = $payload.Replace('bin\Release\net10.0-windows\win-x64\publish\*', "$folder\*")
+    $files = $payload.Replace('{#PublishDir}\*', "$folder\*")
     $script = "$work\$name.iss"
     @"
 [Setup]

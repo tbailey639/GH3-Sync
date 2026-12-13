@@ -11,6 +11,7 @@ public partial class MainWindow
     private void LocalQueue_Click(object sender, RoutedEventArgs e)
     {
         AppConfig.Current.LocalQueueOnly = LocalQueueOption.IsChecked == true;
+        _logger.LogInfo($"[QUEUE] Local only={AppConfig.Current.LocalQueueOnly}.");
         AppConfig.Save();
         UpdateHome();
     }

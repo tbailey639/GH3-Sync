@@ -96,6 +96,8 @@ public partial class MainWindow
         var config = AppConfig.Current;
         config.StartAtHome = StartAtHome.IsChecked == true;
         var resumed = config.PauseQueuedDownloads && PauseDownloads.IsChecked != true;
+        if (config.PauseQueuedDownloads != (PauseDownloads.IsChecked == true))
+            _logger.LogInfo(PauseDownloads.IsChecked == true ? "[QUEUE] Pause after current transfer." : "[QUEUE] Resumed.");
         config.PauseQueuedDownloads = PauseDownloads.IsChecked == true;
         config.LargeControls = CouchMode.IsChecked == true;
         SettingsAnimationsChk.IsChecked = ReducedMotion.IsChecked != true;
@@ -239,10 +241,13 @@ public partial class MainWindow
             {
                 _downloadQueue.Forget(entry);
                 queue.Remove(entry);
+                _logger.LogInfo($"[QUEUE] {entry.LogId} removed.");
                 AppConfig.Save();
                 UpdateHome();
                 if (_lastPeerManifest != null) RenderPeerLibrary();
             });
+            string track = $"{entry.SongTitle} by {entry.Artist}";
+            System.Windows.Automation.AutomationProperties.SetName(cancel, $"Remove {track} from downloads");
             cancel.IsEnabled = !_downloadQueue.Transferring(entry);
             var controls = new WrapPanel();
             DockPanel.SetDock(controls, Dock.Right);
@@ -254,16 +259,20 @@ public partial class MainWindow
                     int target = position + delta;
                     if (position < 0 || target < 0 || target >= queue.Count) return;
                     (queue[position], queue[target]) = (queue[target], queue[position]);
+                    _logger.LogInfo($"[QUEUE] {entry.LogId} moved to position {target + 1}.");
                     _downloadPage = target / pageSize;
                     AppConfig.Save();
                     UpdateHome();
                 });
+                System.Windows.Automation.AutomationProperties.SetName(move, $"Move {track} {(delta < 0 ? "up" : "down")} in downloads");
                 move.IsEnabled = queue.IndexOf(entry) + delta >= 0 && queue.IndexOf(entry) + delta < queue.Count;
                 controls.Children.Add(move);
             }
             var retry = ActionButton(entry.OnHold || config.LocalQueueOnly ? "Start song" : "Retry peer", () =>
                 _ = ProcessPendingQueuedDownloadsForPeerAsync(entry.FriendCode,
                     entry.OnHold || config.LocalQueueOnly ? entry : null, retryPeer: true));
+            System.Windows.Automation.AutomationProperties.SetName(retry, entry.OnHold || config.LocalQueueOnly
+                ? $"Start download of {track}" : $"Retry all waiting downloads from the friend sharing {track}");
             retry.ToolTip = entry.OnHold || config.LocalQueueOnly
                 ? "Retry just this song. Other held songs stay on hold."
                 : "Retry this friend's waiting songs now. Automatic retries wait at least five minutes after a failure.";

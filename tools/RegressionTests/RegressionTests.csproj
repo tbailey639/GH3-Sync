@@ -6,6 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../LobbyReadiness.cs" />
+    <Compile Include="../../CalibrationSamples.cs" />
+    <Compile Include="../../ControllerPollingTesterService.cs" />
+    <Compile Include="../../StickMotion.cs" />
     <Compile Include="../../LibraryRefresh.cs" />
     <Compile Include="../../LibraryQuery.cs" />
     <Compile Include="../../ChartRatings.cs" />
@@ -34,6 +38,7 @@
     <Compile Include="../../LibraryVerification.cs" />
     <Compile Include="../../LobbyComparison.cs" />
     <Compile Include="../../SetlistDraft.cs" />
+    <Compile Include="../../FriendRequestItem.cs" />
     <Compile Include="../../TemporarySessionService.cs" />
   </ItemGroup>
 </Project>

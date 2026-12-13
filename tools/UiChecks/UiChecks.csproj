@@ -7,6 +7,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../InGameOverlay.cs" />
+    <Compile Include="../../Views/ControllerRange.cs" />
+    <Compile Include="../../Views/ScrollRouting.cs" />
+    <Compile Include="../../StickMotion.cs" />
     <Page Include="../../Views/AmpKnobControl.xaml" Link="Views/AmpKnobControl.xaml"/>
     <Compile Include="../../Views/AmpKnobControl.xaml.cs"/>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />

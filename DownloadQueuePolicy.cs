@@ -8,10 +8,20 @@ public readonly record struct DownloadQueuePolicy(bool Paused, bool LocalOnly)
         CanStart(manual) && (manual ? selected : !onHold);
 
     public bool NotifyPeer => !LocalOnly;
+
+    public static string? PeerFailure(System.Net.HttpStatusCode? status) => status switch
+    {
+        System.Net.HttpStatusCode.Unauthorized => "Pairing was rejected (401). Check Friends & Trust or refresh the invite, then compare again.",
+        System.Net.HttpStatusCode.Forbidden => "Access denied (403). Downloads need a trusted friendship or active invite.",
+        System.Net.HttpStatusCode.TooManyRequests => "Transfer limit reached (429). Wait before retrying this friend.",
+        _ => null
+    };
 }
 
 public class OfflineQueuedSong
 {
+    public Guid TransferId { get; init; } = Guid.NewGuid();
+    internal string LogId => TransferId.ToString("N")[..12];
     public bool OnHold { get; set; }
     public bool KeepForever { get; set; }
 

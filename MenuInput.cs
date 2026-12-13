@@ -7,14 +7,18 @@ public sealed class MenuInput
 {
     private bool _armed;
     private MenuAction _held;
-    private long _repeatAt;
+    private long _repeatAt, _started;
+    private MenuAction _stick;
 
-    public void Reset() { _armed = false; _held = MenuAction.None; }
+    public void Reset() { _stick = MenuAction.None; _armed = false; _held = MenuAction.None; }
 
     public MenuAction Read(UnifiedControllerSnapshot pad, long now)
     {
         if (!pad.Connected) { Reset(); return MenuAction.None; }
         var action = Decode(pad);
+        bool analog = action == MenuAction.None && pad.EffectiveGamepadMode && !pad.IsGuitarDevice;
+        _stick = analog ? Direction(pad.MenuX, pad.MenuY) : MenuAction.None;
+        if (analog) action = _stick;
         if (action == MenuAction.None)
         {
             _armed = true;
@@ -26,13 +30,28 @@ public sealed class MenuInput
         if (_held != action)
         {
             _held = action;
-            _repeatAt = now + 400;
+            _started = now;
+            _repeatAt = now + (analog ? 310 : 400);
             if (!direction) _armed = false;
             return action;
         }
         if (!direction || now < _repeatAt) return MenuAction.None;
-        _repeatAt = now + 110;
+        // One action per sample, even after a long frame or a layout stall.
+        _repeatAt = now + (analog ? (long)Math.Clamp(160 - (now - _started) * 0.064, 55, 140) : 110);
         return action;
+    }
+
+    private MenuAction Direction(double x, double y)
+    {
+        // Keep the selected axis through small diagonal movements and thumb jitter.
+        double ax = Math.Abs(x), ay = Math.Abs(y);
+        if (_stick is MenuAction.Left or MenuAction.Right && ax >= .32 && ay < ax + .15 &&
+            (x > 0) == (_stick == MenuAction.Right)) return _stick;
+        if (_stick is MenuAction.Up or MenuAction.Down && ay >= .32 && ax < ay + .15 &&
+            (y > 0) == (_stick == MenuAction.Up)) return _stick;
+        if (Math.Max(ax, ay) < .46) return MenuAction.None;
+        return ax > ay ? (x > 0 ? MenuAction.Right : MenuAction.Left)
+                       : (y > 0 ? MenuAction.Up : MenuAction.Down);
     }
 
     private static MenuAction Decode(UnifiedControllerSnapshot pad)

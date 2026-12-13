@@ -397,11 +397,15 @@ bool TryAuthorize(HttpContext context, SecurityService sec, FriendService friend
         context.Request.Headers.TryGetValue("X-GH3-Auth-Hmac", out var hdrHmac))
     {
         var candidates = new List<(string Secret, string Mode, string Principal)>();
-        // Strictly allow active Trusted Friends ONLY (revoked/unfriended callers immediately lose access!)
-        foreach (var f in friends.Friends.Where(x => x.IsTrusted))
+        // Regular friends may use the existing paired transfer protocol only for song sync.
+        bool songSync = HttpMethods.IsGet(context.Request.Method) &&
+            (context.Request.Path == "/api/manifest" || context.Request.Path.StartsWithSegments("/api/download") ||
+             context.Request.Path == "/api/download-customs-pak");
+        foreach (var f in friends.Friends.Where(x => x.IsTrusted || songSync))
         {
             if (!string.IsNullOrWhiteSpace(f.TrustToken))
-                candidates.Add((f.TrustToken, "trusted", f.Username));
+                candidates.Add((f.TrustToken, f.IsTrusted ? "trusted" : "session", f.Username));
+            if (!f.IsTrusted) continue;
             var mutual = FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, f.FriendCode);
             candidates.Add((mutual, "trusted", f.Username));
         }
@@ -413,7 +417,7 @@ bool TryAuthorize(HttpContext context, SecurityService sec, FriendService friend
         if (sec.TryConsumeChallengeHmac(hdrNonce.ToString(), hdrTs.ToString(), hdrHmac.ToString(), methodPath, remoteIp, candidates, out var matchedSecret, out var mode, out var principal))
         {
             sharedSecret = matchedSecret;
-            isTrustedFriend = mode == "trusted" || mode == "invite";
+            isTrustedFriend = mode is "trusted" or "invite" or "session";
             sec.RecordAuthSuccess(remoteIp);
             logger.LogInfo($"[SECURITY] Challenge-HMAC auth granted ({mode}: {principal}) from {remoteIp}");
             return true;
@@ -531,7 +535,11 @@ _ = Task.Run(async () =>
                         var sTok = item.TryGetProperty("proposedTrustToken", out var pt) ? pt.GetString() : null;
                         if (!string.IsNullOrWhiteSpace(sCode))
                         {
-                            friendService.ReceiveFriendRequest(sCode, sUser, sAddr, sTok);
+                            if (item.TryGetProperty("type", out var kind) && kind.GetString() == "TRUST_UPGRADE_REQUEST")
+                                friendService.ReceiveTrustUpgradeRequest(sCode, sUser, sAddr, sTok);
+                            else
+                                friendService.ReceiveFriendRequest(sCode, sUser, sAddr, sTok,
+                                    item.TryGetProperty("isTrusted", out var level) && level.ValueKind == JsonValueKind.True);
                         }
                     }
                 }
@@ -907,7 +915,8 @@ app.MapPost("/api/friends/send-request", async (HttpContext context, FriendServi
         return Results.BadRequest(new { success = false, message = "Friend Code is required." });
 
     var client = clientFactory.CreateClient();
-    var result = await friends.SendFriendRequestAsync(code, address, client);
+    var trusted = req.TryGetProperty("asTrusted", out var level) && level.GetBoolean();
+    var result = await friends.SendFriendRequestAsync(code, trusted, address, client);
     if (result.Success && result.ReceivedByPeer)
     {
         AppConfig.IncrementUsage("friend");
@@ -932,7 +941,7 @@ app.MapPost("/api/friends/request", async (HttpContext context, FriendService fr
     var senderUsername = req.TryGetProperty("senderUsername", out var su) ? su.GetString() ?? "" : "";
     var senderAddress = req.TryGetProperty("senderAddress", out var sa) ? sa.GetString() ?? "" : "";
     var proposedToken = req.TryGetProperty("proposedTrustToken", out var pt) ? pt.GetString() : null;
-    var isTrusted = !req.TryGetProperty("isTrusted", out var it) || it.GetBoolean();
+    var isTrusted = req.TryGetProperty("isTrusted", out var it) && it.GetBoolean();
 
     if (string.IsNullOrWhiteSpace(senderCode))
         return Results.BadRequest(new { error = "senderCode is required." });
@@ -1014,17 +1023,15 @@ app.MapPost("/api/lobby/ready", async (HttpContext context, SignalingRelayServic
     var senderCode = req.TryGetProperty("senderCode", out var sc) ? sc.GetString() ?? "" : "";
     var isReady = req.TryGetProperty("isReady", out var ir) && ir.GetBoolean();
 
-    if (!string.IsNullOrWhiteSpace(senderCode))
-    {
-        var friend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(senderCode, StringComparison.OrdinalIgnoreCase));
-        if (friend != null)
-        {
-            friend.IsLobbyReady = isReady;
-        }
-        signalingRelay.TriggerPeerReadyChanged(senderCode, isReady);
-        logger.LogInfo($"[LOBBY] Peer {senderCode} sent direct ready-state: {isReady}");
-    }
-
+    if (string.IsNullOrWhiteSpace(senderCode) || signalingRelay.DirectReady is not { } receive)
+        return Results.BadRequest();
+    if (req.TryGetProperty("toCode", out var to) &&
+        SignalingRelayService.NormalizeCode(to.GetString() ?? "") != SignalingRelayService.NormalizeCode(AppConfig.Current.FriendCode))
+        return Results.Conflict();
+    long stamp = req.TryGetProperty("readyStamp", out var rs) && rs.TryGetInt64(out var n) ? n : 0;
+    if (!await receive(SignalingRelayService.NormalizeCode(senderCode), isReady, stamp))
+        return Results.Conflict();
+    logger.LogInfo($"[LOBBY] Received direct ready-state: {isReady}");
     return Results.Ok(new { success = true });
 });
 
@@ -1106,12 +1113,12 @@ app.MapPost("/api/friends/accept", async (HttpContext context, FriendService fri
     var senderUsername = req.TryGetProperty("senderUsername", out var su) ? su.GetString() ?? "" : "";
     var senderAddress = req.TryGetProperty("senderAddress", out var sa) ? sa.GetString() ?? "" : "";
     var trustToken = req.TryGetProperty("trustToken", out var tt) ? tt.GetString() : null;
-    var isTrusted = !req.TryGetProperty("isTrusted", out var it) || it.GetBoolean();
+    var isTrusted = req.TryGetProperty("isTrusted", out var it) && it.GetBoolean();
 
     if (!string.IsNullOrWhiteSpace(senderCode))
     {
         var friend = friends.ProcessPeerAcceptedRequest(senderCode, senderUsername, senderAddress, trustToken, isTrusted);
-        logger.LogInfo($"[FRIENDS] Remote peer {friend.Username} ({friend.FriendCode}) accepted friend request! Mutual trust established.");
+        if (friend != null) logger.LogInfo($"[FRIENDS] Friend request accepted. Trusted={friend.IsTrusted}.");
     }
 
     return Results.Ok(new { success = true });
@@ -1123,7 +1130,7 @@ app.MapPost("/api/friends/accept-request", async (HttpContext context, FriendSer
     var body = await reader.ReadToEndAsync();
     var req = JsonSerializer.Deserialize<JsonElement>(body);
     var idOrCode = req.TryGetProperty("id", out var i) ? i.GetString() ?? "" : (req.TryGetProperty("friendCode", out var c) ? c.GetString() ?? "" : "");
-    var asTrusted = !req.TryGetProperty("asTrusted", out var at) || at.GetBoolean();
+    var asTrusted = req.TryGetProperty("asTrusted", out var at) && at.GetBoolean();
 
     var client = clientFactory.CreateClient();
     var added = await friends.AcceptFriendRequestAsync(idOrCode, asTrusted, client);
@@ -1288,7 +1295,8 @@ app.MapPost("/api/friends/toggle-trust", async (HttpContext context, FriendServi
     var code = req.GetProperty("friendCode").GetString() ?? "";
     var allow = req.GetProperty("allowTrust").GetBoolean();
 
-    friends.ToggleTrust(code, allow);
+    if (allow) return Results.Ok(await friends.RequestTrustUpgradeAsync(code));
+    friends.ToggleTrust(code, false);
     logger.LogInfo($"[FRIENDS] Trust status for {code} toggled to: {allow}");
     return Results.Ok(new { success = true });
 });
@@ -1439,7 +1447,7 @@ app.MapGet("/api/download-customs-pak", (HttpContext context, Gh3Service gh3, Sy
     {
         logger.LogWarn("[SECURITY] Blocked untrusted PIN request for customs.pak.xen (Trusted Friend Token required).");
         return Results.Json(
-            new { error = "Trusted Friend Token required to download songlist data." },
+            new { error = "An accepted friendship or active invite is required for songlist sync." },
             statusCode: StatusCodes.Status403Forbidden);
     }
 
@@ -1657,7 +1665,10 @@ app.MapPost("/api/peer/sync-all", async (HttpContext context, IHttpClientFactory
             if (!dlRes.Ok) throw new InvalidOperationException($"Download of '{song.Title}' failed (HTTP {dlRes.StatusCode}).");
 
             var zipBytes = sec.DecryptPayload(dlRes.Body, !string.IsNullOrEmpty(dlRes.UsedSecret) ? dlRes.UsedSecret : sharedSecret);
-            gh3.InstallSongPackage(zipBytes, logger, song.PakHash, song.FsbHash, mergeIntoCustomsPak: true);
+            if (!AppConfig.Current.DirectInstallToGame)
+                throw new InvalidOperationException("Enable direct installation for temporary lobby sync.");
+            tempSessionService.InstallTemporarySong(target, song,
+                () => gh3.InstallSongPackage(zipBytes, logger, song.PakHash, song.FsbHash, mergeIntoCustomsPak: true));
             installedCount++;
         }
 

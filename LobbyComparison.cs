@@ -45,3 +45,16 @@ public sealed class LobbyComparison
         Missing = Selection.Where(s => !LocalIds.Contains(s.SongId)).ToList();
     }
 }
+
+internal sealed class LobbyJoinGate
+{
+    private string _last = "";
+    private long _time;
+    public bool Accept(string code, long now)
+    {
+        if (code.Equals(_last, StringComparison.OrdinalIgnoreCase) && now - _time < 5000) return false;
+        _last = code;
+        _time = now;
+        return true;
+    }
+}

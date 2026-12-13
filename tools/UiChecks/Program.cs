@@ -7,6 +7,61 @@ using GH3_Sync.Views;
 
 internal static class Program
 {
+    private static void VerifyScrollRouting()
+    {
+        using var surface = new System.Windows.Interop.HwndSource(
+            new System.Windows.Interop.HwndSourceParameters("Controller panes", 800, 600) { WindowStyle = 0 });
+        var first = new ScrollViewer { Height = 100, Content = new Border { Height = 600 } };
+        var button = new Button { Height = 500 };
+        var inner = new ScrollViewer { Height = 100, Content = button };
+        var outer = new ScrollViewer { Height = 150, Content = new StackPanel
+            { Children = { inner, new Border { Height = 500 } } } };
+        var root = new StackPanel { Children = { first, outer } };
+        surface.RootVisual = root;
+        root.UpdateLayout();
+        if (ScrollRouting.Dialog(root, button, 1, first) != inner ||
+            ScrollRouting.Focused(first, button, 1) != null)
+            throw new Exception("Focused pane or overlay scope ignored");
+        inner.ScrollToBottom();
+        root.UpdateLayout();
+        if (ScrollRouting.Dialog(root, button, 1, first) != outer ||
+            ScrollRouting.Dialog(root, button, -1, first) != inner)
+            throw new Exception("Nested scroll boundary failed");
+        outer.ScrollToBottom();
+        root.UpdateLayout();
+        if (ScrollRouting.Dialog(root, button, 1, first) == first)
+            throw new Exception("Scroll leaked to the other pane");
+        outer.Visibility = Visibility.Collapsed;
+        root.UpdateLayout();
+        if (ScrollRouting.Dialog(root, null, 1, inner) != first)
+            throw new Exception("Hidden pane retained");
+        Console.WriteLine("PASS controller panel focus, nesting, boundaries and hidden panels");
+    }
+
+    private static void ProfileScrolling(SongList list)
+    {
+        var view = list.Template.FindName("PART_ScrollViewer", list) as ScrollViewer ??
+            (System.Windows.Media.VisualTreeHelper.GetChild(list, 0) as Border)?.Child as ScrollViewer
+            ?? throw new Exception("Missing song viewport");
+        var motion = new GH3_Sync.StickMotion();
+        using var process = Process.GetCurrentProcess();
+        long start = process.PrivateMemorySize64;
+        double[] costs = new double[900];
+        motion.Sample(-1);
+        for (int frame = 0; frame < costs.Length; frame++)
+        {
+            var tick = Stopwatch.GetTimestamp();
+            view.ScrollToVerticalOffset(view.VerticalOffset + motion.Advance(1d / 60));
+            list.UpdateLayout();
+            costs[frame] = Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
+        }
+        process.Refresh();
+        Array.Sort(costs);
+        if (view.VerticalOffset < 17000 || list.ItemContainerGenerator.ContainerFromIndex(0) != null)
+            throw new Exception($"Continuous virtual scrolling stalled at {view.VerticalOffset}");
+        Console.WriteLine($"PASS 900 simulated frames, {view.VerticalOffset:F0} px, layout p95 {costs[854]:F2} ms, private memory change {(process.PrivateMemorySize64-start)/1048576d:F1} MiB");
+    }
+
     // Render the checked-in layout without starting the game watchers, network or account services.
     private static void CheckShell(int width, bool contrast = false, int height = 880, double dpi = 1)
     {
@@ -30,6 +85,33 @@ internal static class Program
             else if (source.Value.StartsWith("pack:")) source.Remove();
         }
         var shell = (Window)XamlReader.Parse(xaml.ToString());
+        if (width == 1060 && !contrast)
+        {
+            var fields = xaml.Descendants().Where(n => n.Name.LocalName is "TextBox" or "PasswordBox" or "ComboBox" or "Slider")
+                .Select(n => (string?)n.Attribute(x + "Name")).OfType<string>().ToArray();
+            foreach (var id in fields)
+            {
+                var field = (FrameworkElement)shell.FindName(id);
+                var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(field);
+                if (string.IsNullOrWhiteSpace(peer?.GetName())) throw new Exception($"Missing accessible name for {id}");
+            }
+            foreach (var id in new[] { "PlayerSeekSlider", "PlayerVolumeSlider", "SettingsOverlayOpacitySlider" })
+            {
+                var slider = (Slider)shell.FindName(id);
+                slider.Value = slider.Minimum;
+                var edit = new ControllerRange(slider);
+                edit.Step(System.Windows.Input.Key.Up);
+                edit.Step(System.Windows.Input.Key.PageUp);
+                if (slider.Value != slider.Minimum ||
+                    Math.Abs(edit.Pending - slider.Minimum - slider.SmallChange - slider.LargeChange) > 1e-6)
+                    throw new Exception($"Incorrect staged adjustment for {id}");
+                edit.Apply();
+                if (slider.Value != edit.Pending) throw new Exception($"Adjustment failed for {id}");
+                for (int i = 0; i < 30; i++) edit.Step(System.Windows.Input.Key.PageDown);
+                if (edit.Pending != slider.Minimum) throw new Exception($"Lower limit failed for {id}");
+            }
+            Console.WriteLine($"PASS {fields.Length} accessible fields and controller edits on three sliders");
+        }
         var root = (FrameworkElement)shell.Content;
         shell.Content = null;
         root.Resources = shell.Resources;
@@ -140,6 +222,8 @@ internal static class Program
         }
         DpiChecks.VerifyFit();
         KnobChecks.Verify();
+        GH3_Sync.OverlayChecks.Verify();
+        VerifyScrollRouting();
         DpiChecks.VerifyHighway();
         LibraryChecks.Run(args.FirstOrDefault());
         foreach (var theme in new[] { "Dark", "Light", "StarPower", "FireFlames", "Synthwave", "Contrast" })
@@ -184,6 +268,7 @@ internal static class Program
             if (built == 0 || built >= count || list.ItemContainerGenerator.ContainerFromIndex(0) is not ListBoxItem { Content: TextBlock { Text: "1" } })
                 throw new Exception($"Unexpected initial viewport {built}/{count}");
             Console.WriteLine($"PASS {count} rows, {built} visual rows, first layout {watch.ElapsedMilliseconds} ms");
+            if (count == 5000) ProfileScrolling(list);
             watch.Restart();
             foreach (int index in new[] { count - 1, count / 2, 0 })
             {

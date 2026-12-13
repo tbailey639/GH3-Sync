@@ -12,3 +12,6 @@ publish*/
 tools/compiler/*.exe
 tools/compiler/QBDebug/*_user.txt
 tools/compiler/Backups/
+
+/ROADMAP.md
+/STUDIO-REVIEW.md

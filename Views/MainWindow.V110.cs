@@ -478,6 +478,7 @@ public partial class MainWindow
     private void CalibrateLagBtn_Click(object sender, RoutedEventArgs e)
     {
         var cal = new CalibrationWindow { Owner = this };
+        EnableDialogPad(cal, capturing: () => cal.IsCapturing);
         if (cal.ShowDialog() == true)
         {
             ShowStageToast("🎯 CALIBRATION SAVED!", $"Hardware A/V lag offset set to {cal.MeasuredCalibrationMs:+0;-0;0} ms.", "#22C55E");

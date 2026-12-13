@@ -567,9 +567,9 @@ public class FriendService
     /// ONLY adds the friend to the requested list when the remote client explicitly acknowledges receipt with HTTP 200 OK.
     /// </summary>
     public Task<SendFriendRequestResult> SendFriendRequestAsync(string rawFriendCode, string? customAddress, HttpClient? customClient = null)
-        => SendFriendRequestAsync(rawFriendCode, asTrusted: true, customAddress, customClient);
+        => SendFriendRequestAsync(rawFriendCode, asTrusted: false, customAddress, customClient);
 
-    public async Task<SendFriendRequestResult> SendFriendRequestAsync(string rawFriendCode, bool asTrusted = true, string? customAddress = null, HttpClient? customClient = null)
+    public async Task<SendFriendRequestResult> SendFriendRequestAsync(string rawFriendCode, bool asTrusted = false, string? customAddress = null, HttpClient? customClient = null)
     {
         var lookup = await SearchFriendAsync(rawFriendCode);
         var cleanCode = lookup.Found ? lookup.FriendCode : SignalingRelayService.NormalizeCode(rawFriendCode);
@@ -589,6 +589,7 @@ public class FriendService
         var existing = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
         if (existing != null)
         {
+            if (asTrusted && !existing.IsTrusted) return await RequestTrustUpgradeAsync(cleanCode, customClient);
             var targetAddressCandidate = !string.IsNullOrWhiteSpace(customAddress) ? customAddress.Trim() : lookup.Address;
             if (!string.IsNullOrWhiteSpace(targetAddressCandidate) && !targetAddressCandidate.Contains("169.254."))
             {
@@ -745,7 +746,7 @@ public class FriendService
     /// Stores it in IncomingRequests and returns ACK receipt.
     /// </summary>
     public (bool Success, bool Received, string Status, string Username, string FriendCode) ReceiveFriendRequest(
-        string senderCode, string senderUsername, string senderAddress, string? proposedToken, bool isTrusted = true, string requestType = "Friend")
+        string senderCode, string senderUsername, string senderAddress, string? proposedToken, bool isTrusted = false, string requestType = "Friend")
     {
         if (string.IsNullOrWhiteSpace(senderCode))
             return (false, false, "invalid_code", Profile.Username, Profile.FriendCode);
@@ -756,29 +757,13 @@ public class FriendService
         FriendRequestItem? notifyReq = null;
         lock (_lock)
         {
-            // If sender is already a friend, update their address & mutual trust token, then re-acknowledge
             var existing = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
             if (existing != null)
             {
-                if (!string.IsNullOrWhiteSpace(senderAddress)) existing.LastAddress = senderAddress.Trim();
-                if (!string.IsNullOrWhiteSpace(proposedToken)) existing.TrustToken = proposedToken;
-                existing.IsTrusted = isTrusted;
-                existing.LastSeenUtc = DateTime.UtcNow;
-                AppConfig.Save();
-
-                // Re-broadcast FRIEND_ACCEPT packet to remote peer to guarantee they unstick from Pending
-                if (SignalingRelay != null)
-                {
-                    var myAddress = BestAddressProvider?.Invoke() ?? "http://127.0.0.1:7373";
-                    _ = SignalingRelay.SendFriendAcceptPacketAsync(
-                        cleanCode,
-                        AppConfig.Current.FriendCode,
-                        AppConfig.Current.Username,
-                        myAddress,
-                        existing.TrustToken);
-                }
-
-                return (true, true, "already_friends", Profile.Username, Profile.FriendCode);
+                if (!isTrusted || existing.IsTrusted)
+                    return (true, true, "already_friends", Profile.Username, Profile.FriendCode);
+                // A new trusted request is a proposal, never a permission change.
+                requestType = "TrustUpgrade";
             }
 
             var cleanName = string.IsNullOrWhiteSpace(senderUsername) ? $"Peer_{cleanCode[^4..]}" : senderUsername.Trim();
@@ -807,7 +792,7 @@ public class FriendService
             }
             else
             {
-                if (req.Status != "Pending") isNewOrReopened = true;
+                if (req.Status != "Pending" || req.IsTrustedRequest != isTrusted || req.RequestType != requestType) isNewOrReopened = true;
                 req.Username = cleanName;
                 req.Address = senderAddress?.Trim() ?? req.Address;
                 req.ProposedTrustToken = proposedToken ?? req.ProposedTrustToken;
@@ -849,7 +834,9 @@ public class FriendService
         {
             var cleanName = string.IsNullOrWhiteSpace(senderUsername) ? $"Peer_{cleanCode[^4..]}" : senderUsername.Trim();
             var existingFriend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
-            if (existingFriend != null && !string.IsNullOrWhiteSpace(senderAddress) && !senderAddress.Contains("169.254."))
+            if (existingFriend == null || existingFriend.IsTrusted)
+                return (false, false, "not_regular_friend", Profile.Username, Profile.FriendCode);
+            if (!string.IsNullOrWhiteSpace(senderAddress) && !senderAddress.Contains("169.254."))
             {
                 existingFriend.LastAddress = senderAddress.Trim();
             }
@@ -920,6 +907,26 @@ public class FriendService
         var myAddress = BestAddressProvider?.Invoke() ?? "http://127.0.0.1:7373";
         var proposedToken = !string.IsNullOrWhiteSpace(friend.TrustToken) ? friend.TrustToken : DeriveSharedSecret(AppConfig.Current.FriendCode, cleanCode);
 
+        if (friend.IsTrusted) return new SendFriendRequestResult { Success = false, Message = "Already trusted." };
+        lock (_lock)
+        {
+            var outReq = new FriendRequestItem
+            {
+                FriendCode = cleanCode,
+                Username = friend.Username,
+                Address = friend.LastAddress,
+                Direction = "Outgoing",
+                Status = "Pending",
+                ProposedTrustToken = proposedToken,
+                IsTrustedRequest = true,
+                RequestType = "TrustUpgrade",
+                CreatedAt = DateTime.UtcNow
+            };
+            AppConfig.Current.FriendRequests.RemoveAll(x => x.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase) && x.Direction == "Outgoing");
+            AppConfig.Current.FriendRequests.Add(outReq);
+            AppConfig.Save();
+        }
+
         if (SignalingRelay != null)
         {
             await SignalingRelay.SendTrustUpgradePacketAsync(cleanCode, AppConfig.Current.FriendCode, AppConfig.Current.Username, myAddress, proposedToken);
@@ -947,25 +954,6 @@ public class FriendService
             });
         }
 
-        lock (_lock)
-        {
-            var outReq = new FriendRequestItem
-            {
-                FriendCode = cleanCode,
-                Username = friend.Username,
-                Address = friend.LastAddress,
-                Direction = "Outgoing",
-                Status = "Pending",
-                ProposedTrustToken = proposedToken,
-                IsTrustedRequest = true,
-                RequestType = "TrustUpgrade",
-                CreatedAt = DateTime.UtcNow
-            };
-            AppConfig.Current.FriendRequests.RemoveAll(x => x.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase) && x.Direction == "Outgoing");
-            AppConfig.Current.FriendRequests.Add(outReq);
-            AppConfig.Save();
-        }
-
         return new SendFriendRequestResult
         {
             Success = true,
@@ -987,16 +975,14 @@ public class FriendService
         lock (_lock)
         {
             targetReq = AppConfig.Current.FriendRequests.FirstOrDefault(r =>
-                r.Id.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase) ||
-                r.FriendCode.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase));
+                r.IsPending("Incoming", "TrustUpgrade") &&
+                (r.Id.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase) ||
+                 r.FriendCode.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase)));
 
             if (targetReq == null) return null;
 
             friend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(targetReq.FriendCode, StringComparison.OrdinalIgnoreCase));
-            if (friend == null)
-            {
-                friend = AddFriendByCode(targetReq.FriendCode, targetReq.Username, targetReq.Address);
-            }
+            if (friend == null) return null;
 
             friend.IsTrusted = true;
             if (!string.IsNullOrEmpty(targetReq.ProposedTrustToken))
@@ -1056,13 +1042,10 @@ public class FriendService
             var cleanCode = remoteCode.Trim().ToUpperInvariant();
             if (!cleanCode.StartsWith("GH3-")) cleanCode = "GH3-" + cleanCode;
 
-            AppConfig.Current.FriendRequests.RemoveAll(r => r.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
-
             friend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
-            if (friend == null)
-            {
-                friend = AddFriendByCode(cleanCode, remoteUsername, remoteAddress);
-            }
+            if (friend == null || !AppConfig.Current.FriendRequests.Any(r =>
+                r.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase) && r.IsPending("Outgoing", "TrustUpgrade"))) return null;
+            AppConfig.Current.FriendRequests.RemoveAll(r => r.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
 
             friend.IsTrusted = true;
             if (!string.IsNullOrEmpty(trustToken)) friend.TrustToken = trustToken;
@@ -1083,7 +1066,7 @@ public class FriendService
     /// Accepts an incoming friend request, adds to active Friends with mutual trust,
     /// and dispatches acceptance confirmation to the remote sender.
     /// </summary>
-    public async Task<FriendEntry?> AcceptFriendRequestAsync(string requestIdOrCode, bool asTrusted = true, HttpClient? customClient = null)
+    public async Task<FriendEntry?> AcceptFriendRequestAsync(string requestIdOrCode, bool asTrusted = false, HttpClient? customClient = null)
     {
         FriendRequestItem? targetReq = null;
         FriendEntry? newFriend = null;
@@ -1091,16 +1074,18 @@ public class FriendService
         lock (_lock)
         {
             targetReq = AppConfig.Current.FriendRequests.FirstOrDefault(r =>
-                r.Id.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase) ||
-                r.FriendCode.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase));
+                r.IsPending("Incoming", "Friend") &&
+                (r.Id.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase) ||
+                 r.FriendCode.Equals(requestIdOrCode, StringComparison.OrdinalIgnoreCase)));
 
             if (targetReq == null) return null;
 
+            asTrusted = targetReq.GrantsTrust(asTrusted);
             // Add to active Friends
             newFriend = AddFriendByCode(targetReq.FriendCode, targetReq.Username, targetReq.Address);
+            newFriend.IsTrusted = asTrusted;
             if (asTrusted)
             {
-                newFriend.IsTrusted = true;
                 if (!string.IsNullOrEmpty(targetReq.ProposedTrustToken))
                 {
                     newFriend.TrustToken = targetReq.ProposedTrustToken;
@@ -1152,28 +1137,28 @@ public class FriendService
                 AppConfig.Current.FriendCode,
                 AppConfig.Current.Username,
                 myAddress,
-                newFriend.TrustToken);
+                newFriend.TrustToken, newFriend.IsTrusted);
             _ = SignalingRelay.BackupEncryptedFriendsToWorkerAsync();
         }
 
         return newFriend;
     }
 
-    public void ReceiveIncomingRequest(string senderCode, string senderUsername, string senderAddress, string? proposedToken, bool isTrusted = true)
+    public void ReceiveIncomingRequest(string senderCode, string senderUsername, string senderAddress, string? proposedToken, bool isTrusted = false)
     {
         ReceiveFriendRequest(senderCode, senderUsername, senderAddress, proposedToken, isTrusted, "Friend");
     }
 
-    public void HandleRemoteAcceptance(string remoteCode, string remoteUsername, string remoteAddress, string? remoteTrustToken)
+    public void HandleRemoteAcceptance(string remoteCode, string remoteUsername, string remoteAddress, string? remoteTrustToken, bool isTrusted)
     {
-        ProcessPeerAcceptedRequest(remoteCode, remoteUsername, remoteAddress, remoteTrustToken, true);
+        ProcessPeerAcceptedRequest(remoteCode, remoteUsername, remoteAddress, remoteTrustToken, isTrusted);
     }
 
     /// <summary>
     /// Processes acceptance confirmation sent from remote peer.
     /// Converts our outgoing request into an active mutual friend.
     /// </summary>
-    public FriendEntry ProcessPeerAcceptedRequest(string remoteCode, string remoteUsername, string remoteAddress, string? trustToken, bool isTrusted)
+    public FriendEntry? ProcessPeerAcceptedRequest(string remoteCode, string remoteUsername, string remoteAddress, string? trustToken, bool isTrusted)
     {
         FriendEntry friend;
         lock (_lock)
@@ -1181,6 +1166,10 @@ public class FriendService
             var cleanCode = remoteCode.Trim().ToUpperInvariant();
             if (!cleanCode.StartsWith("GH3-")) cleanCode = "GH3-" + cleanCode;
 
+            var pending = AppConfig.Current.FriendRequests.FirstOrDefault(r =>
+                r.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase) && r.IsPending("Outgoing", "Friend"));
+            if (pending == null) return null;
+            isTrusted = pending.GrantsTrust(isTrusted);
             AppConfig.Current.FriendRequests.RemoveAll(r => r.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
 
             friend = AddFriendByCode(cleanCode, remoteUsername, remoteAddress);
@@ -1275,7 +1264,7 @@ public class FriendService
                 Username = uniqueName,
                 FriendCode = cleanCode,
                 LastAddress = address?.Trim() ?? "",
-                IsTrusted = true,
+                IsTrusted = false,
                 TrustToken = derivedSecret,
                 AddedAt = DateTime.UtcNow
             };
@@ -1307,16 +1296,9 @@ public class FriendService
             var friend = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase));
             if (friend == null) return false;
 
-            friend.IsTrusted = allowTrust;
-            if (allowTrust)
-            {
-                friend.TrustToken = DeriveSharedSecret(AppConfig.Current.FriendCode, friend.FriendCode);
-            }
-            else
-            {
-                friend.TrustToken = "";
-            }
-
+            if (allowTrust) return false; // Promotion requires an accepted upgrade request.
+            friend.IsTrusted = false;
+            friend.TrustToken = DeriveSharedSecret(AppConfig.Current.FriendCode, friend.FriendCode);
             AppConfig.Save();
             return true;
         }
@@ -1583,7 +1565,7 @@ public class FriendService
                 f.LastAddress.TrimEnd('/').Equals(baseTarget, StringComparison.OrdinalIgnoreCase) ||
                 (f.Endpoints?.Any(e => e.TrimEnd('/').Equals(baseTarget, StringComparison.OrdinalIgnoreCase)) ?? false));
         }
-        if (string.IsNullOrEmpty(secret) && matchedFriend != null && matchedFriend.IsTrusted)
+        if (string.IsNullOrEmpty(secret) && matchedFriend != null)
         {
             secret = !string.IsNullOrWhiteSpace(matchedFriend.TrustToken)
                 ? matchedFriend.TrustToken

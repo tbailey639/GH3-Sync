@@ -1,9 +1,17 @@
+using System.IO;
 using System.Text.RegularExpressions;
 
 namespace GH3_Sync;
 
 public static class LibraryVerification
 {
+    public static bool HasGameAudio(string music, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        return new FileInfo(Path.Combine(music, id + ".fsb.xen")) is { Exists: true, Length: > 0 }
+            && new FileInfo(Path.Combine(music, id + ".dat.xen")) is { Exists: true, Length: > 0 };
+    }
+
     // Both arrays determine the advertised order. Never infer slots from directory enumeration.
     public static string[]? ReadOrder(string qb, IReadOnlyDictionary<string,string> keys)
     {

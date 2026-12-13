@@ -54,6 +54,7 @@ public class SyncLogger
 
 public class AppConfig
 {
+    public List<(string FriendCode, bool IsTrusted)> Friends = [];
     public string GamePath = "";
     public string CustomControllerMode = "Auto";
     public int[] CustomPadButtonIndices = [];

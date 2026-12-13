@@ -27,8 +27,7 @@ public partial class MainWindow
     private AdornerLayer? _outlineLayer;
     private int _comboIndex = -1;
     private ComboBox? _menuCombo;
-    private AmpKnobControl? _editingKnob;
-    private double _pendingValue;
+    private ControllerRange? _editingRange;
 
     private sealed class MenuOutline(UIElement target) : Adorner(target)
     {
@@ -59,7 +58,7 @@ public partial class MainWindow
         _outlineLayer.Add(_outline);
     }
 
-    internal void EnableDialogPad(Window dialog, Action? back = null)
+    internal void EnableDialogPad(Window dialog, Action? back = null, Func<bool>? capturing = null)
     {
         if (dialog.Resources.MergedDictionaries.Count == 0)
         {
@@ -69,22 +68,33 @@ public partial class MainWindow
         }
         if (!AppConfig.Current.ControllerMenus) return;
         var input = new MenuInput();
+        ScrollViewer? dialogView = null;
+        var scroll = new ControllerScroll(dialog, delta =>
+            dialogView = ScrollRouting.Dialog(dialog, Keyboard.FocusedElement as Visual, delta, dialogView));
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         bool busy = false;
         int generation = 0;
-        dialog.Deactivated += (_, _) => { generation++; input.Reset(); };
+        dialog.Deactivated += (_, _) => { generation++; input.Reset(); scroll.Stop(); };
         timer.Tick += async (_, _) =>
         {
             if (busy || !dialog.IsActive || !dialog.IsEnabled) return;
+            if (capturing?.Invoke() == true)
+            {
+                input.Reset();
+                scroll.Stop();
+                return;
+            }
             busy = true;
             try
             {
                 int started = generation;
                 var pad = await Task.Run(() => UnifiedControllerService.Poll(forMenu: true));
-                if (started != generation || !dialog.IsActive || !dialog.IsEnabled || !timer.IsEnabled) return;
-                timer.Interval = TimeSpan.FromMilliseconds(pad.Connected ? 50 : 900);
+                if (capturing?.Invoke() == true || started != generation || !dialog.IsActive || !dialog.IsEnabled || !timer.IsEnabled) return;
+                timer.Interval = TimeSpan.FromMilliseconds(pad.Connected ? 16 : 900);
+                scroll.Sample(pad);
                 var action = input.Read(pad, Environment.TickCount64);
                 if (action == MenuAction.None) return;
+                scroll.Stop();
                 if (action == MenuAction.Back)
                 {
                     if (back == null) dialog.Close();
@@ -129,17 +139,39 @@ public partial class MainWindow
             catch (Exception ex) { timer.Stop(); _logger.LogWarn(ex.Message); }
             finally { busy = false; }
         };
-        dialog.Closed += (_, _) => { timer.Stop(); Outline(null); };
+        dialog.Closed += (_, _) => { timer.Stop(); scroll.Stop(); Outline(null); };
         timer.Start();
+    }
+
+    private ControllerScroll? _pageMotion;
+
+    private ScrollViewer? ControllerViewport(double delta)
+    {
+        if (CommandPaletteOverlay.IsVisible) return PaletteViewport;
+        if (NoticeDrawer.IsVisible) return NoticeViewport;
+        if (ScrollRouting.Focused(PageScroll, Keyboard.FocusedElement as Visual, delta) is { } pane &&
+            pane.TemplatedParent is not SongList &&
+            (delta > 0 ? pane.VerticalOffset < pane.ScrollableHeight : pane.VerticalOffset > 0))
+            return pane;
+        if (SongsListPanel.IsVisible && ScrollRouting.Find(SongsListPanel) is { } list)
+        {
+            double top = list.TranslatePoint(new System.Windows.Point(), PageScroll).Y;
+            double visible = Math.Min(PageScroll.ActualHeight, top + list.ActualHeight) - Math.Max(0, top);
+            if (visible >= Math.Min(PageScroll.ActualHeight, list.ActualHeight) * .75 &&
+                (delta > 0 ? list.VerticalOffset < list.ScrollableHeight : list.VerticalOffset > 0))
+                return list;
+        }
+        return PageScroll;
     }
 
     private void InitializeControllerMenus()
     {
         ControllerMenusOption.IsChecked = AppConfig.Current.ControllerMenus;
+        _pageMotion = new ControllerScroll(this, ControllerViewport);
         _menuTimer.Tick += PollMenu;
         Activated += (_, _) => UpdateMenuPolling();
         Deactivated += (_, _) => UpdateMenuPolling();
-        Closed += (_, _) => _menuTimer.Stop();
+        Closed += (_, _) => { _menuTimer.Stop(); _pageMotion.Stop(); };
         PreviewMouseDown += (_, _) => LeavePadFocus();
         PreviewKeyDown += (_, _) => LeavePadFocus();
         UpdateMenuPolling();
@@ -147,7 +179,8 @@ public partial class MainWindow
 
     private void LeavePadFocus()
     {
-        _editingKnob = null;
+        _pageMotion?.Stop();
+        _editingRange = null;
         if (_songCursor < 0 && _outline == null && _menuCombo == null) return;
         _songCursor = -1;
         _menuCombo = null;
@@ -190,7 +223,7 @@ public partial class MainWindow
         {
             var pad = await Task.Run(() => UnifiedControllerService.Poll(forMenu: true));
             if (epoch != _menuEpoch || !IsActive || !IsEnabled || !IsVisible) return;
-            _menuTimer.Interval = TimeSpan.FromMilliseconds(pad.Connected ? 40 : 900);
+            _menuTimer.Interval = TimeSpan.FromMilliseconds(pad.Connected ? 16 : 900);
             if (_menuDevice != pad.DeviceName)
             {
                 LeavePadFocus();
@@ -199,24 +232,18 @@ public partial class MainWindow
                 PadSelection.Text = pad.DeviceName;
                 PadHints.Text = pad.Connected ? MenuHints(pad, false) : "Connect a gamepad or guitar. Turn navigation off in Settings.";
             }
-            if (pad.Connected && !pad.IsGuitarDevice && Math.Abs(pad.RightStickY) > 0.22)
-            {
-                ShelfInteraction();
-                double nextOffset = Math.Clamp(
-                    PageScroll.VerticalOffset - pad.RightStickY * 28.0,
-                    0.0,
-                    PageScroll.ScrollableHeight);
-                if (Math.Abs(nextOffset - PageScroll.VerticalOffset) > 0.5)
-                    PageScroll.ScrollToVerticalOffset(nextOffset);
-            }
+            _pageMotion?.Sample(pad);
+            if (Math.Abs(pad.RightStickY) > .22 && !pad.IsGuitarDevice) ShelfInteraction();
             var action = _menuInput.Read(pad, Environment.TickCount64);
             if (action == MenuAction.None) return;
             if (CommandPaletteOverlay.IsVisible)
             {
+                _pageMotion?.Stop();
                 NavigatePalette(action);
                 return;
             }
             ShelfInteraction();
+            _pageMotion?.Stop();
             HandleMenuAction(action, pad.IsGuitarDevice || !pad.EffectiveGamepadMode);
             PadHints.Text = MenuHints(pad, _songCursor >= 0);
         }
@@ -236,8 +263,9 @@ public partial class MainWindow
         var (ok, back, blue, yellow, pages) = guitar
             ? ("Green", "Red", "Blue", "Yellow", "Orange next page")
             : pad.Backend == "XInput" ? ("A", "B", "X", "Y", "LB/RB pages") : ("Cross", "Circle", "Square", "Triangle", "L1/R1 pages");
+        var move = guitar ? "↑↓ Move" : "LS Move • RS Scroll";
         return songs ? $"↑↓ Browse   •   {ok} Preview   •   {back} Exit songs   •   {blue} Lobby   •   {yellow} Favorite   •   {pages}" :
-            $"↑↓ Move   •   {ok} Select   •   {back} Back   •   {blue} Songs   •   {pages}   •   Start Home";
+            $"{move}   •   {ok} Select   •   {back} Back   •   {blue} Songs   •   {pages}   •   Start Home";
     }
 
     private void NavigatePalette(MenuAction action)
@@ -290,25 +318,29 @@ public partial class MainWindow
             Outline(HomeBell);
             return;
         }
-        if (_editingKnob is { } dial)
+        if (_editingRange is { } edit)
         {
-            _editingKnob = null;
+            var dial = edit.Control;
+            _editingRange = null;
             if (dial.IsKeyboardFocused && dial.IsEnabled && dial.IsVisible)
             {
                 if (action is MenuAction.Up or MenuAction.Down or MenuAction.Left or MenuAction.Right)
                 {
-                    _pendingValue = dial.Step(_pendingValue, action switch
+                    edit.Step(action switch
                     {
                         MenuAction.Up => Key.Up, MenuAction.Down => Key.Down,
                         MenuAction.Left => Key.PageDown, _ => Key.PageUp
                     });
-                    ShowDialEdit(dial);
+                    ShowRangeEdit(edit);
                     return;
                 }
                 if (action is MenuAction.Select or MenuAction.Back)
                 {
                     if (action == MenuAction.Select)
-                        dial.SetCurrentValue(AmpKnobControl.ValueProperty, _pendingValue);
+                    {
+                        edit.Apply();
+                        if (dial == PlayerSeekSlider) ApplyPreviewSeek();
+                    }
                     PadSelection.Text = MenuLabel(dial);
                     return;
                 }
@@ -405,10 +437,9 @@ public partial class MainWindow
                 return;
             }
             if (_outline.AdornedElement != focused) { Outline(focused); return; }
-            if (focused is AmpKnobControl dialTarget)
+            if (focused is AmpKnobControl or Slider)
             {
-                _pendingValue = dialTarget.Value;
-                ShowDialEdit(dialTarget);
+                ShowRangeEdit(new ControllerRange((FrameworkElement)focused));
                 return;
             }
             if (focused is Expander expander) expander.IsExpanded = !expander.IsExpanded;
@@ -517,15 +548,15 @@ public partial class MainWindow
             (song.IsFavorite ? " ★" : "") + (song.IsInLobbySetlist ? " • Lobby" : "") + message;
     }
 
-    private void ShowDialEdit(AmpKnobControl dial)
+    private void ShowRangeEdit(ControllerRange edit)
     {
-        _editingKnob = dial;
-        PadSelection.Text = $"{dial.Header} {_pendingValue:F1} {dial.Unit} • ↑↓ Fine • ←→ Coarse • Select applies • Back cancels";
+        _editingRange = edit;
+        PadSelection.Text = $"{edit.Description} • ↑↓ Fine • ←→ Coarse • Select applies • Back cancels";
     }
 
     private static string MenuLabel(object target)
     {
-        if (target is AmpKnobControl dial) return $"{dial.Header} {dial.Value:F1} {dial.Unit} • Select to adjust";
+        if (target is AmpKnobControl or Slider) return $"{new ControllerRange((FrameworkElement)target).Description} • Select to adjust";
         if (target is FrameworkElement element)
         {
             var name = AutomationProperties.GetName(element);

@@ -92,6 +92,7 @@ public class UnifiedControllerSnapshot
     public bool BackPressed { get; set; }
     public double WhammyNormalized { get; set; } // 0..1
     public double TiltNormalized { get; set; }   // 0..1
+    public double MenuX, MenuY;
     public double RightStickY { get; set; }      // -1..1 (down..up)
     public double LeftTrigger { get; set; }      // 0..1 (L2/LT)
     public double RightTrigger { get; set; }     // 0..1 (R2/RT)
@@ -260,10 +261,8 @@ public static class UnifiedControllerService
                 {
                     double lx = xState.Gamepad.sThumbLX / 32768.0;
                     double ly = xState.Gamepad.sThumbLY / 32768.0;
-                    snap.StrumUp |= ly > 0.45;
-                    snap.StrumDown |= ly < -0.45;
-                    snap.MenuLeft |= lx < -0.45;
-                    snap.MenuRight |= lx > 0.45;
+                    snap.MenuX = lx;
+                    snap.MenuY = ly;
                 }
             }
             else
@@ -363,10 +362,8 @@ public static class UnifiedControllerService
                 snap.WhammyNormalized = Math.Clamp(Math.Max(lx, ly), 0.0, 1.0);
                 if (forMenu && useGamepadLayout)
                 {
-                    snap.StrumUp |= sly < -0.45;
-                    snap.StrumDown |= sly > 0.45;
-                    snap.MenuLeft |= slx < -0.45;
-                    snap.MenuRight |= slx > 0.45;
+                    snap.MenuX = slx;
+                    snap.MenuY = -sly;
                 }
 
                 // Right Stick Y axis (winmm dwRpos: top = -1, bottom = +1, so negate for up = +1, down = -1)

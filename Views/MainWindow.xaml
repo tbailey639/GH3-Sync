@@ -1,4 +1,4 @@
-﻿<Window x:Class="GH3_Sync.Views.MainWindow"
+<Window x:Class="GH3_Sync.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:GH3_Sync.Views"
@@ -77,7 +77,7 @@
                             <TextBlock Text="GH3" FontSize="21" FontWeight="Black" Foreground="{DynamicResource TextPrimary}"/>
                             <TextBlock Text="-SYNC" FontSize="21" FontWeight="Black" Foreground="{DynamicResource FlameGradient}"/>
                             <Border Background="{DynamicResource VersionBadgeBg}" BorderBrush="{DynamicResource VersionBadgeBorder}" BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.1.1" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.0.0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
                             </Border>
                         </StackPanel>
                         <TextBlock Text="Guitar Hero III Companion  •  Studio Edition  •  by Mad Scientist" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
@@ -165,7 +165,7 @@
                     <TextBlock Text="WHAT'S NEW" FontSize="10.5" FontWeight="Black" Foreground="#000000"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.1.1 — Custom Song Studio &amp; P2P Multiplayer Companion" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
+                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.0.0 — Custom Song Studio &amp; P2P Multiplayer Companion" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
                     <TextBlock x:Name="WhatsNewSubtitleText" Text="• Built-In Custom Song Studio &amp; Stem Tools • Clone Hero Converter • Global Friend Directory, Offline Requests &amp; P2P Setlist Sync • OpenSpy Ready" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
                 </StackPanel>
                 <Button Grid.Column="2" Content="✕" Style="{StaticResource OutlineButton}" Padding="10,4" VerticalAlignment="Center" Click="DismissWhatsNewBanner_Click" ToolTip="Dismiss What's New"/>
@@ -523,7 +523,7 @@
                                     <Button Content="Clear history" Click="NoticeClear_Click" Style="{StaticResource OutlineButton}"/>
                                 </WrapPanel>
                                 <TextBlock x:Name="HomeNotifications" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" AutomationProperties.LiveSetting="Polite"/>
-                                <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NoticeRows"/></ScrollViewer>
+                                <ScrollViewer x:Name="NoticeViewport" MaxHeight="240" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NoticeRows"/></ScrollViewer>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -591,12 +591,12 @@
                                 </WrapPanel>
                                 <WrapPanel Margin="0,8,0,0">
                                     <Button x:Name="CompactViewBtn" Content="☰ Compact" Style="{StaticResource OutlineButton}" Padding="8,5" Margin="0,0,6,0" Click="CompactViewBtn_Click" ToolTip="Toggle Compact Setlist vs Full Visual Cards"/>
-                                    <ComboBox x:Name="GroupByCombo" Width="118" Margin="0,0,6,0" SelectionChanged="GroupByCombo_SelectionChanged" SelectedIndex="0" ToolTip="Group library by Artist or 8-Tier GH3 Venue Tour">
+                                    <ComboBox x:Name="GroupByCombo" AutomationProperties.Name="Group songs by" Width="118" Margin="0,0,6,0" SelectionChanged="GroupByCombo_SelectionChanged" SelectedIndex="0" ToolTip="Group library by Artist or 8-Tier GH3 Venue Tour">
                                         <ComboBoxItem Content="Group: None"/>
                                         <ComboBoxItem Content="Group: Artist"/>
                                         <ComboBoxItem Content="Group: GH3 Tour"/>
                                     </ComboBox>
-                                    <ComboBox x:Name="TagFilterCombo" Width="105" Margin="0,0,6,0" SelectionChanged="TagFilterCombo_SelectionChanged" SelectedIndex="0" ToolTip="Filter by custom song tag">
+                                    <ComboBox x:Name="TagFilterCombo" AutomationProperties.Name="Filter songs by tag" Width="105" Margin="0,0,6,0" SelectionChanged="TagFilterCombo_SelectionChanged" SelectedIndex="0" ToolTip="Filter by custom song tag">
                                         <ComboBoxItem Content="All Tags"/>
                                         <ComboBoxItem Content="Warmup"/>
                                         <ComboBoxItem Content="Shred"/>
@@ -605,7 +605,7 @@
                                         <ComboBoxItem Content="Co-Op"/>
                                         <ComboBoxItem Content="Live"/>
                                     </ComboBox>
-                                    <ComboBox x:Name="SongSortCombo" Width="120" Margin="0,0,6,0" SelectionChanged="SongSortCombo_SelectionChanged" SelectedIndex="0">
+                                    <ComboBox x:Name="SongSortCombo" AutomationProperties.Name="Sort songs by" Width="120" Margin="0,0,6,0" SelectionChanged="SongSortCombo_SelectionChanged" SelectedIndex="0">
                                         <ComboBoxItem Content="Sort: Title A-Z"/>
                                         <ComboBoxItem Content="Sort: Artist A-Z"/>
                                         <ComboBoxItem Content="Sort: Newest"/>
@@ -661,7 +661,7 @@
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="Setlist Presets:" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <ComboBox x:Name="SetlistPresetCombo" Width="210" SelectionChanged="SetlistPresetCombo_SelectionChanged" ToolTip="Load a saved Lobby Setlist preset in 1 click"/>
+                                    <ComboBox x:Name="SetlistPresetCombo" AutomationProperties.Name="Load setlist preset" Width="210" SelectionChanged="SetlistPresetCombo_SelectionChanged" ToolTip="Load a saved Lobby Setlist preset in 1 click"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
@@ -677,7 +677,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="CustomsTempSessionText" Text="Temporary Lobby Session active." FontSize="12.5" Foreground="{DynamicResource CardInfoFg}" VerticalAlignment="Center"/>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="⭐ Keep All Synced Songs" Style="{StaticResource FlameButton}" Margin="0,0,8,0" Padding="12,6" Click="KeepAllTempSongsBtn_Click" ToolTip="Permanently save all songs synced during this session so they are never removed"/>
+                                    <Button x:Name="CustomsKeepTrusted" Content="⭐ Keep trusted songs" Style="{StaticResource FlameButton}" Margin="0,0,8,0" Padding="12,6" Click="KeepAllTempSongsBtn_Click" ToolTip="Keep songs from trusted friends only"/>
                                     <Button Content="End Session &amp; Clean Up" Style="{StaticResource DangerButton}" Padding="12,6" Click="EndTempSessionBtn_Click"/>
                                 </StackPanel>
                             </Grid>
@@ -916,7 +916,7 @@
                                 </DockPanel>
                                 <DockPanel>
                                     <Button x:Name="CommunitySearchBtn" DockPanel.Dock="Right" Content="Search Charts" Style="{StaticResource FlameButton}" Padding="14,6" Margin="8,0,0,0" Click="CommunitySearchBtn_Click"/>
-                                    <TextBox x:Name="CommunitySearchBox" KeyDown="CommunitySearchBox_KeyDown" ToolTip="Search song title or artist"/>
+                                    <TextBox x:Name="CommunitySearchBox" AutomationProperties.Name="Search community charts" KeyDown="CommunitySearchBox_KeyDown" ToolTip="Search song title or artist"/>
                                 </DockPanel>
                                 <!-- Smart Filters Row -->
                                 <DockPanel Margin="0,8,0,0">
@@ -924,7 +924,7 @@
                                         <CheckBox x:Name="CommunityFullDiffsOnlyChk" Content="Full Difficulties Only (Easy–Expert)" Margin="0,0,14,0" VerticalAlignment="Center" Checked="CommunityFilter_Changed" Unchecked="CommunityFilter_Changed"/>
                                         <CheckBox x:Name="CommunityClassicFretsChk" Content="Classic 5-Fret GH3 (Convert Open Notes)" VerticalAlignment="Center" Checked="CommunityClassicFretsChk_Changed" Unchecked="CommunityClassicFretsChk_Changed" ToolTip="Converts Clone Hero purple open-strum bars into classic green notes"/>
                                     </StackPanel>
-                                    <ComboBox x:Name="CommunitySortCombo" DockPanel.Dock="Right" Width="155" HorizontalAlignment="Right" SelectedIndex="0" SelectionChanged="CommunitySortCombo_SelectionChanged">
+                                    <ComboBox x:Name="CommunitySortCombo" AutomationProperties.Name="Sort community charts by" DockPanel.Dock="Right" Width="155" HorizontalAlignment="Right" SelectedIndex="0" SelectionChanged="CommunitySortCombo_SelectionChanged">
                                         <ComboBoxItem Content="Sort: Best Match"/>
                                         <ComboBoxItem Content="Sort: Most Notes"/>
                                         <ComboBoxItem Content="Sort: Difficulty"/>
@@ -961,7 +961,7 @@
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right" Content="▶ Preview" Style="{StaticResource OutlineButton}" Margin="6,0,0,0" Click="PreviewCreatorAudioBtn_Click"/>
                                             <Button DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="6,0,0,0" Click="BrowseAudioBtn_Click"/>
-                                            <TextBox x:Name="CrAudioPathBox" IsReadOnly="True"/>
+                                            <TextBox x:Name="CrAudioPathBox" AutomationProperties.Name="Source audio file" IsReadOnly="True"/>
                                         </DockPanel>
                                     </StackPanel>
 
@@ -969,7 +969,7 @@
                                         <TextBlock Text="Chart / MIDI File (.chart or .mid) *" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="6,0,0,0" Click="BrowseChartBtn_Click"/>
-                                            <TextBox x:Name="CrChartPathBox" IsReadOnly="True"/>
+                                            <TextBox x:Name="CrChartPathBox" AutomationProperties.Name="Chart or MIDI file" IsReadOnly="True"/>
                                         </DockPanel>
                                     </StackPanel>
 
@@ -983,7 +983,7 @@
                                         </DockPanel>
                                         <DockPanel>
                                             <TextBlock x:Name="BpmStatusLabel" DockPanel.Dock="Right" Text="" FontSize="11.5" Foreground="{DynamicResource CardSuccessTitle}" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                            <TextBox x:Name="CrBpmBox" Text="130"/>
+                                            <TextBox x:Name="CrBpmBox" AutomationProperties.Name="Tempo in beats per minute" Text="130"/>
                                         </DockPanel>
                                     </StackPanel>
                                 </Grid>
@@ -992,7 +992,7 @@
                                 <DockPanel Margin="0,0,0,12">
                                     <Button x:Name="FetchCreatorMetaBtn" DockPanel.Dock="Right" Content="🎨 Fetch Cover Art &amp; Tags" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="8,0,0,0" Click="FetchCreatorMetaBtn_Click" ToolTip="Auto-lookup high-res album art, Album Name, Year, and Genre"/>
                                     <Button x:Name="UrlImportBtn" DockPanel.Dock="Right" Content="⬇ Grab Audio URL" Style="{StaticResource BlueButton}" Padding="11,5" Margin="8,0,0,0" Click="UrlImportBtn_Click" ToolTip="Paste a YouTube / SoundCloud / audio URL (uses optional managed yt-dlp add-on)"/>
-                                    <TextBox x:Name="UrlImportBox" ToolTip="Optional: paste a song URL here and click 'Grab Audio URL'"/>
+                                    <TextBox x:Name="UrlImportBox" AutomationProperties.Name="Audio URL" ToolTip="Optional: paste a song URL here and click 'Grab Audio URL'"/>
                                 </DockPanel>
 
                                 <!-- Interactive 3-Cover Artwork Carousel Picker -->
@@ -1122,7 +1122,7 @@
 
                                     <StackPanel Grid.Row="0" Grid.Column="0">
                                         <TextBlock Text="Chart Density / Feel" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <ComboBox x:Name="CrFeelCombo" SelectedIndex="1">
+                                        <ComboBox x:Name="CrFeelCombo" AutomationProperties.Name="Chart density" SelectedIndex="1">
                                             <ComboBoxItem Content="Casual"/>
                                             <ComboBoxItem Content="Standard"/>
                                             <ComboBoxItem Content="Shredder"/>
@@ -1131,7 +1131,7 @@
 
                                     <StackPanel Grid.Row="0" Grid.Column="2">
                                         <TextBlock Text="Playable Instrument Focus (Audio Pitch Tracking)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <ComboBox x:Name="CrFocusCombo" SelectedIndex="0">
+                                        <ComboBox x:Name="CrFocusCombo" AutomationProperties.Name="Playable instrument" SelectedIndex="0">
                                             <ComboBoxItem Content="Auto (Smart Multi-Lead — Play the Hook)"/>
                                             <ComboBoxItem Content="Lead Guitar (Rock / Metal)"/>
                                             <ComboBoxItem Content="Keys / Synth / Sax (Non-Guitar Melodic)"/>
@@ -1142,7 +1142,7 @@
 
                                     <StackPanel Grid.Row="0" Grid.Column="4">
                                         <TextBlock Text="Game Audio Mix Mode" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <ComboBox x:Name="CrAudioMixCombo" SelectedIndex="0">
+                                        <ComboBox x:Name="CrAudioMixCombo" AutomationProperties.Name="Game audio mix" SelectedIndex="0">
                                             <ComboBoxItem Content="Auto (Recommended — Best for Song Type)"/>
                                             <ComboBoxItem Content="Studio Master (Cleanest Original Audio)"/>
                                             <ComboBoxItem Content="Isolated Lead Stem (Mute-on-Miss)"/>
@@ -1160,7 +1160,7 @@
                                             <CheckBox x:Name="CrNormalizeLoudnessChk" IsChecked="True" Content="Normalize Volume (settings target)" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Matches official Guitar Hero III loudness automatically via FFmpeg EBU R128"/>
                                             <CheckBox x:Name="CrFadeOutChk" IsChecked="False" Content="2s Smooth Fade-Out" VerticalAlignment="Center" Margin="0,0,14,0" ToolTip="Applies a 2-second fade-out at the Trim Out point"/>
                                             <TextBlock Text="Sync Offset (ms):" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBox x:Name="CrOffsetBox" Width="54" Text="0" Padding="5,2" Margin="0,0,14,0" ToolTip="Shift generated notes earlier (negative) or later (positive) in milliseconds"/>
+                                            <TextBox x:Name="CrOffsetBox" AutomationProperties.Name="Note offset in milliseconds" Width="54" Text="0" Padding="5,2" Margin="0,0,14,0" ToolTip="Shift generated notes earlier (negative) or later (positive) in milliseconds"/>
                                             <TextBlock x:Name="CrTrimSummaryText" Text="Trim: Full Track (use ▶ Preview bar to set Trim In/Out)" FontSize="11.5" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                             <Button x:Name="CrResetTrimBtn" Content="Reset Trim" Style="{StaticResource OutlineButton}" Padding="7,2" FontSize="11" Visibility="Collapsed" Click="CrResetTrimBtn_Click"/>
                                         </WrapPanel>
@@ -1184,28 +1184,28 @@
 
                                     <StackPanel Grid.Row="0" Grid.Column="0">
                                         <TextBlock Text="Song Title *" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="CrTitleBox"/>
+                                        <TextBox x:Name="CrTitleBox" AutomationProperties.Name="Song title"/>
                                     </StackPanel>
                                     <StackPanel Grid.Row="0" Grid.Column="2">
                                         <TextBlock Text="Artist Name *" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="CrArtistBox"/>
+                                        <TextBox x:Name="CrArtistBox" AutomationProperties.Name="Artist"/>
                                     </StackPanel>
                                     <StackPanel Grid.Row="0" Grid.Column="4">
                                         <TextBlock Text="Album" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="CrAlbumBox"/>
+                                        <TextBox x:Name="CrAlbumBox" AutomationProperties.Name="Album"/>
                                     </StackPanel>
 
                                     <StackPanel Grid.Row="2" Grid.Column="0">
                                         <TextBlock Text="Year" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="CrYearBox" Text="2026"/>
+                                        <TextBox x:Name="CrYearBox" AutomationProperties.Name="Release year" Text="2026"/>
                                     </StackPanel>
                                     <StackPanel Grid.Row="2" Grid.Column="2">
                                         <TextBlock Text="Genre" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="CrGenreBox" Text="Rock"/>
+                                        <TextBox x:Name="CrGenreBox" AutomationProperties.Name="Genre" Text="Rock"/>
                                     </StackPanel>
                                     <StackPanel Grid.Row="2" Grid.Column="4">
                                         <TextBlock Text="Charter Name" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="CrCharterBox" Text="Mad Scientist"/>
+                                        <TextBox x:Name="CrCharterBox" AutomationProperties.Name="Charter name" Text="Mad Scientist"/>
                                     </StackPanel>
                                 </Grid>
 
@@ -1428,14 +1428,14 @@
                                         <ColumnDefinition Width="8"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="AddFriendCodeBox" Grid.Column="0" FontFamily="Consolas" FontSize="14" FontWeight="SemiBold"
+                                    <TextBox x:Name="AddFriendCodeBox" AutomationProperties.Name="Stage name or friend code" Grid.Column="0" FontFamily="Consolas" FontSize="14" FontWeight="SemiBold"
                                              ToolTip="Start typing a Stage Name or Friend Code to see live indexed results" TextChanged="AddFriendCodeBox_TextChanged" KeyDown="AddFriendCodeBox_KeyDown"/>
                                     <Button x:Name="SearchFriendBtn" Grid.Column="2" Content="🔍 Search" Style="{StaticResource BlueButton}"
                                             Padding="14,7" Click="SearchFriendBtn_Click" ToolTip="Search for player across network"/>
                                     <Button x:Name="SendFriendRequestBtn" Grid.Column="4" Content="➕ Add Friend" Style="{StaticResource OutlineButton}"
-                                            Padding="14,7" Click="SendFriendRequestBtn_Click" ToolTip="Add as Regular Friend (View Setlist &amp; Presence)"/>
+                                            Padding="14,7" Click="SendFriendRequestBtn_Click" ToolTip="Regular friend request • Temporary song sync"/>
                                     <Button x:Name="SendTrustedFriendRequestBtn" Grid.Column="6" Content="⭐ Add Trusted Friend" Style="{StaticResource FlameButton}"
-                                            Padding="16,7" Click="SendTrustedFriendRequestBtn_Click" ToolTip="Add as Trusted Friend (Full Song Download &amp; 1-Click Sync)"/>
+                                            Padding="16,7" Click="SendTrustedFriendRequestBtn_Click" ToolTip="Trusted friend request • Sync or keep songs"/>
                                 </Grid>
 
                                 <!-- Live Indexed Search Dropdown Results -->
@@ -1505,7 +1505,7 @@
                                                FontSize="12" Foreground="{DynamicResource CardInfoFg}" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="⭐ Keep All Synced Songs" Style="{StaticResource FlameButton}" Margin="0,0,8,0" Padding="14,7" Click="KeepAllTempSongsBtn_Click" ToolTip="Permanently save all songs synced during this session so they are never removed"/>
+                                    <Button x:Name="LobbyKeepTrusted" Content="⭐ Keep trusted songs" Style="{StaticResource FlameButton}" Margin="0,0,8,0" Padding="14,7" Click="KeepAllTempSongsBtn_Click" ToolTip="Keep songs from trusted friends only"/>
                                     <Button Content="End Session &amp; Clean Up" Style="{StaticResource DangerButton}" Padding="12,7" Click="EndTempSessionBtn_Click"/>
                                 </StackPanel>
                             </Grid>
@@ -1581,7 +1581,7 @@
                                 <StackPanel VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="Lobby Auto-Sync Cap:" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBox x:Name="LobbyCapBox" Width="52" Text="10" Padding="6,3"/>
+                                        <TextBox x:Name="LobbyCapBox" AutomationProperties.Name="Lobby auto-sync song limit" Width="52" Text="10" Padding="6,3"/>
                                         <Button Content="Update" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="SaveLobbyCapBtn_Click"/>
                                         <TextBlock x:Name="P2pMyLobbyCount" Text="  (0 / 10 songs tagged in My Customs)" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"/>
                                     </StackPanel>
@@ -1804,18 +1804,18 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
                                             <TextBlock Text="Peer Address (IP:Port)" FontSize="11" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,2"/>
-                                            <TextBox x:Name="PeerAddressBox" Text="127.0.0.1:7373"/>
+                                            <TextBox x:Name="PeerAddressBox" AutomationProperties.Name="Peer address" Text="127.0.0.1:7373"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
                                             <TextBlock Text="Trust Token or PIN" FontSize="11" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,2"/>
-                                            <TextBox x:Name="PeerPinBox"/>
+                                            <TextBox x:Name="PeerPinBox" AutomationProperties.Name="Pairing PIN"/>
                                         </StackPanel>
                                         <Button Grid.Column="4" Content="Direct Connect" Style="{StaticResource FlameButton}" VerticalAlignment="Bottom" Click="ComparePeerBtn_Click"/>
                                     </Grid>
 
                                     <StackPanel Orientation="Horizontal" Visibility="Collapsed">
                                         <Button x:Name="PasteLobbyInviteBtn" Click="PasteLobbyInviteBtn_Click"/>
-                                        <ComboBox x:Name="TrustedFriendQuickCombo" SelectionChanged="TrustedFriendQuickCombo_SelectionChanged"/>
+                                        <ComboBox x:Name="TrustedFriendQuickCombo" AutomationProperties.Name="Trusted friend" SelectionChanged="TrustedFriendQuickCombo_SelectionChanged"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -1892,7 +1892,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                     <TextBlock Text="Save Named Career + Setlist Profile" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6"/>
-                                    <TextBox x:Name="SaveProfileNameBox" Text="Main Career"/>
+                                    <TextBox x:Name="SaveProfileNameBox" AutomationProperties.Name="Career snapshot name" Text="Main Career"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
                                     <Button Content="Save Profile Snapshot" Style="{StaticResource FlameButton}" Margin="0,0,8,0" Click="BackupSaveNowBtn_Click"/>
@@ -1948,13 +1948,13 @@
                                     <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Guitar Hero III Installation Directory" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                     <DockPanel Margin="0,0,0,12">
                                         <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="SettingsBrowseGamePath_Click"/>
-                                        <TextBox x:Name="SettingsGamePathBox"/>
+                                        <TextBox x:Name="SettingsGamePathBox" AutomationProperties.Name="Game folder"/>
                                     </DockPanel>
 
                                     <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Custom Songs Project Directory" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                     <DockPanel Margin="0,0,0,14">
                                         <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Right" Content="Browse..." Style="{StaticResource OutlineButton}" Margin="8,0,0,0" Click="SettingsBrowseSongsPath_Click"/>
-                                        <TextBox x:Name="SettingsSongsPathBox"/>
+                                        <TextBox x:Name="SettingsSongsPathBox" AutomationProperties.Name="Custom song projects folder"/>
                                     </DockPanel>
 
                                     <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Behavior &amp; P2P Privacy" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,10"/>
@@ -1969,7 +1969,7 @@
                                     <!-- Language & Internationalization -->
                                     <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="Language &amp; Internationalization (8 Supported Languages)" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" Margin="0,4,0,6"/>
                                     <DockPanel Margin="0,0,0,12">
-                                        <ComboBox x:Name="SettingsLanguageCombo" Width="260" HorizontalAlignment="Left" SelectionChanged="SettingsLanguageCombo_SelectionChanged">
+                                        <ComboBox x:Name="SettingsLanguageCombo" AutomationProperties.Name="Application language" Width="260" HorizontalAlignment="Left" SelectionChanged="SettingsLanguageCombo_SelectionChanged">
                                             <ComboBoxItem Content="🇺🇸 English (US)" Tag="en"/>
                                             <ComboBoxItem Content="🇪🇸 Español" Tag="es"/>
                                             <ComboBoxItem Content="🇧🇷 Português (Brasil)" Tag="pt-BR"/>
@@ -2021,7 +2021,7 @@
 
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,14">
                                         <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Lobby Auto-Sync Song Cap (1-25):" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <TextBox x:Name="SettingsLobbyCapBox" Width="64" Text="10"/>
+                                        <TextBox x:Name="SettingsLobbyCapBox" AutomationProperties.Name="Default lobby song limit" Width="64" Text="10"/>
                                     </StackPanel>
 
                                     <StackPanel Orientation="Horizontal">
@@ -2036,38 +2036,38 @@
                             <Border Style="{StaticResource GhCard}" BorderBrush="{DynamicResource AccentCyan}">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,6">
-                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TogglePollingTestBtn" DockPanel.Dock="Right" Content="⚡ Start 1000Hz Test" Style="{StaticResource BlueButton}" Padding="12,5" Click="TogglePollingTestBtn_Click"/>
-                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="🎮 USB Controller Polling Rate &amp; Jitter Telemetry" FontWeight="Bold" Foreground="{DynamicResource AccentCyan}"/>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TogglePollingTestBtn" DockPanel.Dock="Right" Content="Start input test" Style="{StaticResource BlueButton}" Padding="12,5" Click="TogglePollingTestBtn_Click"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Controller input test" FontWeight="Bold" Foreground="{DynamicResource AccentCyan}"/>
                                     </DockPanel>
-                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Measures raw microsecond hardware polling interval between controller packets to verify 1000 Hz tournament readiness and eliminate input delay."
-                                               Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Move a stick or strum continuously. These values measure input changes seen by the app. USB polling rate and hardware latency are separate."
+                                               TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10"/>
                                     <UniformGrid Columns="4" Margin="0,0,0,8">
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
                                             <StackPanel>
-                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="POLLING FREQUENCY" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
-                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateFreqText" Text="1000 Hz" FontWeight="Normal" Foreground="#22C55E"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="CHANGE RATE" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateFreqText" Text="—" FontWeight="Normal" Foreground="#22C55E"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
                                             <StackPanel>
-                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="POLL INTERVAL" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
-                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateIntervalText" Text="1.00 ms" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="MEAN INTERVAL" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateIntervalText" Text="—" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
                                             <StackPanel>
-                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="JITTER VARIANCE" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
-                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateJitterText" Text="±0.04 ms" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="JITTER" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRateJitterText" Text="—" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                             </StackPanel>
                                         </Border>
                                         <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="6" Padding="8,6">
                                             <StackPanel>
-                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="PACKETS CAPTURED" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
+                                                <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="CHANGES" FontWeight="Bold" Foreground="{DynamicResource TextMuted}"/>
                                                 <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="PollingRatePacketsText" Text="0" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                             </StackPanel>
                                         </Border>
                                     </UniformGrid>
-                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" x:Name="PollingRateRatingText" Text="⚡ 1000 Hz Tournament Grade (0.5ms ultra-low latency)" FontWeight="SemiBold" Foreground="#38BDF8"/>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" x:Name="PollingRateRatingText" Text="Ready to test" FontWeight="SemiBold" Foreground="#38BDF8"/>
                                 </StackPanel>
                             </Border>
 
@@ -2298,20 +2298,20 @@
                                     <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsOverlayEnabledChk" Content="Show Electric Guitar HUD Overlay while Guitar Hero III is running" Margin="0,0,0,12" Checked="SettingsOverlay_Changed" Unchecked="SettingsOverlay_Changed"/>
                                     <WrapPanel VerticalAlignment="Center" Margin="0,0,0,12">
                                         <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Corner:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <ComboBox x:Name="SettingsOverlayCornerCombo" Width="145" SelectedIndex="0" Margin="0,0,16,0" SelectionChanged="SettingsOverlayCorner_Changed">
+                                        <ComboBox x:Name="SettingsOverlayCornerCombo" AutomationProperties.Name="Overlay position" Width="145" SelectedIndex="0" Margin="0,0,16,0" SelectionChanged="SettingsOverlayCorner_Changed">
                                             <ComboBoxItem Content="Top-Right"/>
                                             <ComboBoxItem Content="Top-Left"/>
                                             <ComboBoxItem Content="Bottom-Right"/>
                                             <ComboBoxItem Content="Bottom-Left"/>
                                         </ComboBox>
                                         <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Size:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <ComboBox x:Name="SettingsOverlaySizeCombo" Width="115" SelectedIndex="1" Margin="0,0,16,0" SelectionChanged="SettingsOverlaySize_Changed">
+                                        <ComboBox x:Name="SettingsOverlaySizeCombo" AutomationProperties.Name="Overlay size" Width="115" SelectedIndex="1" Margin="0,0,16,0" SelectionChanged="SettingsOverlaySize_Changed">
                                             <ComboBoxItem Content="Small"/>
                                             <ComboBoxItem Content="Medium"/>
                                             <ComboBoxItem Content="Large"/>
                                         </ComboBox>
                                         <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsOverlayOpacityLabel" Text="Opacity: 95%" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <Slider x:Name="SettingsOverlayOpacitySlider" Width="130" Minimum="40" Maximum="100" Value="95" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingsOverlayOpacity_Changed"/>
+                                        <Slider x:Name="SettingsOverlayOpacitySlider" SmallChange="5" LargeChange="10" AutomationProperties.Name="Overlay opacity" Width="130" Minimum="40" Maximum="100" Value="95" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingsOverlayOpacity_Changed"/>
                                     </WrapPanel>
                                     <StackPanel Orientation="Horizontal">
                                         <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="TestOverlayPulseBtn" Content="⚡ Test Strum Pulse" Style="{StaticResource BlueButton}" Padding="12,5" Click="TestOverlayPulseBtn_Click" ToolTip="Trigger the electric blue string-strum pulse animation (plays automatically when peers connect or sync)"/>
@@ -2442,7 +2442,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="CreditsVersionTitle" Text="GH3-Sync v1.1.1 — Created by Mad Scientist" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
+                                        <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="CreditsVersionTitle" Text="GH3-Sync v1.0.0 — Created by Mad Scientist" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
                                             <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="GitHub: " Foreground="{DynamicResource TextMuted}"/>
                                             <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold">
@@ -2453,7 +2453,7 @@
                                                 <Hyperlink NavigateUri="https://github.com/tbailey639/GH3-Sync" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource CardInfoTitle}">GH3-Sync Repository</Hyperlink>
                                             </TextBlock>
                                         </StackPanel>
-                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="AboutUpdateStatus" Text="Version 1.1.1 — Guitar Hero III Custom Song Studio &amp; P2P Multiplayer Companion" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="AboutUpdateStatus" Text="Version 1.0.0 — Guitar Hero III Custom Song Studio &amp; P2P Multiplayer Companion" Foreground="{DynamicResource TextSecondary}"/>
                                     </StackPanel>
                                     <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Grid.Column="1" Content="Check for Updates" Style="{StaticResource FlameButton}" VerticalAlignment="Center" Click="CheckUpdatesBtn_Click"/>
                                 </Grid>
@@ -2514,11 +2514,11 @@
                                     <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Blocked IPs, Manual Ban &amp; Security Audit" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6"/>
                                     <DockPanel Margin="0,0,0,10">
                                         <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="ManualBanIpBtn" DockPanel.Dock="Right" Content="Ban IP" Style="{StaticResource DangerButton}" Padding="12,5" Margin="8,0,0,0" Click="ManualBanIpBtn_Click"/>
-                                        <TextBox x:Name="ManualBanIpBox" ToolTip="Enter an IPv4/IPv6 address to manually block from P2P endpoints"/>
+                                        <TextBox x:Name="ManualBanIpBox" AutomationProperties.Name="IP address to block" ToolTip="Enter an IPv4/IPv6 address to manually block from P2P endpoints"/>
                                     </DockPanel>
                                     <StackPanel x:Name="SecurityBlockedPanel" Margin="0,0,0,10"/>
                                     <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Recent Security Events" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="SecurityAuditBox" Height="150" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5"
+                                    <TextBox x:Name="SecurityAuditBox" AutomationProperties.Name="Security activity" Height="150" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5"
                                              TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                              Background="{DynamicResource LogBoxBg}" Foreground="{DynamicResource LogBoxFg}"/>
                                 </StackPanel>
@@ -2534,7 +2534,7 @@
                                         <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Right" Content="Refresh Logs" Style="{StaticResource OutlineButton}" Padding="10,4" Click="RefreshLogsBtn_Click"/>
                                         <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" Text="Diagnostic Logs" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <TextBox x:Name="LogsViewerBox" Height="360" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5"
+                                    <TextBox x:Name="LogsViewerBox" AutomationProperties.Name="Application log" Height="360" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5"
                                              TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                              Background="{DynamicResource LogBoxBg}" Foreground="{DynamicResource LogBoxFg}"/>
                                 </StackPanel>
@@ -2612,7 +2612,7 @@
                                             <TextBlock Text="Stage Name (Username)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                             <DockPanel>
                                                 <Button x:Name="AccountCheckUsernameBtn" DockPanel.Dock="Right" Content="Check" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="6,0,0,0" Click="AccountCheckUsernameBtn_Click"/>
-                                                <TextBox x:Name="AccountUsernameBox"/>
+                                                <TextBox x:Name="AccountUsernameBox" AutomationProperties.Name="Stage name"/>
                                             </DockPanel>
                                             <TextBlock x:Name="AccountUsernameStatusText" Text="" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
@@ -2620,19 +2620,19 @@
                                             <TextBlock Text="Permanent Friend Code" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                             <DockPanel>
                                                 <Button DockPanel.Dock="Right" Content="📋 Copy" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="6,0,0,0" Click="CopyFriendCodeBtn_Click"/>
-                                                <TextBox x:Name="AccountFriendCodeBox" IsReadOnly="True" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                                <TextBox x:Name="AccountFriendCodeBox" AutomationProperties.Name="Your friend code" IsReadOnly="True" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
                                             </DockPanel>
                                         </StackPanel>
                                     </Grid>
 
                                     <TextBlock Text="Email (Optional — Recommended for Password Reset &amp; Support)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="AccountEmailBox" Margin="0,0,0,10"/>
+                                    <TextBox x:Name="AccountEmailBox" AutomationProperties.Name="Recovery email" Margin="0,0,0,10"/>
                                     <TextBlock x:Name="EmailPrivacyNotice" Visibility="Collapsed" Text="Email hidden by Privacy mode. Turn off Privacy in the top bar to view or edit it." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,4,0,14"/>
 
                                     <TextBlock Text="Favorite / Signature Song (Shown to Friends)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,4"/>
                                     <DockPanel Margin="0,0,0,12">
                                         <Button x:Name="AccountPreviewShowcaseBtn" DockPanel.Dock="Right" Content="▶ Preview" Style="{StaticResource OutlineButton}" Padding="10,5" Margin="8,0,0,0" Click="PreviewShowcaseBtn_Click"/>
-                                        <ComboBox x:Name="AccountShowcaseCombo" SelectionChanged="AccountShowcaseCombo_SelectionChanged"/>
+                                        <ComboBox x:Name="AccountShowcaseCombo" AutomationProperties.Name="Signature song" SelectionChanged="AccountShowcaseCombo_SelectionChanged"/>
                                     </DockPanel>
 
                                     <DockPanel>
@@ -2660,10 +2660,10 @@
                                             <TextBlock x:Name="AccountCurrentPwErrStar" Text=" *" Foreground="#EF4444" FontWeight="Bold" Visibility="Collapsed"/>
                                         </StackPanel>
                                         <DockPanel>
-                                            <Button x:Name="AccountToggleCurPwBtn" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="cur" ToolTip="Show / Hide Current Password"/>
+                                            <Button x:Name="AccountToggleCurPwBtn" AutomationProperties.Name="Show or hide current password" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="cur" ToolTip="Show / Hide Current Password"/>
                                             <Grid>
-                                                <PasswordBox x:Name="AccountCurrentPwBox" PasswordChanged="AccountPwInput_Changed"/>
-                                                <TextBox x:Name="AccountCurrentPwPlain" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
+                                                <PasswordBox x:Name="AccountCurrentPwBox" AutomationProperties.Name="Current password" PasswordChanged="AccountPwInput_Changed"/>
+                                                <TextBox x:Name="AccountCurrentPwPlain" AutomationProperties.Name="Current password, visible" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
                                             </Grid>
                                         </DockPanel>
                                     </StackPanel>
@@ -2672,10 +2672,10 @@
                                         <TextBlock x:Name="AccountNewPwErrStar" Text=" *" Foreground="#EF4444" FontWeight="Bold" Visibility="Collapsed"/>
                                     </StackPanel>
                                     <DockPanel Margin="0,0,0,8">
-                                        <Button x:Name="AccountToggleNewPwBtn" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="new" ToolTip="Show / Hide New Password"/>
+                                        <Button x:Name="AccountToggleNewPwBtn" AutomationProperties.Name="Show or hide new password" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="new" ToolTip="Show / Hide New Password"/>
                                         <Grid>
-                                            <PasswordBox x:Name="AccountNewPwBox" PasswordChanged="AccountPwInput_Changed"/>
-                                            <TextBox x:Name="AccountNewPwPlain" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
+                                            <PasswordBox x:Name="AccountNewPwBox" AutomationProperties.Name="New password" PasswordChanged="AccountPwInput_Changed"/>
+                                            <TextBox x:Name="AccountNewPwPlain" AutomationProperties.Name="New password, visible" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
                                         </Grid>
                                     </DockPanel>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
@@ -2683,10 +2683,10 @@
                                         <TextBlock x:Name="AccountConfirmPwErrStar" Text=" *" Foreground="#EF4444" FontWeight="Bold" Visibility="Collapsed"/>
                                     </StackPanel>
                                     <DockPanel Margin="0,0,0,4">
-                                        <Button x:Name="AccountToggleConfirmPwBtn" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="confirm" ToolTip="Show / Hide Confirm Password"/>
+                                        <Button x:Name="AccountToggleConfirmPwBtn" AutomationProperties.Name="Show or hide password confirmation" DockPanel.Dock="Right" Content="👁" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="6,0,0,0" Click="AccountTogglePwVisibility_Click" Tag="confirm" ToolTip="Show / Hide Confirm Password"/>
                                         <Grid>
-                                            <PasswordBox x:Name="AccountConfirmPwBox" PasswordChanged="AccountPwInput_Changed"/>
-                                            <TextBox x:Name="AccountConfirmPwPlain" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
+                                            <PasswordBox x:Name="AccountConfirmPwBox" AutomationProperties.Name="Confirm new password" PasswordChanged="AccountPwInput_Changed"/>
+                                            <TextBox x:Name="AccountConfirmPwPlain" AutomationProperties.Name="Confirm password, visible" Visibility="Collapsed" TextChanged="AccountPwPlain_Changed"/>
                                         </Grid>
                                     </DockPanel>
                                     <TextBlock x:Name="AccountPwMatchPrompt" Text="" FontSize="11.5" Margin="0,2,0,8" Visibility="Collapsed"/>
@@ -2701,7 +2701,7 @@
                                     </DockPanel>
                                     <TextBlock Text="Single-use recovery codes (each code works once)."
                                                FontSize="11.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                    <TextBox x:Name="AccountBackupCodesBox" Height="108" IsReadOnly="True" FontFamily="Consolas" FontSize="12.5" FontWeight="Bold"
+                                    <TextBox x:Name="AccountBackupCodesBox" AutomationProperties.Name="Backup recovery codes" Height="108" IsReadOnly="True" FontFamily="Consolas" FontSize="12.5" FontWeight="Bold"
                                              AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8"
                                              Foreground="#7DD3FC"/>
                                     <StackPanel Orientation="Horizontal">
@@ -2725,15 +2725,15 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
                                         <TextBlock Text="Security Question 1" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="AccountSecQ1Box" ToolTip="e.g. What was your first Guitar Hero game?" Margin="0,0,0,8"/>
+                                        <TextBox x:Name="AccountSecQ1Box" AutomationProperties.Name="First security question" ToolTip="e.g. What was your first Guitar Hero game?" Margin="0,0,0,8"/>
                                         <TextBlock Text="Answer 1" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="AccountSecA1Box"/>
+                                        <TextBox x:Name="AccountSecA1Box" AutomationProperties.Name="First security answer"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="Security Question 2 (Optional)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="AccountSecQ2Box" ToolTip="e.g. What was the name of your first pet?" Margin="0,0,0,8"/>
+                                        <TextBox x:Name="AccountSecQ2Box" AutomationProperties.Name="Second security question" ToolTip="e.g. What was the name of your first pet?" Margin="0,0,0,8"/>
                                         <TextBlock Text="Answer 2" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
-                                        <TextBox x:Name="AccountSecA2Box"/>
+                                        <TextBox x:Name="AccountSecA2Box" AutomationProperties.Name="Second security answer"/>
                                     </StackPanel>
                                 </Grid>
                                 <Button x:Name="AccountSaveQuestionsBtn" Content="Save Security Questions" Style="{StaticResource GreenButton}" HorizontalAlignment="Left" Margin="0,12,0,0" Padding="14,6" Click="AccountSaveQuestionsBtn_Click"/>
@@ -2785,7 +2785,7 @@
                         <Ellipse Width="12" Height="12" Fill="#F97316"/>
                         <Ellipse Width="4" Height="4" Fill="#0F172A"/>
                     </Grid>
-                    <Button x:Name="PlayerPlayPauseBtn" Content="⏸" Style="{StaticResource FlameButton}" Padding="10,5" Margin="0,0,6,0" Click="PlayerPlayPauseBtn_Click"/>
+                    <Button x:Name="PlayerPlayPauseBtn" AutomationProperties.Name="Play or pause preview" Content="⏸" Style="{StaticResource FlameButton}" Padding="10,5" Margin="0,0,6,0" Click="PlayerPlayPauseBtn_Click"/>
                     <Button Content="⏹" Style="{StaticResource OutlineButton}" Padding="9,5" Margin="0,0,10,0" Click="PlayerStopBtn_Click"/>
                 </StackPanel>
 
@@ -2808,13 +2808,13 @@
                     </Grid.RowDefinitions>
                     <Canvas x:Name="PlayerWaveformCanvas" Grid.Row="0" Height="22" Background="Transparent" Cursor="Hand"
                             MouseLeftButtonDown="PlayerWaveformCanvas_MouseDown" ToolTip="Real Audio Waveform — click anywhere to jump to solos or chorus!"/>
-                    <Slider x:Name="PlayerSeekSlider" Grid.Row="1" VerticalAlignment="Center" Minimum="0" Maximum="100" Value="0"
+                    <Slider x:Name="PlayerSeekSlider" SmallChange="1" LargeChange="10" AutomationProperties.Name="Preview position in seconds" Grid.Row="1" VerticalAlignment="Center" Minimum="0" Maximum="100" Value="0"
                             PreviewMouseLeftButtonUp="PlayerSeekSlider_MouseUp"/>
                 </Grid>
 
                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
-                    <Button x:Name="PlayerMuteBtn" Content="🔊" Style="{StaticResource OutlineButton}" Padding="7,4" Margin="0,0,4,0" Click="PlayerMuteBtn_Click" ToolTip="Mute / Unmute Preview"/>
-                    <Slider x:Name="PlayerVolumeSlider" Width="64" Minimum="0" Maximum="1" Value="0.85" VerticalAlignment="Center" Margin="0,0,8,0" ValueChanged="PlayerVolumeSlider_ValueChanged" ToolTip="Preview Audio Volume"/>
+                    <Button x:Name="PlayerMuteBtn" AutomationProperties.Name="Mute or unmute preview" Content="🔊" Style="{StaticResource OutlineButton}" Padding="7,4" Margin="0,0,4,0" Click="PlayerMuteBtn_Click" ToolTip="Mute / Unmute Preview"/>
+                    <Slider x:Name="PlayerVolumeSlider" SmallChange="0.01" LargeChange="0.1" AutomationProperties.Name="Preview volume" Width="64" Minimum="0" Maximum="1" Value="0.85" VerticalAlignment="Center" Margin="0,0,8,0" ValueChanged="PlayerVolumeSlider_ValueChanged" ToolTip="Preview Audio Volume"/>
                     <Button x:Name="PlayerStemToggleBtn" Content="Solo Guitar Stem" Style="{StaticResource OutlineButton}" Padding="9,4" Margin="0,0,6,0" Visibility="Collapsed" Click="PlayerStemToggleBtn_Click"/>
                     <Button x:Name="PlayerSetTrimInBtn" Content="Trim In" Style="{StaticResource OutlineButton}" Padding="8,4" Margin="0,0,5,0" Click="PlayerSetTrimInBtn_Click" ToolTip="Set Creator audio Trim Start to current playback position"/>
                     <Button x:Name="PlayerSetTrimOutBtn" Content="Trim Out" Style="{StaticResource OutlineButton}" Padding="8,4" Margin="0,0,5,0" Click="PlayerSetTrimOutBtn_Click" ToolTip="Set Creator audio Trim End to current playback position"/>
@@ -2837,9 +2837,9 @@
                         <TextBlock DockPanel.Dock="Right" Text="Esc or controller Back to close" FontSize="11" Foreground="#64748B" VerticalAlignment="Center"/>
                         <TextBlock Text="⚡ Spotlight Quick-Command Palette" FontSize="13.5" FontWeight="Bold" Foreground="#FDBA74"/>
                     </DockPanel>
-                    <TextBox x:Name="CommandPaletteSearchBox" FontSize="14" Padding="10,8" Margin="0,0,0,10"
+                    <TextBox x:Name="CommandPaletteSearchBox" AutomationProperties.Name="Search commands" FontSize="14" Padding="10,8" Margin="0,0,0,10"
                              TextChanged="CommandPaletteSearchBox_TextChanged" KeyDown="CommandPaletteSearchBox_KeyDown"/>
-                    <ScrollViewer MaxHeight="310" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="PaletteViewport" MaxHeight="310" VerticalScrollBarVisibility="Auto">
                         <StackPanel x:Name="CommandPaletteResultsPanel"/>
                     </ScrollViewer>
                 </StackPanel>
@@ -2895,7 +2895,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock x:Name="UpdateGuitarTitle" Text="Installing Update" FontSize="20" FontWeight="Black" Foreground="#F8FAFC"/>
                                 <Border Background="#172554" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="12,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="UpdateGuitarVersionBadge" Text="v1.1.1" FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC" FontFamily="Consolas"/>
+                                    <TextBlock x:Name="UpdateGuitarVersionBadge" Text="v1.0.0" FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC" FontFamily="Consolas"/>
                                 </Border>
                             </StackPanel>
                             <TextBlock x:Name="UpdateGuitarStatusText" Text="Preparing silent update with your existing configuration..."
@@ -3063,7 +3063,7 @@
                     <!-- Collapsible Verbose Output Drawer -->
                     <Border x:Name="UpdateVerboseLogPanel" Visibility="Collapsed" Margin="0,12,0,0"
                             Background="#050811" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="10">
-                        <TextBox x:Name="UpdateVerboseLogBox" Height="150" IsReadOnly="True"
+                        <TextBox x:Name="UpdateVerboseLogBox" AutomationProperties.Name="Update log" Height="150" IsReadOnly="True"
                                  FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap"
                                  VerticalScrollBarVisibility="Auto" Background="Transparent" BorderThickness="0"
                                  Foreground="#93C5FD"/>

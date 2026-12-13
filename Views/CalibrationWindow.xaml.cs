@@ -17,7 +17,8 @@ public partial class CalibrationWindow : Window
 {
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(10) };
     private readonly Stopwatch _sw = new();
-    private readonly List<double> _measuredOffsetsMs = new();
+    private readonly CalibrationSamples _samples = new();
+    internal bool IsCapturing => _running;
     private const double BeatIntervalSec = 0.5; // 120 BPM
     private const int TotalBeats = 12;
     private bool _running;
@@ -34,30 +35,48 @@ public partial class CalibrationWindow : Window
         CalibResultText.Text = $"Current Saved Calibration: {MeasuredCalibrationMs:+0;-0;0} ms";
 
         _timer.Tick += Timer_Tick;
-        Loaded += (_, _) => RenderBeatTrack(0);
+        Loaded += (_, _) => { RenderBeatTrack(0); StartCalibBtn.Focus(); };
+        Deactivated += (_, _) => { if (_running) CancelRun(); };
         Closing += (_, _) => _timer.Stop();
     }
 
     private void StartCalibBtn_Click(object sender, RoutedEventArgs e)
     {
-        _measuredOffsetsMs.Clear();
+        _samples.Clear();
+        _prevRawMask = 0;
+        _prevStrum = false;
+        ResetCalibBtn.IsEnabled = false;
         _lastClickedBeat = -1;
         _running = true;
         ApplyCalibBtn.IsEnabled = false;
         StartCalibBtn.IsEnabled = false;
-        CalibStatusText.Text = "Listen & tap SPACE or ANY Controller Fret on each beat! (First 2 beats are count-in)";
+        CalibStatusText.Text = AppConfig.Current.ControllerMenus
+            ? "Two count-in clicks, then tap along. Esc or Back/Share cancels."
+            : "Two count-in clicks, then tap along. Esc cancels.";
         _sw.Restart();
         _timer.Start();
     }
 
     private void Window_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (!_running || e.IsRepeat) return;
+        if (!_running) return;
+        if (e.Key == Key.Escape) { e.Handled = true; CancelRun(); return; }
+        if (e.IsRepeat) { e.Handled = true; return; }
         if (e.Key == Key.Space || e.Key == Key.Enter || e.Key == Key.A || e.Key == Key.S || e.Key == Key.J || e.Key == Key.K || e.Key == Key.L)
         {
             e.Handled = true;
             RecordTap();
         }
+    }
+
+    private void CancelRun()
+    {
+        _timer.Stop();
+        _running = false;
+        ResetCalibBtn.IsEnabled = StartCalibBtn.IsEnabled = true;
+        StartCalibBtn.Focus();
+        RenderBeatTrack(0);
+        CalibStatusText.Text = "Calibration canceled. Saved timing is unchanged.";
     }
 
     private void RecordTap()
@@ -67,11 +86,10 @@ public partial class CalibrationWindow : Window
         if (nearestBeat < 2 || nearestBeat > TotalBeats + 1) return; // skip count-in
 
         double deltaMs = (nowSec - nearestBeat * BeatIntervalSec) * 1000.0;
-        if (Math.Abs(deltaMs) <= 220.0)
+        if (_samples.Add(nearestBeat, deltaMs))
         {
-            _measuredOffsetsMs.Add(deltaMs);
             _flashUntilSec = nowSec + 0.12;
-            CalibStatusText.Text = $"Captured {_measuredOffsetsMs.Count} tap(s)  •  Last delta: {deltaMs:+0;-0;0} ms";
+            CalibStatusText.Text = $"Captured {_samples.Count} tap(s)  •  Last delta: {deltaMs:+0;-0;0} ms";
         }
     }
 
@@ -84,6 +102,7 @@ public partial class CalibrationWindow : Window
         var snap = UnifiedControllerService.Poll();
         if (snap.Connected)
         {
+            if (snap.BackPressed && AppConfig.Current.ControllerMenus) { CancelRun(); return; }
             bool fretEdge = (snap.RawButtonsMask & ~_prevRawMask) != 0;
             bool strumNow = snap.StrumUp || snap.StrumDown;
             if (fretEdge || (strumNow && !_prevStrum))
@@ -104,19 +123,19 @@ public partial class CalibrationWindow : Window
         {
             _running = false;
             _timer.Stop();
-            StartCalibBtn.IsEnabled = true;
+            ResetCalibBtn.IsEnabled = StartCalibBtn.IsEnabled = true;
 
-            if (_measuredOffsetsMs.Count >= 4)
+            if (_samples.Recommendation is int offset)
             {
-                var sorted = _measuredOffsetsMs.OrderBy(x => x).ToList();
-                double median = sorted[sorted.Count / 2];
-                MeasuredCalibrationMs = (int)Math.Clamp(Math.Round(median), -200, 200);
-                CalibStatusText.Text = $"✓ Calibration Complete! Recommended Offset: {MeasuredCalibrationMs:+0;-0;0} ms ({_measuredOffsetsMs.Count} samples)";
+                MeasuredCalibrationMs = offset;
+                CalibStatusText.Text = $"✓ Calibration Complete! Recommended Offset: {MeasuredCalibrationMs:+0;-0;0} ms ({_samples.Count} samples)";
                 CalibResultText.Text = $"Apply to Highway Previewer & BetterGH3 Calibration reference: {MeasuredCalibrationMs:+0;-0;0} ms";
                 ApplyCalibBtn.IsEnabled = true;
+                ApplyCalibBtn.Focus();
             }
             else
             {
+                StartCalibBtn.Focus();
                 CalibStatusText.Text = "Too few taps recorded — click Start Calibration and tap along with the clicks!";
             }
         }
@@ -182,6 +201,8 @@ public partial class CalibrationWindow : Window
 
     private void ResetCalibBtn_Click(object sender, RoutedEventArgs e)
     {
+        ApplyCalibBtn.IsEnabled = false;
+        CalibStatusText.Text = "Start a new calibration to measure your timing.";
         MeasuredCalibrationMs = 0;
         AppConfig.Current.CalibrationOffsetMs = 0;
         AppConfig.Save();

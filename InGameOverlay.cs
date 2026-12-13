@@ -36,6 +36,7 @@ public class InGameOverlay
             try
             {
                 _window = new GuitarHudWindow(_logger);
+                _window.Closed += (_, _) => Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
                 Dispatcher.Run();
             }
             catch (Exception ex)
@@ -54,6 +55,8 @@ public class InGameOverlay
 internal sealed class GuitarHudWindow : Window
 {
     private readonly SyncLogger _logger;
+    private bool _closed;
+    internal bool TimersRunning => _trackTimer.IsEnabled || _pulseTimer.IsEnabled;
     private readonly DispatcherTimer _trackTimer;
     private OverlayStatus _status;
     private bool _gh3WasRunning;
@@ -128,6 +131,14 @@ internal sealed class GuitarHudWindow : Window
 
         _trackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _trackTimer.Tick += (_, _) => TrackGh3Window();
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _trackTimer.Stop();
+            _pulseTimer.Stop();
+            _logger.StatusChanged -= OnStatusChanged;
+            _logger.PeerActivityPulsed -= OnPeerActivityPulsed;
+        };
         _trackTimer.Start();
     }
 
@@ -295,6 +306,7 @@ internal sealed class GuitarHudWindow : Window
         {
             Dispatcher.BeginInvoke(() =>
             {
+                if (_closed) return;
                 _status = newStatus;
                 UpdateStringAppearance();
             });
@@ -347,6 +359,7 @@ internal sealed class GuitarHudWindow : Window
         {
             Dispatcher.BeginInvoke(() =>
             {
+                if (_closed) return;
                 _pulseTicksRemaining = 24;
                 if (!_pulseTimer.IsEnabled) _pulseTimer.Start();
             });
@@ -385,6 +398,7 @@ internal sealed class GuitarHudWindow : Window
 
     private void TrackGh3Window()
     {
+        if (_closed || Dispatcher.HasShutdownStarted) return;
         if (!AppConfig.Current.EnableInGameOverlay)
         {
             if (IsVisible) Hide();
@@ -409,8 +423,11 @@ internal sealed class GuitarHudWindow : Window
             return;
         }
 
-        var proc = processes[0];
-        var hWnd = proc.MainWindowHandle;
+        using var proc = processes[0];
+        for (int i = 1; i < processes.Length; i++) processes[i].Dispose();
+        IntPtr hWnd;
+        try { hWnd = proc.MainWindowHandle; }
+        catch (InvalidOperationException) { if (IsVisible) Hide(); return; }
         if (hWnd == IntPtr.Zero || IsIconic(hWnd))
         {
             if (IsVisible) Hide();
@@ -452,7 +469,7 @@ internal sealed class GuitarHudWindow : Window
                 Top = targetY;
             }
 
-            if (!IsVisible) Show();
+            if (!_closed && !Dispatcher.HasShutdownStarted && !IsVisible) Show();
         }
     }
 }
