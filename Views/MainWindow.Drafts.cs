@@ -109,7 +109,8 @@ public partial class MainWindow
         {
             DraftStatus.Text = "Copying and verifying source files…";
             IsEnabled = false;
-            await Task.Run(() => _drafts.SaveSources(draft));
+            bool includeStems = IncludeDraftStems.IsChecked == true;
+            await Task.Run(() => _drafts.SaveSources(draft, includeStems));
             RefreshDrafts();
             DraftList.SelectedIndex = 0;
         }

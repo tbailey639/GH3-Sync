@@ -9,11 +9,68 @@ public partial class MainWindow
     private string _setupNote = "";
     private bool _setupBusy;
 
+    private void ShowFirstVisit()
+    {
+        var config = AppConfig.Current;
+        if (config.WelcomeRevision >= 1) return;
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            void OnReturn(object? sender, EventArgs args)
+            {
+                Activated -= OnReturn;
+                Dispatcher.BeginInvoke(new Action(ShowFirstVisit));
+            }
+            Activated += OnReturn;
+            return;
+        }
+        var body = new System.Windows.Controls.StackPanel { Margin = new Thickness(26) };
+        var welcome = new Window { Title = "Getting started", Owner = this, Width = 530,
+            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (System.Windows.Media.Brush)FindResource("BgStage"), Content = body };
+        var heading = LabelText("Welcome to GH3-Sync");
+        heading.FontSize = 27;
+        heading.FontWeight = FontWeights.Black;
+        heading.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "AccentFlameText");
+        body.Children.Add(heading);
+        body.Children.Add(LabelText("Find your game, protect your career saves and build your first setlist. You can reopen this guide in Settings → General & Paths."));
+        var home = new System.Windows.Controls.CheckBox { Content = "Open Home on startup", IsChecked = config.StartAtHome,
+            Margin = new Thickness(0, 18, 0, 16), Foreground = (System.Windows.Media.Brush)FindResource("TextPrimary") };
+        body.Children.Add(home);
+        var begin = ActionButton(config.SetupStep == 0 ? "Start guided setup" : "Resume guided setup", () => welcome.DialogResult = true);
+        begin.Style = (Style)FindResource("FlameButton");
+        body.Children.Add(begin);
+        body.Children.Add(ActionButton("Skip setup", () => welcome.Close()));
+        EnableDialogPad(welcome);
+        bool start = welcome.ShowDialog() == true;
+        config.StartAtHome = home.IsChecked == true;
+        StartAtHome.IsChecked = config.StartAtHome;
+        config.WelcomeRevision = 1;
+        if (start) RestartGuide(this, new());
+        else
+        {
+            if (config.SetupStep > 0) config.SetupStep = -config.SetupStep;
+            GuideCard.Visibility = SetupPanel.Visibility = Visibility.Collapsed;
+            if (config.StartAtHome) NavHome.IsChecked = true;
+        }
+        AppConfig.Save();
+    }
+
+    private void RestartGuide(object sender, RoutedEventArgs e)
+    {
+        NavHome.IsChecked = true;
+        ShowSetup(Math.Max(1, Math.Abs(AppConfig.Current.SetupStep)));
+        PageScroll.ScrollToTop();
+        SetupOpen.Focus();
+    }
+
+    private void ToggleNavigation(object sender, RoutedEventArgs e) =>
+        SidebarColumn.Width = new GridLength(SidebarColumn.Width.Value > 0 ? 0 : 228);
+
     private void SetupOpen_Click(object sender, RoutedEventArgs e)
     {
         if (SetupPanel.Visibility == Visibility.Visible)
         {
-            SetupPanel.Visibility = Visibility.Collapsed;
+            GuideCard.Visibility = SetupPanel.Visibility = Visibility.Collapsed;
             SetupOpen.Content = "Resume setup";
             AppConfig.Current.SetupStep = -_setupStep;
             AppConfig.Save();
@@ -27,7 +84,7 @@ public partial class MainWindow
     {
         _setupStep = step;
         _setupNote = "";
-        SetupPanel.Visibility = step == 0 ? Visibility.Collapsed : Visibility.Visible;
+        GuideCard.Visibility = SetupPanel.Visibility = step == 0 ? Visibility.Collapsed : Visibility.Visible;
         SetupOpen.Content = step == 0 ? "Guided setup" : "Pause setup";
         if (AppConfig.Current.SetupStep != step)
         {
@@ -35,7 +92,7 @@ public partial class MainWindow
             AppConfig.Save();
         }
         if (step != 0) UpdateSetup();
-        else SetupOpen.Focus();
+        else HomeBell.Focus();
     }
 
     private void UpdateSetup()
@@ -95,7 +152,7 @@ public partial class MainWindow
                 var path = picker.FolderName;
                 var report = _gh3.VerifyGamePath(path);
                 if (!report.IsValid) throw new InvalidDataException(report.StatusMessage);
-                if (_isRefreshingSongs) throw new InvalidOperationException("Wait for the library scan to finish and retry.");
+                if (_libraryRefresh.Busy) throw new InvalidOperationException("Wait for the library scan to finish and retry.");
                 AppConfig.UpdateGamePath(path);
                 SettingsGamePathBox.Text = path;
                 _setupNote = "";

@@ -226,6 +226,8 @@ public partial class GuitarHeroModalDialog : Window
                 dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             }
 
+            if (WpfApplication.Current?.MainWindow is MainWindow shell)
+                shell.EnableDialogPad(dlg, () => dlg.CloseButton_Click(dlg, new RoutedEventArgs()));
             dlg.ShowDialog();
             return dlg.Result;
         }

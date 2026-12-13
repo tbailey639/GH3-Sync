@@ -82,6 +82,6 @@
 
         <!-- Current Value Display -->
         <TextBlock x:Name="TxtValue" Grid.Row="2" Text="6.0" FontSize="11" FontWeight="Bold"
-                   Foreground="{DynamicResource AccentGoldText}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                   Foreground="#FDBA74" HorizontalAlignment="Center" Margin="0,3,0,0"/>
     </Grid>
 </UserControl>

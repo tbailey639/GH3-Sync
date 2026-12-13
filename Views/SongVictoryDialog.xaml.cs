@@ -171,6 +171,7 @@ public partial class SongVictoryDialog : Window
                 dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             }
 
+            if (WpfApplication.Current?.MainWindow is MainWindow main) main.EnableDialogPad(dlg);
             dlg.ShowDialog();
         }
         catch

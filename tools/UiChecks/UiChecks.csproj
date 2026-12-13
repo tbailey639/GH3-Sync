@@ -7,10 +7,16 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <None Include="../../Views/HighwayPreviewWindow.xaml" Link="Highway.xaml" CopyToOutputDirectory="PreserveNewest"/>
+    <Compile Include="../../Views/WindowFit.cs" />
+    <Compile Include="../../DisplayStartup.cs" />
     <None Include="../../Views/MainWindow.xaml" Link="Shell.xaml" CopyToOutputDirectory="PreserveNewest"/>
     <Page Include="../../Views/*Theme.xaml" Link="Themes/%(Filename)%(Extension)" />
     <Compile Include="../../Views/ThemeAccent.cs" />
     <Compile Include="../../Views/FretSymbols.cs" />
     <Compile Include="../../Views/SongList.cs" />
+    <Compile Include="../../Views/CoverCache.cs" />
+    <Compile Include="../../ProjectFolders.cs" />
   </ItemGroup>
 </Project>

@@ -11,9 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1.0</AssemblyVersion>
+    <FileVersion>1.1.1.0</FileVersion>
     <Product>GH3-Sync</Product>
     <Authors>Mad Scientist (tbailey639)</Authors>
     <Company>Mad Scientist</Company>
@@ -22,6 +22,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\Crowd.py" LogicalName="GH3Sync.Crowd.py" />
     <Resource Include="Assets\gh3_sync_logo.png" />
     <Resource Include="Assets\app_icon.ico" />
   </ItemGroup>
@@ -29,11 +30,14 @@
   <ItemGroup>
     <Compile Remove="tools\**" />
     <Page Remove="tools\**" />
-    <Content Remove="tools\**" />
+    <Content Remove="tools\**;cloudflare-worker\**" />
     <None Remove="tools\**" />
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="tools\compiler\*.*;tools\compiler\QBDebug\keys.txt;tools\compiler\List Files\*;tools\compiler\Other\*;tools\compiler\MIDI\*;tools\compiler\Replacements\**\*;tools\compiler\Audio\Blank Audio\*;tools\compiler\Resources\**\*;tools\compiler\Templates\**\*" Condition="Exists('tools\compiler\ffmpeg.exe')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <Content Include="tools\compiler\*.*;tools\compiler\QBDebug\keys.txt;tools\compiler\List Files\*;tools\compiler\Other\*;tools\compiler\MIDI\*;tools\compiler\Replacements\**\*;tools\compiler\Audio\Blank Audio\*;tools\compiler\Resources\**\*;tools\compiler\Templates\**\*" Condition="Exists('tools\compiler\ffmpeg.exe')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
+  <Target Name="CheckCompilerDictionary" AfterTargets="Build" Condition="Exists('tools\compiler\ffmpeg.exe')">
+    <Error Condition="!Exists('$(TargetDir)tools\compiler\QBDebug\keys.txt')" Text="Compiler dictionary QBDebug/keys.txt missing from build output." />
+  </Target>
 </Project>

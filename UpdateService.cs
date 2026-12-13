@@ -30,7 +30,7 @@ public class UpdateCheckResult
 /// </summary>
 public class UpdateService
 {
-    public const string CurrentAppVersion = "1.1.0";
+    public const string CurrentAppVersion = "1.1.1";
     private const string RepoOwner = "tbailey639";
     private const string RepoName = "GH3-Sync";
     private static readonly string LatestReleaseApiUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest";
@@ -324,25 +324,9 @@ public class UpdateService
                 Verb = "runas"
             };
 
-            Process.Start(psi);
-
-            // Launch detached relaunch guardian: waits for installer to complete, then guarantees GH3-Sync opens
-            try
-            {
-                var targetExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GH3-Sync", "GH3-Sync.exe");
-                var instName = Path.GetFileName(installerPath);
-                var watcherCmd = $"/c timeout /t 2 /nobreak >nul & :loop & tasklist /fi \"imagename eq {instName}\" 2>nul | find /i \"{instName}\" >nul && (timeout /t 1 /nobreak >nul & goto loop) & timeout /t 1 /nobreak >nul & tasklist /fi \"imagename eq GH3-Sync.exe\" 2>nul | find /i \"GH3-Sync.exe\" >nul || start \"\" \"{targetExe}\"";
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "cmd.exe",
-                    Arguments = watcherCmd,
-                    CreateNoWindow = true,
-                    UseShellExecute = false,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                });
-            }
-            catch { }
-
+            // The silent Inno [Run] entry owns relaunch and knows the selected install directory.
+            using var installer = Process.Start(psi);
+            if (installer == null) return (false, false, "Windows did not start the installer.", logPath);
             return (true, false, "", logPath);
         }
         catch (System.ComponentModel.Win32Exception wex) when (wex.NativeErrorCode == 1223)

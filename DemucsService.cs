@@ -103,52 +103,33 @@ public class DemucsService
         ProgressChanged?.Invoke(_progressPercent, msg);
     }
 
-    private static bool? _cachedNvidiaGpu;
-    private static int _nvidiaProbeRunning = 0;
-
-    public static bool DetectNvidiaGpu()
+    // Status rendering must not block. Installation and file checks wait for a definite answer.
+    private static readonly Lazy<Task<bool>> NvidiaProbe = new(() => Task.Run(() =>
     {
-        if (_cachedNvidiaGpu.HasValue)
-            return _cachedNvidiaGpu.Value;
-
-        if (GpuAccelerationService.IsNvidia)
+        try
         {
-            _cachedNvidiaGpu = true;
-            return true;
-        }
-
-        // Kick off non-blocking background probe so UI tab switching never freezes on nvidia-smi
-        if (System.Threading.Interlocked.CompareExchange(ref _nvidiaProbeRunning, 1, 0) == 0)
-        {
-            _ = Task.Run(() =>
+            using var process = Process.Start(new ProcessStartInfo("nvidia-smi", "--query-gpu=name --format=csv,noheader")
             {
-                bool found = false;
-                try
-                {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "nvidia-smi",
-                        Arguments = "--query-gpu=name --format=csv,noheader",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true
-                    };
-                    using var p = Process.Start(psi);
-                    if (p != null)
-                    {
-                        var outStr = p.StandardOutput.ReadToEnd();
-                        p.WaitForExit(3000);
-                        found = p.ExitCode == 0 && !string.IsNullOrWhiteSpace(outStr);
-                    }
-                }
-                catch { }
-                _cachedNvidiaGpu = found;
-                System.Threading.Interlocked.Exchange(ref _nvidiaProbeRunning, 0);
+                UseShellExecute = false, RedirectStandardOutput = true,
+                RedirectStandardError = true, CreateNoWindow = true
             });
+            if (process == null) return false;
+            var output = process.StandardOutput.ReadToEndAsync();
+            if (!process.WaitForExit(5000))
+            {
+                process.Kill();
+                return false;
+            }
+            return process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output.GetAwaiter().GetResult());
         }
-        return _cachedNvidiaGpu ?? GpuAccelerationService.IsNvidia;
-    }
+        catch { return false; }
+    }));
+
+    public static bool DetectNvidiaGpu() => GpuAccelerationService.IsNvidia ||
+        (NvidiaProbe.Value.IsCompletedSuccessfully && NvidiaProbe.Value.Result);
+
+    internal static async Task<bool> ConfirmNvidiaAsync() =>
+        GpuAccelerationService.IsNvidia || await NvidiaProbe.Value.ConfigureAwait(false) || GpuAccelerationService.IsNvidia;
 
     private static long _cachedInstalledSize = -1;
     private static DateTime _lastSizeCheckUtc = DateTime.MinValue;
@@ -173,7 +154,8 @@ public class DemucsService
         var sitePackages = Path.Combine(AiToolsRoot, "python", "Lib", "site-packages");
         bool hasDemucs = markerReady || Directory.Exists(Path.Combine(sitePackages, "demucs"));
         bool hasBasicPitch = markerReady || Directory.Exists(Path.Combine(sitePackages, "basic_pitch"));
-        bool installed = hasPython && hasDemucs;
+        bool installed = hasPython && hasDemucs && (!File.Exists(PortablePythonExe) ||
+            File.Exists(Path.Combine(sitePackages, "torch", "testing", "__init__.py")));
 
         long totalSize = 0;
         if (Directory.Exists(AiToolsRoot))
@@ -252,8 +234,9 @@ public class DemucsService
     /// </summary>
     public async Task<(bool Success, string Message)> InstallAiEngineAsync(
         Action<int, string>? onProgress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool repairPackages = false)
     {
+        if (_isSeparating) return (false, "Wait until stem separation finishes.");
         if (_isInstalling)
             return (false, "AI Engine installation is already in progress.");
 
@@ -308,15 +291,20 @@ public class DemucsService
             await RunPythonAsync("-m pip install --upgrade pip --no-warn-script-location", onProgress, 28, 34, ct);
 
             // Step 3: Install PyTorch + TorchAudio (CPU build is compact & universal across all Windows 11 PCs)
-            bool hasGpu = DetectNvidiaGpu();
+            bool hasGpu = await ConfirmNvidiaAsync();
             Report(35, hasGpu
                 ? "Installing PyTorch AI engine (NVIDIA GPU detected, configuring runtime)..."
                 : "Installing PyTorch AI engine (Universal Windows CPU build)...", onProgress);
 
-            // If NVIDIA GPU is detected, install CUDA 12.8 wheels for 10x-speed GPU acceleration on Tensor Cores (supporting RTX 30/40/50 series sm_120 Blackwell)!
-            var torchArgs = hasGpu
-                ? "-m pip install --no-warn-script-location torch torchaudio --index-url https://download.pytorch.org/whl/cu128"
-                : "-m pip install --no-warn-script-location torch torchaudio --index-url https://download.pytorch.org/whl/cpu";
+            var torchRoot = Path.Combine(AiToolsRoot, "python", "Lib", "site-packages", "torch");
+            bool reinstall = repairPackages || (Directory.Exists(torchRoot) && !File.Exists(Path.Combine(torchRoot, "testing", "__init__.py")));
+            if (hasGpu && !reinstall && Directory.Exists(torchRoot))
+            {
+                // pip can otherwise report an existing CPU wheel as already satisfied.
+                await Task.Run(() => GpuAccelerationService.VerifyPyTorchCudaSupport(PortablePythonExe, true), ct);
+                reinstall = StemDevicePolicy.NeedsRepair(true, true, GpuAccelerationService.Issue);
+            }
+            var torchArgs = StemDevicePolicy.PackageArguments(hasGpu, reinstall);
             var (torchOk, torchErr) = await RunPythonAsync(torchArgs, onProgress, 35, 62, ct);
             if (!torchOk)
                 return (false, $"Failed installing PyTorch: {torchErr}");
@@ -324,6 +312,11 @@ public class DemucsService
             // Step 4: Install Meta Demucs + soundfile + Spotify Basic Pitch (ONNX runtime) + setuptools (<81 for resampy pkg_resources)
             Report(64, "Installing Meta Demucs (6-Stem) & Spotify Basic Pitch AI...", onProgress);
             var aiPkgArgs = "-m pip install --no-warn-script-location \"setuptools<81\" demucs soundfile basic-pitch onnxruntime \"numpy<2\"";
+            if (repairPackages)
+            {
+                var (fixedModules, repairError) = await RunPythonAsync(aiPkgArgs + " --force-reinstall --no-deps", onProgress, 64, 72, ct);
+                if (!fixedModules) return (false, $"Stem package repair failed: {repairError}");
+            }
             var (pkgOk, pkgErr) = await RunPythonAsync(aiPkgArgs, onProgress, 64, 88, ct);
             if (!pkgOk)
             {
@@ -337,13 +330,19 @@ public class DemucsService
             // Step 5: Pre-cache htdemucs_6s model weights so offline separation works immediately
             Report(90, "Downloading Meta Demucs 6-Stem neural weights (htdemucs_6s)...", onProgress);
             var preloadScript = "from demucs.pretrained import get_model; get_model('htdemucs_6s'); print('HTDEMUCS_6S_READY')";
-            await RunPythonAsync($"-c \"{preloadScript}\"", onProgress, 90, 98, ct);
+            var (modelOk, modelError) = await RunPythonAsync($"-c \"{preloadScript}\"", onProgress, 90, 98, ct);
+            if (!modelOk) return (false, $"Demucs model check failed: {modelError}");
 
+            Report(99, "Checking PyTorch and the Demucs device...", onProgress);
+            await Task.Run(() => GpuAccelerationService.VerifyPyTorchCudaSupport(PortablePythonExe, true), ct);
+            var device = StemDevicePolicy.Describe(AppConfig.Current.StemSeparationGpuEnabled, hasGpu,
+                GpuAccelerationService.Issue, GpuAccelerationService.ProbeResult);
+            if (GpuAccelerationService.Issue == CudaIssue.MissingPackages) return (false, GpuAccelerationService.ProbeResult);
             File.WriteAllText(ReadyMarkerPath, $"Installed={DateTime.UtcNow:O}");
             Report(100, "AI Engine Ready! Demucs 6-Stem + Spotify Basic Pitch installed.", onProgress);
             _logger?.LogInfo("[AI INSTALL] Full AI Engine installation completed successfully!");
 
-            return (true, "AI Engine (Demucs 6-Stem + Spotify Basic Pitch) installed and ready!");
+            return (true, "Stem tools installed. " + device);
         }
         catch (OperationCanceledException)
         {
@@ -424,7 +423,7 @@ public class DemucsService
             var ffmpegExe = HoneycombCompilerService.EnsureFfmpeg(hDir);
             var ffmpegDir = !string.IsNullOrEmpty(ffmpegExe) ? Path.GetDirectoryName(ffmpegExe) : null;
 
-            string devArg = GpuAccelerationService.GetDemucsDeviceArgs(exe);
+            string devArg = await Task.Run(() => GpuAccelerationService.GetDemucsDeviceArgs(exe), ct);
             bool isGpu = devArg.Contains("cuda", StringComparison.OrdinalIgnoreCase);
             Report(10, $"Running Demucs 6-Stem AI {(isGpu ? "⚡ [GPU Accelerated]" : "[CPU Mode]")} (isolating Guitar, Bass, Drums, Vocals, Piano)...", onProgress);
             _logger?.LogInfo($"[DEMUCS 6-STEM] Separating with {devArg}: {Path.GetFileName(audioFilePath)}");
@@ -437,14 +436,14 @@ public class DemucsService
             var (sepOk, sepErr) = await RunProcessWithPathAsync(exe, demucsArgs, outputDir, ffmpegDir, (line) =>
             {
                 if (line.Contains('%'))
-                    Report(35, $"Demucs 6-Stem separating audio... {line.Trim()}", onProgress);
+                    Report(35, $"Demucs 6-Stem separating audio ({(isGpu ? "CUDA" : "CPU")})... {line.Trim()}", onProgress);
             }, ct);
 
             // If CUDA separation failed (e.g. out of memory), retry seamlessly with CPU fallback
             if (!sepOk && isGpu)
             {
                 _logger?.LogWarn($"[DEMUCS] GPU separation failed: {sepErr}. Retrying with CPU fallback...");
-                Report(15, "GPU memory busy — retrying with CPU multi-threaded separation...", onProgress);
+                Report(15, "GPU separation failed — retrying on CPU...", onProgress);
                 string cpuArgs = isPython
                     ? $"-m demucs.separate -d cpu -n htdemucs_6s -o \"{outputDir}\" \"{audioFilePath}\""
                     : $"-d cpu -n htdemucs_6s -o \"{outputDir}\" \"{audioFilePath}\"";
@@ -625,7 +624,7 @@ def run_bp(wav_path, onset_th=0.40, frame_th=0.27, min_len=38.0, min_freq=75.0, 
     out.sort(key=lambda x: x['StartSec'])
     return out
 
-def align_and_refine_notes(notes, y, cutoff_sec=9999.0):
+def align_and_refine_notes(notes, y, cutoff_sec=9999.0, guitar=False):
     if not notes:
         return []
     clipped = []
@@ -692,6 +691,33 @@ def align_and_refine_notes(notes, y, cutoff_sec=9999.0):
                 active_sustains.append(rec)
 
         aligned.sort(key=lambda x: x['StartSec'])
+        if guitar and aligned:
+            # A repeated pick can be classified as one continuous pitch. Only split
+            # where both pick-band flux and the local amplitude rise support it.
+            starts = np.array([n['StartSec'] for n in aligned])
+            threshold = max(0.15, float(np.percentile(comb_flux, 92)), 2.8*med_flux)
+            attacks = librosa.onset.onset_detect(onset_envelope=comb_flux, sr=SR,
+                hop_length=HOP, units='frames', backtrack=False, delta=0.11, wait=5)
+            tails = {}
+            for frame in attacks:
+                if comb_flux[frame] < threshold:
+                    continue
+                t = float(frame * HOP / SR)
+                i = int(np.searchsorted(starts, t))
+                if i == 0 or t-starts[i-1] < 0.095 or (i < len(starts) and starts[i]-t < 0.085):
+                    continue
+                prev = tails.get(i-1, aligned[i-1])
+                if t-prev["StartSec"] < 0.095 or prev['EndSec']-t < 0.08 or (i >= 2 and starts[i-1]-starts[i-2] <= 0.032):
+                    continue
+                k = frame * HOP
+                before = y[k-770:k-110]
+                after = y[k:k+660]
+                if len(after)<500 or np.mean(after*after) < max(0.00002, 2.25*np.mean(before*before)):
+                    continue
+                tails[i-1] = dict(prev, StartSec=t)
+                aligned.append(tails[i-1])
+                prev['EndSec'] = t
+            aligned.sort(key=lambda x: x['StartSec'])
         return aligned
     except Exception:
         return notes
@@ -805,11 +831,11 @@ try:
 
     mode = norm_focus(focus_arg)
 
-    if mode == 'guitar' or (mode == 'auto' and is_guitar_dominant and guitar_share >= 0.42):
+    if mode == 'guitar' or (mode == 'auto' and is_guitar_dominant):
         resolved_focus = 'Guitar'
         print('STEP:Transcribing isolated Guitar stem with hop=128 pick flux + Basic Pitch...', flush=True)
         lead_notes = run_bp(paths['guitar'], 0.39, 0.26, 38.0, 75.0, 1450.0)
-        lead_notes = align_and_refine_notes(lead_notes, ys['guitar'], cutoff_sec)
+        lead_notes = align_and_refine_notes(lead_notes, ys['guitar'], cutoff_sec, guitar=True)
 
     elif mode == 'keys_synth':
         resolved_focus = 'Keys / Synth / Sax'
@@ -846,7 +872,7 @@ try:
         cand_notes = {}
         for label, pth, cy, cfg in candidates:
             ns = run_bp(pth, *cfg)
-            ns = align_and_refine_notes(ns, cy, cutoff_sec)
+            ns = align_and_refine_notes(ns, cy, cutoff_sec, guitar=label == 'Guitar')
             cand_notes[label] = ns
 
         # Build 4-bar phrase windows from beat_times (or 7.5s windows), clamped cleanly to cutoff_sec

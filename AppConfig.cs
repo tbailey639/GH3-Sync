@@ -97,16 +97,6 @@ public class SongRequestItem
     public DateTime RequestedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
-public class OfflineQueuedSong
-{
-    public string FriendCode { get; set; } = "";
-    public string FriendUsername { get; set; } = "";
-    public string SongId { get; set; } = "";
-    public string SongTitle { get; set; } = "";
-    public string Artist { get; set; } = "";
-    public DateTime RequestedAtUtc { get; set; } = DateTime.UtcNow;
-}
-
 public class FriendRequestItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
@@ -197,9 +187,18 @@ public class AppConfigData
     public int DeletedSongRetentionDays { get; set; }
     public bool ControllerMenus { get; set; }
     public bool FretSymbols { get; set; }
+    public bool AutoFindCovers { get; set; }
+    public bool HoverSamples { get; set; }
+    public double StageLighting { get; set; } = 95;
+    public int WelcomeRevision { get; set; }
+    public Dictionary<string, ChartRatings> ChartVotes { get; set; } = new();
+    public Dictionary<string, string> LocalCoverPaths { get; set; } = new();
+    public int DailyPracticeGoal { get; set; } = 100;
     public int SetupStep { get; set; }
     public bool StartAtHome { get; set; }
     public bool LargeControls { get; set; }
+    public int DirectDownloadKiB { get; set; }
+    public bool LocalQueueOnly { get; set; }
     public bool PauseQueuedDownloads { get; set; }
     public bool AlbumGrid { get; set; }
     public bool AutoSaveStudioDrafts { get; set; }
@@ -216,6 +215,7 @@ public class AppConfigData
     public string CustomKeyStrum { get; set; } = "Space";
     public int[] CustomPadButtonIndices { get; set; } = { -1, -1, -1, -1, -1 }; // Optional custom HID/DualSense Edge paddle indices
     public Dictionary<string, string> PinnedPeerFingerprints { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public TournamentBracketService.Tournament? LocalTournament { get; set; }
     public TourHistory PreviewHistory { get; set; } = new();
     public TourStats LifetimeStats { get; set; } = new();
 
@@ -314,8 +314,11 @@ public static class AppConfig
                         Current.Usage ??= new FeatureUsageStats();
                         Current.UnfriendedTimestampsUtc ??= new(StringComparer.OrdinalIgnoreCase);
                         Current.ThemeAccents ??= new(StringComparer.OrdinalIgnoreCase);
+                        Current.ChartVotes ??= new();
+                        Current.LocalCoverPaths ??= new();
                         Current.PreviewHistory ??= new();
                         Current.PreviewHistory.Months ??= new();
+                        Current.PreviewHistory.RecentRuns ??= new();
                         Current.LifetimeStats ??= new();
                         Current.QueuedSongDownloads ??= new();
                         Current.PlaylistRules ??= [];
@@ -691,6 +694,17 @@ public static class AppConfig
             Current.LobbySetlistIds.Add(songId);
             Save();
             return (true, $"Added to Lobby Auto-Sync ({Current.LobbySetlistIds.Count}/{max}).");
+        }
+    }
+
+    public static HashSet<string>? SongIdsWithTag(string tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return null;
+        lock (_lock)
+        {
+            Current.SongTags ??= new(StringComparer.OrdinalIgnoreCase);
+            return Current.SongTags.Where(pair => pair.Value?.Contains(tag, StringComparer.OrdinalIgnoreCase) == true)
+                .Select(pair => pair.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
     }
 

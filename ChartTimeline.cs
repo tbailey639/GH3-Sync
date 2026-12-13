@@ -186,7 +186,9 @@ public sealed class ChartTimeline
     private static readonly Regex Tempo = new(@"^B\s+(\d+)\s*$");
     private static readonly Regex Section = new("^E\\s+\"section\\s+([^\"]+)\"\\s*$", RegexOptions.IgnoreCase);
 
-    private (int Index, string Value) Marker(long tick, bool tempo)
+    private static readonly Regex Anchor = new(@"^A\s+(\d+)\s*$");
+
+    private (int Index, string Value) Marker(long tick, bool tempo, bool anchor = false)
     {
         var (start, end) = Range(tempo ? "SyncTrack" : "Events");
         for (int i = start; i < end; i++)
@@ -196,7 +198,7 @@ public sealed class ChartTimeline
             var at = long.Parse(evt.Groups[1].Value);
             if (at > tick) return (i, "");
             if (at != tick) continue;
-            var marker = (tempo ? Tempo : Section).Match(evt.Groups[2].Value);
+            var marker = (anchor ? Anchor : tempo ? Tempo : Section).Match(evt.Groups[2].Value);
             if (marker.Success) return (i, marker.Groups[1].Value);
         }
         return (end, "");
@@ -228,6 +230,32 @@ public sealed class ChartTimeline
         Replace(index, existing.Length == 0 ? 0 : 1, [$"  {tick} = {payload}"]);
     }
 
+    public string ReadAnchor(long tick)
+    {
+        var raw = Marker(tick, true, true).Value;
+        return long.TryParse(raw, out var micros) ? (micros / 1000000m).ToString("0.######") : "";
+    }
+
+    public void SetAnchor(long tick, string value)
+    {
+        if (tick < 0) throw new ArgumentOutOfRangeException(nameof(tick));
+        var (index, existing) = Marker(tick, true, true);
+        string[] replacement = [];
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            if (!decimal.TryParse(value.Trim(), System.Globalization.NumberStyles.AllowDecimalPoint, null, out var time)
+                || time < 0 || time > long.MaxValue / 1000000m)
+                throw new ArgumentException("Enter a nonnegative time in seconds.");
+            replacement = [$"  {tick} = A {decimal.Round(time * 1000000m)}"];
+        }
+        else if (existing.Length == 0) return;
+        // Validate a copy so a rejected edit cannot destroy redo history.
+        int count = existing.Length == 0 ? 0 : 1;
+        var candidate = new ChartTimeline(lines.Take(index).Concat(replacement).Concat(lines.Skip(index + count)));
+        candidate.AudioGrid(tick / Resolution);
+        Replace(index, count, replacement);
+    }
+
     // Audio positions at each of the sixteen grid columns and the end of the loop.
     public double[] AudioGrid(long beat)
     {
@@ -239,36 +267,70 @@ public sealed class ChartTimeline
             || !double.IsFinite(seconds))) throw new InvalidDataException("Unsupported chart offset.");
 
         var changes = new List<(long Tick, int Rate)>();
+        var anchors = new List<(long Tick, double Time)>();
+        long previousTick = 0;
         for (int i = start; i < end; i++)
         {
             var evt = Event.Match(lines[i]);
             if (!evt.Success) continue;
             var body = evt.Groups[2].Value;
-            if (Regex.IsMatch(body, @"^A\s")) throw new InvalidDataException("Audio preview does not support timing anchors.");
-            if (!Regex.IsMatch(body, @"^B\s")) continue;
+            if (!Regex.IsMatch(body, @"^[AB](?:\s|$)")) continue;
+            if (!long.TryParse(evt.Groups[1].Value, out var tick) || tick < previousTick)
+                throw new InvalidDataException("Timing events must be in tick order.");
+            previousTick = tick;
+            if (body.StartsWith('A'))
+            {
+                var marker = Anchor.Match(body);
+                if (!marker.Success || !long.TryParse(marker.Groups[1].Value, out var micros))
+                    throw new InvalidDataException($"Invalid timing anchor at tick {tick}.");
+                var time = micros / 1000000d;
+                if (anchors.Count > 0 && (tick == anchors[^1].Tick || time <= anchors[^1].Time)
+                    || tick > 0 && time <= 0)
+                    throw new InvalidDataException("Anchor ticks and times must increase.");
+                anchors.Add((tick, time));
+                continue;
+            }
             var tempo = Tempo.Match(body);
-            if (!tempo.Success || !int.TryParse(tempo.Groups[1].Value, out var rate) || rate <= 0 ||
-                !long.TryParse(evt.Groups[1].Value, out var tick) || changes.Count > 0 && tick < changes[^1].Tick)
-                throw new InvalidDataException("Check tempo order and BPM values.");
+            if (!tempo.Success || !int.TryParse(tempo.Groups[1].Value, out var rate) || rate <= 0)
+                throw new InvalidDataException("Check BPM values.");
             changes.Add((tick, rate));
         }
         if (changes.Count == 0 || changes[0].Tick != 0)
             throw new InvalidDataException("Set BPM at beat 1 for audio preview.");
-        double[] grid = new double[17];
+        // Integrate BPM first. Scale elapsed time between locked points, keeping
+        // relative tempo changes inside each span. Offset is applied only once.
         int current = 0;
-        long last = 0;
-        double Elapsed(long at) => (at - last) * 60000d / Resolution / changes[current].Rate;
-        for (int i = 0; i < grid.Length; i++)
+        double elapsed = 0;
+        double Nominal(long target)
         {
-            long target = checked(beat * Resolution + (long)i * Resolution / 4);
             while (current + 1 < changes.Count && changes[current + 1].Tick <= target)
             {
-                long next = changes[current + 1].Tick;
-                seconds += Elapsed(next);
-                last = next;
+                elapsed += (changes[current + 1].Tick - changes[current].Tick) * 60000d / Resolution / changes[current].Rate;
                 current++;
             }
-            grid[i] = seconds + Elapsed(target);
+            return elapsed + (target - changes[current].Tick) * 60000d / Resolution / changes[current].Rate;
+        }
+
+        if (anchors.Count == 0 || anchors[0].Tick != 0) anchors.Insert(0, (0, 0));
+        var points = anchors.Select(a => (At: Nominal(a.Tick), a.Time)).ToArray();
+        current = 0;
+        elapsed = 0;
+        int segment = 0;
+        var grid = new double[17];
+        for (int i = 0; i < grid.Length; i++)
+        {
+            var at = Nominal(checked(beat * Resolution + (long)i * Resolution / 4));
+            while (segment + 1 < points.Length && points[segment + 1].At <= at) segment++;
+            var left = points[segment];
+            double delta = at - left.At;
+            if (segment + 1 < points.Length)
+            {
+                var right = points[segment + 1];
+                delta *= (right.Time - left.Time) / (right.At - left.At);
+            }
+            grid[i] = seconds + left.Time + delta;
+            if (!double.IsFinite(grid[i]) || i > 0 && grid[i] <= grid[i - 1])
+                throw new InvalidDataException("Check anchor spacing and chart offset.");
         }
         return grid;
     }

@@ -9,6 +9,12 @@ internal static class Environment
     public static string GetFolderPath(SpecialFolder _) => Root;
 }
 
+public sealed class TransferMeter : IProgress<DownloadProgress>
+{
+    public DownloadProgress Last { get; private set; }
+    public void Report(DownloadProgress progress) => Last = progress;
+}
+
 public class LibraryManifest
 {
     public string[]? SlotOrder { get; set; }
@@ -23,7 +29,9 @@ public class CustomSongInfo(string id)
     public bool IsFavorite { get; set; }
     public bool? InstalledInGame { get; set; }
     public string PakHash = "", FsbHash = "";
-    public bool IsInLobbySetlist;
+    public bool IsInLobbySetlist, CreatedWithOnogamiCreator, IsCreatedLocally;
+    public DateTime LastModified;
+    public long TotalSizeBytes;
 }
 
 public class Gh3Service
@@ -75,4 +83,17 @@ public static class CustomsPakService
     }
     public static Dictionary<string, string> ReadSongMetadataMap(string path) =>
         File.ReadAllLines(Path.Combine(path, "index")).ToDictionary(id => id);
+}
+
+public class SongCreationRequest
+{
+    public double Bpm = 120;
+    public bool UseVariableTempoMap = true;
+    public int Year = 2026, DiffGuitar = 4, PreviewStartMs = 0;
+    public string Title = "Test", Artist = "Test", Charter = "", Album = "", Genre = "Rock", ChartFeel = "Standard";
+}
+public class DetectedMusicalSection
+{
+    public double TimeSec;
+    public string Name = "", ActiveInstrument = "";
 }

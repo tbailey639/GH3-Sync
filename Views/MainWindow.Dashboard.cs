@@ -14,7 +14,6 @@ namespace GH3_Sync.Views;
 public partial class MainWindow
 {
     private readonly NotificationHistory _notifications = new();
-    private int _scanGeneration;
     private List<CustomSongInfo> _visibleSongs = [];
 
     private string? _queueFile;
@@ -67,10 +66,13 @@ public partial class MainWindow
         _effectTimer.Tick += (_, _) => { _effectTimer.Stop(); AppConfig.Save(); };
         EffectLevel.Value = config.EffectLevel;
         InitializeControllerMenus();
+        InitializeCouch();
         FretSymbolsOption.IsChecked = config.FretSymbols;
         StartAtHome.IsChecked = config.StartAtHome;
         if (config.SetupStep is >= 1 and <= 3) ShowSetup(config.SetupStep);
         PauseDownloads.IsChecked = config.PauseQueuedDownloads;
+        LocalQueueOption.IsChecked = config.LocalQueueOnly;
+        ShowDownloadLimit();
         ReducedMotion.IsChecked = !config.EnableUiAnimations;
         CouchMode.IsChecked = config.LargeControls;
         RuleList.ItemsSource = config.PlaylistRules;
@@ -100,14 +102,12 @@ public partial class MainWindow
         ApplyScale();
         AppConfig.Save();
         UpdateHome();
-        if (resumed)
+        if (resumed && !config.LocalQueueOnly)
             foreach (var peer in config.QueuedSongDownloads.Select(q => q.FriendCode).Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
                 _ = ProcessPendingQueuedDownloadsForPeerAsync(peer);
     }
 
     private int _downloadPage;
-    private readonly HashSet<OfflineQueuedSong> _downloading = [];
-    private readonly HashSet<OfflineQueuedSong> _queueFailures = [];
 
     private void RecordNotification(string headline, string detail)
     {
@@ -117,13 +117,83 @@ public partial class MainWindow
         RefreshNotifications();
     }
 
+    private Button? _shelf;
+    private int _shelfPage;
+    private const int ShelfSize = 20;
+
+    private void Shelf_Click(object sender, RoutedEventArgs e)
+    {
+        _shelf = (Button)sender;
+        _shelfPage = 0;
+        ShelfScroll.ScrollToLeftEnd();
+        RefreshShelf();
+    }
+
+    private void ShelfPrevious_Click(object sender, RoutedEventArgs e) => StepShelf(-1);
+    private void ShelfNext_Click(object sender, RoutedEventArgs e) => StepShelf(1);
+
+    private void StepShelf(int direction)
+    {
+        double stride = Math.Max(172, Math.Floor(ShelfScroll.ViewportWidth / 172) * 172);
+        if (direction > 0 ? ShelfScroll.HorizontalOffset + 1 < ShelfScroll.ScrollableWidth : ShelfScroll.HorizontalOffset > 0)
+        {
+            ShelfScroll.ScrollToHorizontalOffset(ShelfScroll.HorizontalOffset + direction * stride);
+            return;
+        }
+        _shelfPage += direction;
+        RefreshShelf();
+        if (direction > 0) ShelfScroll.ScrollToLeftEnd();
+        else ShelfScroll.ScrollToRightEnd();
+    }
+
+    private void RefreshShelf()
+    {
+        var config = AppConfig.Current;
+        var favorites = new HashSet<string>(config.FavoriteSongIds ?? [], StringComparer.OrdinalIgnoreCase);
+        if (_shelf == null && _allSongs.Count > 0)
+            _shelf = _allSongs.Any(s => favorites.Contains(s.SongId)) ? ShelfFavorites : ShelfUpdated;
+        var active = _shelf ?? ShelfUpdated;
+        foreach (var tab in new[] { ShelfFavorites, ShelfUpdated, ShelfPlayed })
+            tab.Style = (Style)FindResource(tab == active ? "FlameButton" : "OutlineButton");
+
+        IEnumerable<CustomSongInfo> songs = _allSongs;
+        if (active == ShelfPlayed)
+        {
+            var order = config.PreviewHistory.RecentRuns.Select(r => r.SongId).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select((id, index) => (id, index)).ToDictionary(p => p.id, p => p.index, StringComparer.OrdinalIgnoreCase);
+            songs = songs.Where(s => order.ContainsKey(s.SongId)).OrderBy(s => order[s.SongId]);
+        }
+        else
+        {
+            if (active == ShelfFavorites) songs = songs.Where(s => favorites.Contains(s.SongId));
+            songs = songs.OrderByDescending(s => s.LastModified);
+        }
+        var tracks = songs.ToList();
+        int pages = Math.Max(1, (tracks.Count + ShelfSize - 1) / ShelfSize);
+        _shelfPage = (_shelfPage + pages) % pages;
+        int start = _shelfPage * ShelfSize;
+        ShelfRange.Text = tracks.Count == 0 ? "" : $"{start + 1}–{Math.Min(start + ShelfSize, tracks.Count)} of {tracks.Count}";
+        RecentTiles.Children.Clear();
+        foreach (var song in tracks.Skip(start).Take(ShelfSize))
+        {
+            var tile = AlbumTile(song, true);
+            tile.Width = 164;
+            tile.Tag = song;
+            AttachSample(tile, song);
+            RecentTiles.Children.Add(tile);
+        }
+        if (tracks.Count == 0) RecentTiles.Children.Add(LabelText(active == ShelfFavorites
+            ? "Star a song in My Customs to pin it here." : active == ShelfPlayed
+            ? "Hit 15 notes in Highway Preview Play mode to see a track here." : "Import or create a song to start your collection."));
+    }
+
     private void UpdateHome()
     {
         var config = AppConfig.Current;
         var queue = config.QueuedSongDownloads;
         bool privacy = config.StreamerPrivacyMode;
         ReducedMotion.IsChecked = !config.EnableUiAnimations;
-        HomeTitle.Text = privacy ? "Welcome back" : $"Welcome, {config.Username}";
+        HomeTitle.Text = privacy ? Caption("Welcome back") : Caption("Welcome") + ", " + config.Username;
         HomeSummary.Text = $"{_allSongs.Count(s => s.InstalledInGame == true)} installed   •   {config.Friends.Count(f => f.IsOnlineNow)} friends online   •   {queue.Count} queued   •   Ctrl+B toggles the sidebar";
         try
         {
@@ -137,15 +207,14 @@ public partial class MainWindow
             : $"Game detected{(privacy ? "" : " • " + _gh3.GamePath)}\nChoose a song in My Customs or invite a friend through Play online.";
         if (SetupPanel.Visibility == Visibility.Visible) UpdateSetup();
         RefreshTour();
+        RefreshPractice();
         var scores = config.LocalHighScores.Values;
         var daily = _allSongs.Where(s => s.InstalledInGame == true).OrderBy(s => s.SongId, StringComparer.OrdinalIgnoreCase).ToList();
         var pick = daily.Count == 0 ? null : daily[DateOnly.FromDateTime(DateTime.Today).DayNumber % daily.Count];
         TourRecap.Text = $"{scores.Count} songs scored   •   {scores.Count(s => s.IsFullCombo)} full combos   •   {scores.Select(s => s.BestStreak).DefaultIfEmpty().Max():N0} longest streak" +
             (pick == null ? "" : $"\nDaily challenge • Earn five stars on {pick.Artist} — {pick.Title}");
         RefreshNotifications();
-        RecentTiles.Children.Clear();
-        foreach (var song in _allSongs.OrderByDescending(s => s.LastModified).Take(4))
-            RecentTiles.Children.Add(AlbumTile(song, true));
+        RefreshShelf();
         DownloadRows.Children.Clear();
         if (queue.Count == 0) DownloadRows.Children.Add(LabelText("No pending downloads. Queue songs from a friend's offline catalog."));
         const int pageSize = 25;
@@ -168,13 +237,13 @@ public partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
             var cancel = ActionButton("Remove", () =>
             {
-                _queueFailures.Remove(entry);
+                _downloadQueue.Forget(entry);
                 queue.Remove(entry);
                 AppConfig.Save();
                 UpdateHome();
                 if (_lastPeerManifest != null) RenderPeerLibrary();
             });
-            cancel.IsEnabled = !_downloading.Contains(entry);
+            cancel.IsEnabled = !_downloadQueue.Transferring(entry);
             var controls = new WrapPanel();
             DockPanel.SetDock(controls, Dock.Right);
             foreach (var delta in new[] { -1, 1 })
@@ -192,19 +261,25 @@ public partial class MainWindow
                 move.IsEnabled = queue.IndexOf(entry) + delta >= 0 && queue.IndexOf(entry) + delta < queue.Count;
                 controls.Children.Add(move);
             }
-            var retry = ActionButton("Retry peer", () => _ = ProcessPendingQueuedDownloadsForPeerAsync(entry.FriendCode));
-            retry.IsEnabled = !config.PauseQueuedDownloads && !_activeQueuedSyncPeers.Contains(entry.FriendCode);
+            var retry = ActionButton(entry.OnHold || config.LocalQueueOnly ? "Start song" : "Retry peer", () =>
+                _ = ProcessPendingQueuedDownloadsForPeerAsync(entry.FriendCode,
+                    entry.OnHold || config.LocalQueueOnly ? entry : null, retryPeer: true));
+            retry.ToolTip = entry.OnHold || config.LocalQueueOnly
+                ? "Retry just this song. Other held songs stay on hold."
+                : "Retry this friend's waiting songs now. Automatic retries wait at least five minutes after a failure.";
+            retry.IsEnabled = !config.PauseQueuedDownloads && !_downloadQueue.Busy(SignalingRelayService.NormalizeCode(entry.FriendCode));
             controls.Children.Add(retry);
             controls.Children.Add(cancel);
             row.Children.Add(controls);
-            var status = _downloading.Contains(entry) ? "Downloading" : _queueFailures.Contains(entry) ? "Retry needed" :
-                config.PauseQueuedDownloads ? "Paused" : "Waiting";
+            var status = _downloadQueue.Transferring(entry) ? "Downloading" :
+                _downloadQueue.Failed(entry) ? (entry.OnHold ? "Retry needed • On hold" : "Retry needed") :
+                entry.OnHold ? "On hold" : config.PauseQueuedDownloads ? "Paused" : "Waiting";
             row.Children.Add(LabelText($"{status} • {entry.Artist} — {entry.SongTitle} • {(privacy ? "Friend" : entry.FriendUsername)}"));
             DownloadRows.Children.Add(row);
         }
     }
 
-    private TextBlock LabelText(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap,
+    private TextBlock LabelText(string value) => new() { Text = value, FontFamily = new System.Windows.Media.FontFamily("Bahnschrift, Meiryo UI"), FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
         VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)FindResource("TextPrimary") };
 
     private Button ActionButton(string title, Action action)
@@ -227,6 +302,10 @@ public partial class MainWindow
                 $"Theme {AppConfig.Current.ThemeMode} • WPF rendering tier {RenderCapability.Tier >> 16}",
                 $"GH3 detected {_gh3.IsDetected} • Direct install {AppConfig.Current.DirectInstallToGame}",
                 $"Library {_allSongs.Count} • Installed {_allSongs.Count(s => s.InstalledInGame == true)}",
+                _libraryRefresh.LastScan is TimeSpan elapsed
+                    ? $"Last background scan {elapsed.TotalMilliseconds:F0} ms • Apply {_libraryRefresh.LastApply?.TotalMilliseconds:F0} ms"
+                    : "Background scan timing unavailable",
+                $"Working set {Environment.WorkingSet / 1048576} MiB • Managed heap {GC.GetTotalMemory(false) / 1048576} MiB",
                 $"Pending downloads {AppConfig.Current.QueuedSongDownloads.Count} • Studio queue {_batchQueue.Count}",
                 $"Temporary session {_tempSession.CurrentState.Active} • Cleanup pending {_tempSession.CurrentState.CleanupPending}"
             });

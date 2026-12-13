@@ -334,15 +334,25 @@ public class TemporarySessionService
             (currentHash == null || currentHash == CurrentState.ExpectedIndexHash))
         {
             if (new FileInfo(backup).Length == 0) throw new IOException("The session backup is empty.");
-            var staging = _gh3.CustomsPakPath + ".restore";
-            File.Copy(backup, staging, overwrite: true);
-            if (CurrentState.OriginalIndexHash != null && IndexHash(staging) != CurrentState.OriginalIndexHash)
-                throw new IOException("The pre-session setlist backup changed. Restore its original copy before retrying.");
-            if (currentHash != IndexHash(_gh3.CustomsPakPath))
-                throw new IOException("The game setlist changed during cleanup.");
-            File.Move(staging, _gh3.CustomsPakPath, overwrite: true);
+            var staging = _gh3.CustomsPakPath + "." + Guid.NewGuid().ToString("N") + ".restore";
+            try
+            {
+                File.Copy(backup, staging);
+                if (CurrentState.OriginalIndexHash != null && IndexHash(staging) != CurrentState.OriginalIndexHash)
+                    throw new IOException("The pre-session setlist backup changed. Restore its original copy before retrying.");
+                if (currentHash != IndexHash(_gh3.CustomsPakPath))
+                    throw new IOException("The game setlist changed during cleanup.");
+                File.Move(staging, _gh3.CustomsPakPath, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(staging); }
+                catch (Exception ex) { _logger.LogWarn($"Could not clean up staging file {staging}: {ex.Message}"); }
+            }
         }
-        else
+        // A prior attempt may have restored the original index before a locked chart stopped cleanup.
+        // Recompiling that index can change slot data even when there is nothing left to remove.
+        else if (currentHash == null || currentHash != CurrentState.OriginalIndexHash)
         {
             foreach (var song in remove)
                 if (!CustomsPakService.RemoveSongFromCustomsPak(_gh3.GamePath, song.SongId, _logger))

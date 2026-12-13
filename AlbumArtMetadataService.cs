@@ -280,7 +280,7 @@ public class AlbumArtMetadataService
         string artist,
         string? saveToDirectory = null,
         string? sourceAudioPath = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool singleImage = false)
     {
         var result = new FetchedSongMetadata();
         var (cleanTitle, cleanArtist, searchTerm) = SanitizeSongQuery(title, artist, sourceAudioPath);
@@ -344,10 +344,12 @@ public class AlbumArtMetadataService
         if (deezerRes?.Candidates != null) allCandidates.AddRange(deezerRes.Candidates);
         if (itunesRes?.Candidates != null) allCandidates.AddRange(itunesRes.Candidates);
 
-        result.Candidates = allCandidates.DistinctBy(c => c.Url).Take(6).ToList();
+        result.Candidates = (singleImage
+            ? new[] { deezerRes?.Candidates.FirstOrDefault(), itunesRes?.Candidates.FirstOrDefault() }.OfType<ArtworkCandidate>()
+            : allCandidates).DistinctBy(c => c.Url).Take(6).ToList();
 
         // Download candidate cover art bytes in parallel so the multi-cover studio displays all options cleanly!
-        var dlTasks = result.Candidates.Select(async cand =>
+        async Task Download(ArtworkCandidate cand)
         {
             if (cand.ImageBytes != null && cand.ImageBytes.Length > 1024) return;
             if (string.IsNullOrWhiteSpace(cand.Url)) return;
@@ -362,8 +364,16 @@ public class AlbumArtMetadataService
                 }
             }
             catch { }
-        });
-        await Task.WhenAll(dlTasks);
+        }
+        if (singleImage)
+        {
+            foreach (var candidate in result.Candidates)
+            {
+                await Download(candidate);
+                if (candidate.ImageBytes is { Length: > 1024 } || ct.IsCancellationRequested) break;
+            }
+        }
+        else await Task.WhenAll(result.Candidates.Select(Download));
 
         // Pick the best match (prefer Deezer 1000x1000 uncompressed art if matched, otherwise iTunes)
         var best = deezerRes?.Found == true ? deezerRes : (itunesRes?.Found == true ? itunesRes : null);
@@ -380,11 +390,11 @@ public class AlbumArtMetadataService
             result.PreviewAudioUrl = best.PreviewAudioUrl;
 
             // Use candidate 0's downloaded bytes, or fetch if somehow missed
-            if (result.Candidates.Count > 0 && result.Candidates[0].ImageBytes != null)
+            if (result.Candidates.FirstOrDefault(c => c.ImageBytes is { Length: > 1024 }) is { } downloaded)
             {
-                result.CoverArtBytes = result.Candidates[0].ImageBytes;
+                result.CoverArtBytes = downloaded.ImageBytes;
             }
-            else if (!string.IsNullOrWhiteSpace(result.ArtworkUrl))
+            else if (!singleImage && !string.IsNullOrWhiteSpace(result.ArtworkUrl))
             {
                 try
                 {

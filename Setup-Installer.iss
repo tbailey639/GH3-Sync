@@ -2,7 +2,7 @@
 ; GH3-Sync: Guitar Hero III Custom Song Creator, Clone Hero Converter & P2P Synchronizer
 
 #define MyAppName "GH3-Sync"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Mad Scientist (tbailey639)"
 #define MyAppURL "https://github.com/tbailey639/GH3-Sync"
 #define MyAppExeName "GH3-Sync.exe"
@@ -17,11 +17,11 @@ AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=GH3-Sync: Guitar Hero III Custom Song Creator, Clone Hero Converter & P2P Synchronizer
-VersionInfoVersion=1.1.0.0
-VersionInfoTextVersion=1.1.0
+VersionInfoVersion=1.1.1.0
+VersionInfoTextVersion=1.1.1
 VersionInfoCopyright=Copyright (C) 2026 Mad Scientist
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=1.1.0.0
+VersionInfoProductVersion=1.1.1.0
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
@@ -55,7 +55,7 @@ Name: "{app}\tools\compiler\Backups\GH3"; Permissions: users-modify
 Name: "{app}\tools\compiler\Replacements"; Permissions: users-modify
 
 [Files]
-Source: "bin\Release\net10.0-windows\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "dist\*,publish_*\*,*.pdb"
+Source: "bin\Release\net10.0-windows\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "\tools\compiler,\tools\compiler\*,\cloudflare-worker,\cloudflare-worker\*,dist\*,publish_*\*,*.pdb"
 Source: "Assets\app_icon.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion
 Source: "Assets\gh3_sync_logo.png"; DestDir: "{app}\Assets"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion

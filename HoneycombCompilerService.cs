@@ -395,6 +395,13 @@ public class HoneycombCompilerService
 
         report.Available = report.HasCoreDll && report.HasGuiDll && !string.IsNullOrEmpty(gamePath) && Directory.Exists(gamePath);
 
+        if (report.Available && !SetupFiles.Present(Path.Combine(hDir, "QBDebug", "keys.txt")))
+        {
+            report.Available = false;
+            report.StatusMessage = "Missing compiler dictionary. Run Scan hardware & files in Settings.";
+            return report;
+        }
+
         if (report.Available)
         {
             report.StatusMessage = report.HasFfmpeg 
@@ -620,6 +627,13 @@ public class HoneycombCompilerService
             return result;
         }
 
+        if (!SetupFiles.Present(Path.Combine(honeycombDir, "QBDebug", "keys.txt")))
+        {
+            result.Message = "Missing compiler dictionary QBDebug/keys.txt. Run Settings → Scan hardware & files → Fix files, then restart GH3-Sync.";
+            Log(result.Message);
+            return result;
+        }
+
         // Guarantee write permissions for non-admin execution (mirroring to AppData if needed)
         honeycombDir = EnsureWritableCompilerDirectory(honeycombDir, Log);
 
@@ -633,12 +647,17 @@ public class HoneycombCompilerService
         // Pre-compile career save backup
         try
         {
-            _saveManager?.BackupCurrentSaves($"Before-Compile-{Path.GetFileNameWithoutExtension(ghprojPath)}");
-            Log("Career progression and save file backed up safely before compilation.");
+            if (_saveManager != null)
+            {
+                _saveManager.BackupCurrentSaves($"Before-Compile-{Path.GetFileNameWithoutExtension(ghprojPath)}", gamePath: gamePath);
+                Log("Pre-compile snapshot completed.");
+            }
         }
         catch (Exception ex)
         {
-            Log($"Note: Career save pre-backup encountered: {ex.Message}");
+            result.Message = $"Compilation stopped because the pre-compile backup failed. {ex.Message}";
+            Log(result.Message);
+            return result;
         }
 
         // 1. Ensure assembly resolve handler is active for Honeycomb
@@ -862,7 +881,15 @@ public class HoneycombCompilerService
             Log(result.Message);
 
             // Post-compile career save backup
-            _saveManager?.BackupCurrentSaves($"After-Compile-{Path.GetFileNameWithoutExtension(ghprojPath)}");
+            try
+            {
+                _saveManager?.BackupCurrentSaves($"After-Compile-{Path.GetFileNameWithoutExtension(ghprojPath)}", gamePath: gamePath);
+            }
+            catch (Exception ex)
+            {
+                result.Message += $" Post-install snapshot failed. {ex.Message}";
+                Log(result.Message);
+            }
             AppConfig.IncrementUsage("SongCreatorCount");
         }
         catch (Exception ex)
@@ -1218,7 +1245,12 @@ public class HoneycombCompilerService
 
         string crowdWavPath = Path.Combine(projectDir, "song_crowd.wav");
         string stadiumMasterAudio = primaryAudio;
-        if (File.Exists(crowdWavPath) && new FileInfo(crowdWavPath).Length > 50_000 && !string.IsNullOrEmpty(primaryAudio) && !string.IsNullOrEmpty(ffmpegExe))
+        var crowdIni = Path.Combine(projectDir, "song.ini");
+        if (File.Exists(crowdIni) && File.ReadLines(crowdIni).Any(line =>
+            line.TrimStart().StartsWith("enable_stadium_chants", StringComparison.OrdinalIgnoreCase) &&
+            line.Contains("false", StringComparison.OrdinalIgnoreCase))) crowdWavPath = "";
+        if ((!stems.HasMultiStems || stems.AudioMixMode.Equals("StudioMaster", StringComparison.OrdinalIgnoreCase)) &&
+            File.Exists(crowdWavPath) && new FileInfo(crowdWavPath).Length > 50_000 && !string.IsNullOrEmpty(primaryAudio) && !string.IsNullOrEmpty(ffmpegExe))
         {
             var stadOut = Path.Combine(projectDir, "song_stadium.wav");
             if (BlendCrowdIntoBackingStream(ffmpegExe, primaryAudio, crowdWavPath, stadOut, log))
@@ -1613,14 +1645,8 @@ public class HoneycombCompilerService
             if (File.Exists(targetPak)) matchedPak = targetPak;
         }
 
-        if (matchedPak == null)
-        {
-            var paks = Directory.GetFiles(songsDir, "*.pak.xen")
-                .Where(f => !Path.GetFileName(f).Equals("customs.pak.xen", StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(f => File.GetLastWriteTime(f))
-                .ToList();
-            if (paks.Any()) matchedPak = paks.First();
-        }
+        if (matchedPak == null || !SetupFiles.Present(matchedPak))
+            throw new InvalidDataException($"Missing chart for {effectiveChecksum}. No other song will be linked.");
 
         if (matchedPak != null && File.Exists(matchedPak))
         {
@@ -1634,7 +1660,12 @@ public class HoneycombCompilerService
             var fsbPath = Path.Combine(musicDir, fsbName);
             var datPath = Path.Combine(musicDir, datName);
 
-            if (File.Exists(fsbPath)) result.FsbFilePath = fsbPath;
+            if (!SetupFiles.Present(fsbPath) || !SetupFiles.Present(datPath))
+                throw new InvalidDataException($"Missing audio bank or index for {songBaseName}.");
+            var slots = CustomsPakService.ReadSlotOrder(gamePath);
+            if (slots == null || !slots.Contains(songBaseName, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Could not confirm {songBaseName} in the game setlist.");
+            result.FsbFilePath = fsbPath;
             if (File.Exists(datPath)) result.DatFilePath = datPath;
 
             log($"Game deployment verified:");
@@ -1692,6 +1723,17 @@ public class HoneycombCompilerService
         }
     }
 
+    private static bool RunAudioProcess(ProcessStartInfo info, int timeout)
+    {
+        using var process = Process.Start(info);
+        if (process == null) return false;
+        process.BeginErrorReadLine();
+        if (process.WaitForExit(timeout)) return process.ExitCode == 0;
+        process.Kill();
+        process.WaitForExit();
+        return false;
+    }
+
     public static bool Ensure30SecPreviewWav(string ffmpegExe, string srcAudio, string outPreviewWav, int previewStartMs)
     {
         try
@@ -1722,8 +1764,7 @@ public class HoneycombCompilerService
             psi.ArgumentList.Add("-c:a");
             psi.ArgumentList.Add("pcm_s16le");
             psi.ArgumentList.Add(outPreviewWav);
-            using var p = Process.Start(psi);
-            p?.WaitForExit(30_000);
+            if (!RunAudioProcess(psi, 30_000)) return false;
             return File.Exists(outPreviewWav) && new FileInfo(outPreviewWav).Length > 100_000;
         }
         catch { return false; }
@@ -1757,8 +1798,7 @@ public class HoneycombCompilerService
             psi.ArgumentList.Add("-c:a");
             psi.ArgumentList.Add("pcm_s16le");
             psi.ArgumentList.Add(outStadiumWav);
-            using var p = Process.Start(psi);
-            p?.WaitForExit(120_000);
+            if (!RunAudioProcess(psi, 120_000)) return false;
             bool ok = File.Exists(outStadiumWav) && new FileInfo(outStadiumWav).Length > 100_000;
             if (ok) log("[AUDIO] Blended full-song stadium crowd stem into Backing Stream 2 (configured LUFS target, TP -1.0 dB).");
             return ok;
@@ -1800,8 +1840,7 @@ public class HoneycombCompilerService
             psi.ArgumentList.Add("-c:a");
             psi.ArgumentList.Add("pcm_s16le");
             psi.ArgumentList.Add(outputWav);
-            using var p = Process.Start(psi);
-            p?.WaitForExit(180_000);
+            if (!RunAudioProcess(psi, 180_000)) return false;
             return File.Exists(outputWav) && new FileInfo(outputWav).Length > 100_000;
         }
         catch { return false; }

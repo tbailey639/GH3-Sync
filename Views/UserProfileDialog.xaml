@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Rockstar Profile"
-        Width="640" SizeToContent="Height" MaxHeight="780"
+        FontFamily="Segoe UI Variable Text, Segoe UI" Width="666" SizeToContent="Height" MaxHeight="780"
         WindowStartupLocation="CenterOwner"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -21,14 +21,8 @@
     </Window.Resources>
 
     <Border Margin="16" CornerRadius="16" BorderThickness="2" x:Name="OuterBorder"
-            BorderBrush="{DynamicResource AccentGold}">
-        <Border.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#1A1524" Offset="0"/>
-                <GradientStop Color="#0E0C13" Offset="0.65"/>
-                <GradientStop Color="#08070B" Offset="1"/>
-            </LinearGradientBrush>
-        </Border.Background>
+            Background="{DynamicResource BgStage}" BorderBrush="{DynamicResource AccentFlameText}">
+
         <Border.Effect>
             <DropShadowEffect Color="#F59E0B" BlurRadius="24" ShadowDepth="0" Opacity="0.55"/>
         </Border.Effect>
@@ -92,14 +86,14 @@
             </Grid>
 
             <!-- Signature / Showcase Track Card -->
-            <Border Grid.Row="2" Style="{StaticResource GhCard}" Margin="20,0,20,10" Padding="14,10" Background="#14111E" BorderBrush="{DynamicResource BorderSubtle}">
+            <Border Grid.Row="2" Style="{StaticResource GhCard}" Margin="20,0,20,10" Padding="14,10" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="🎵" FontSize="20" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <TextBlock Grid.Column="0" Text="🎵" Foreground="{DynamicResource AccentFlameText}" FontSize="20" VerticalAlignment="Center" Margin="0,0,12,0"/>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="FAVORITE / SIGNATURE TRACK" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentGold}"/>
                         <TextBlock x:Name="ShowcaseTrackTitle" Text="No signature track chosen yet" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,1,0,0"/>
@@ -119,7 +113,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Full Combos -->
-                <Border Grid.Column="0" Background="#14111E" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,4,0">
+                <Border Grid.Column="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,4,0">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="FULL COMBOS" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="StatFullCombos" Text="0 👑" FontSize="15" FontWeight="Black" FontFamily="Impact" Foreground="{DynamicResource AccentGold}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
@@ -127,7 +121,7 @@
                 </Border>
 
                 <!-- 5-Stars -->
-                <Border Grid.Column="1" Background="#14111E" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4,0,4,0">
+                <Border Grid.Column="1" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4,0,4,0">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="5-STAR SONGS" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="StatFiveStars" Text="0 ⭐" FontSize="15" FontWeight="Black" FontFamily="Impact" Foreground="#22C55E" HorizontalAlignment="Center" Margin="0,2,0,0"/>
@@ -135,7 +129,7 @@
                 </Border>
 
                 <!-- Lifetime Notes -->
-                <Border Grid.Column="2" Background="#14111E" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4,0,4,0">
+                <Border Grid.Column="2" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4,0,4,0">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="NOTES HIT" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="StatNotesHit" Text="0 ⚡" FontSize="15" FontWeight="Black" FontFamily="Impact" Foreground="{DynamicResource AccentFlameText}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
@@ -143,7 +137,7 @@
                 </Border>
 
                 <!-- Matches Played -->
-                <Border Grid.Column="3" Background="#14111E" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4,0,0,0">
+                <Border Grid.Column="3" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="4,0,0,0">
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="MATCHES PLAYED" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="StatMatchesPlayed" Text="0 ⚔️" FontSize="15" FontWeight="Black" FontFamily="Impact" Foreground="#38BDF8" HorizontalAlignment="Center" Margin="0,2,0,0"/>
@@ -152,25 +146,26 @@
             </Grid>
 
             <!-- Hall of Fame Achievements Showcase -->
-            <Border Grid.Row="4" Margin="20,0,20,12" Background="#100E17" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="12">
+            <Border Grid.Row="4" Margin="20,0,20,12" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Padding="12">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
                     <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                        <TextBlock x:Name="TrophyHeader" Text="🏆 ROCK HALL OF FAME TROPHIES" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentGold}"/>
+                        <TextBlock x:Name="TrophyHeader" Text="★  HALL OF FAME" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource AccentGold}"/>
                         <TextBlock x:Name="TrophyCountText" Text="(0 / 14 Unlocked)" FontSize="11" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Right"/>
                     </DockPanel>
 
-                    <ScrollViewer Grid.Row="1" MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                    <ProgressBar x:Name="TrophyProgress" Height="4" VerticalAlignment="Bottom" Foreground="{DynamicResource AccentFlameText}" AutomationProperties.Name="Achievements unlocked"/>
+                    <ScrollViewer Grid.Row="1" MaxHeight="282" VerticalScrollBarVisibility="Auto">
                         <WrapPanel x:Name="TrophiesWrapPanel" Margin="0,2,0,0"/>
                     </ScrollViewer>
                 </Grid>
             </Border>
 
             <!-- Footer Action Buttons -->
-            <Border Grid.Row="5" Background="#120F1C" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="20,14" CornerRadius="0,0,14,14">
+            <Border Grid.Row="5" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="20,14" CornerRadius="0,0,14,14">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                         <Button x:Name="AskToPlayTogetherBtn" Content="🎸 Ask to Play Together!" Style="{StaticResource FlameButton}" Padding="16,8" Margin="0,0,8,0" Click="AskToPlayTogetherBtn_Click" ToolTip="Send real-time multiplayer session invite: '[You] wants to ROCK OUT with you!'"/>

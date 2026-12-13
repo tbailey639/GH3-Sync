@@ -14,7 +14,7 @@ public static class GpuAccelerationService
     public static int GpuMemoryMb { get; private set; } = 0;
     public static bool IsCudaAvailable { get; private set; } = false;
     public static bool IsNvidia { get; private set; } = false;
-    public static int WpfRenderTier { get; private set; } = 2; // Default assume modern hardware
+    public static int WpfRenderTier { get; private set; } = -1;
     private static bool _initialized = false;
 
     public static void ApplyRenderMode(bool enableGpu)
@@ -59,8 +59,9 @@ public static class GpuAccelerationService
             using var proc = Process.Start(psi);
             if (proc != null)
             {
-                var output = proc.StandardOutput.ReadToEnd().Trim();
-                proc.WaitForExit(2500);
+                var reading = proc.StandardOutput.ReadToEndAsync();
+                if (!proc.WaitForExit(5000)) proc.Kill();
+                var output = reading.GetAwaiter().GetResult().Trim().Split('\n')[0];
 
                 if (proc.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
                 {
@@ -75,8 +76,7 @@ public static class GpuAccelerationService
                     }
 
                     IsNvidia = true;
-                    IsCudaAvailable = true;
-                    logger?.LogInfo($"[GPU ACCELERATION] Detected {GpuName} (Driver {GpuDriverVersion}, {GpuMemoryMb} MB VRAM, CUDA Active). WPF Tier {WpfRenderTier}.");
+                    logger?.LogInfo($"[GPU ACCELERATION] Detected {GpuName} (Driver {GpuDriverVersion}, {GpuMemoryMb} MB VRAM). WPF Tier {WpfRenderTier}.");
                     return;
                 }
             }
@@ -107,43 +107,75 @@ public static class GpuAccelerationService
         logger?.LogInfo($"[GPU ACCELERATION] Standard display adapter active. WPF Tier {WpfRenderTier}.");
     }
 
-    private static bool? _isPyTorchCudaReady;
+    private static readonly object ProbeLock = new();
+    private static string? _testedPython;
+    internal static CudaIssue Issue { get; private set; }
+    public static string ProbeResult { get; private set; } = "CUDA not tested";
 
     public static bool VerifyPyTorchCudaSupport(string? pythonExe = null, bool forceRecheck = false)
     {
-        if (!forceRecheck && _isPyTorchCudaReady.HasValue) return _isPyTorchCudaReady.Value;
-
-        if (string.IsNullOrEmpty(pythonExe) || !File.Exists(pythonExe))
+        lock (ProbeLock)
         {
-            var defaultPy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GH3-Sync", "tools", "ai", "python", "python.exe");
-            if (File.Exists(defaultPy)) pythonExe = defaultPy;
-            else
+            pythonExe ??= DemucsService.FindPythonOrDemucsExecutable();
+            if (!forceRecheck && IsCudaAvailable && _testedPython == pythonExe && File.Exists(pythonExe))
+                return true;
+
+            _testedPython = pythonExe;
+            Issue = CudaIssue.Runtime;
+            IsCudaAvailable = false;
+            if (!File.Exists(pythonExe))
+                return Failed("Python missing. Install the stem tools under Tools & Stems.");
+            if (!Path.GetFileName(pythonExe).Equals("python.exe", StringComparison.OrdinalIgnoreCase))
+                return Failed("Standalone Demucs found. CUDA verification requires the Python stem tools.");
+
+            try
             {
-                _isPyTorchCudaReady = false;
-                return false;
+                var psi = new ProcessStartInfo(pythonExe)
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                psi.ArgumentList.Add("-B");
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add("""
+                    import torch, torchaudio, demucs
+                    if torch.version.cuda is None:
+                        print('CPU_ONLY')
+                    else:
+                        x = torch.ones(1, device='cuda')
+                        if x.sum().item() == 1:
+                            print('CUDA_OK ' + torch.cuda.get_device_name(0) + ' / PyTorch ' + str(torch.__version__))
+                    """);
+                using var process = Process.Start(psi);
+                if (process == null) return Failed("Could not start the stem tools.");
+                var output = process.StandardOutput.ReadToEndAsync();
+                var error = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(30000))
+                {
+                    process.Kill();
+                    return Failed("PyTorch timed out after 30 seconds. Run Check GPU again.");
+                }
+                var lines = output.GetAwaiter().GetResult().Split('\n', StringSplitOptions.TrimEntries);
+                string? success = lines.FirstOrDefault(line => line.StartsWith("CUDA_OK "));
+                if (process.ExitCode == 0 && success != null)
+                {
+                    Issue = CudaIssue.None;
+                    ProbeResult = "CUDA calculation passed • " + success[8..];
+                    return IsCudaAvailable = true;
+                }
+                if (lines.Contains("CPU_ONLY")) return Failed("PyTorch is installed without CUDA. Demucs will use the CPU.", CudaIssue.CpuBuild);
+                string detail = error.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "No diagnostic output";
+                if (detail.Contains("ModuleNotFoundError") || detail.Contains("ImportError"))
+                    return Failed("PyTorch, TorchAudio or Demucs could not load. Repair stem tools in Tools & Stems.", CudaIssue.MissingPackages);
+                return Failed("CUDA check failed • " + detail[..Math.Min(detail.Length, 200)]);
             }
+            catch (Exception ex) { return Failed("GPU check failed • " + ex.Message); }
         }
 
-        try
+        static bool Failed(string message, CudaIssue issue = CudaIssue.Runtime)
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = pythonExe,
-                Arguments = "-c \"import torch; x = torch.zeros(1, device='cuda'); print('CUDA_OK')\"",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                CreateNoWindow = true
-            };
-            using var p = Process.Start(psi);
-            if (p == null) { _isPyTorchCudaReady = false; return false; }
-            var outText = p.StandardOutput.ReadToEnd().Trim();
-            p.WaitForExit(4000);
-            _isPyTorchCudaReady = outText.Contains("CUDA_OK");
-            return _isPyTorchCudaReady.Value;
-        }
-        catch
-        {
-            _isPyTorchCudaReady = false;
+            Issue = issue;
+            ProbeResult = message;
             return false;
         }
     }
@@ -151,7 +183,7 @@ public static class GpuAccelerationService
     public static string GetDemucsDeviceArgs(string? pythonExe = null)
     {
         bool gpuEnabled = AppConfig.Current.StemSeparationGpuEnabled;
-        if (gpuEnabled && IsNvidia && VerifyPyTorchCudaSupport(pythonExe))
+        if (gpuEnabled && VerifyPyTorchCudaSupport(pythonExe))
         {
             return "-d cuda";
         }
@@ -160,15 +192,13 @@ public static class GpuAccelerationService
 
     public static string GetStatusBadge()
     {
-        bool cudaReady = IsNvidia && VerifyPyTorchCudaSupport();
-        if (cudaReady && AppConfig.Current.StemSeparationGpuEnabled)
-        {
-            return $"⚡ GPU Accelerated: {GpuName} (CUDA Active • {GpuMemoryMb:N0} MB VRAM • D3D Tier {WpfRenderTier})";
-        }
-        if (WpfRenderTier >= 2)
-        {
-            return $"⚡ UI Hardware Accelerated: {GpuName} (Direct3D Tier 2)";
-        }
-        return "Universal CPU Processing (Software Mode)";
+        WpfRenderTier = RenderCapability.Tier >> 16;
+        if (System.Windows.Media.RenderOptions.ProcessRenderMode == System.Windows.Interop.RenderMode.SoftwareOnly)
+            return "Software rendering forced";
+        return WpfRenderTier == 0 ? "Software rendering • WPF tier 0" :
+            $"WPF tier {WpfRenderTier} • hardware rendering available";
     }
+
+    public static string ComputeStatus => StemDevicePolicy.Describe(AppConfig.Current.StemSeparationGpuEnabled,
+        IsNvidia || DemucsService.DetectNvidiaGpu(), Issue, ProbeResult);
 }

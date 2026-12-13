@@ -2117,6 +2117,8 @@ if (args.Contains("--verify-features") || args.Contains("--self-test"))
 
             var chartPath = Path.Combine(tempSongDir, "notes.chart");
             File.WriteAllText(chartPath, chartText);
+            var testStems = Directory.CreateDirectory(Path.Combine(tempSongDir, "stems", "htdemucs_6s", "song"));
+            File.Copy(testWav, Path.Combine(testStems.FullName, "vocals.wav"), true);
             var chantsService = new AiStadiumChantsService();
             var crowdRes = await chantsService.GenerateStadiumChantsAsync(testWav, chartPath, 120.0);
             var crowdWav = Path.Combine(tempSongDir, "song_crowd.wav");

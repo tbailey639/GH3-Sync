@@ -33,80 +33,78 @@ public class TournamentBracketService
 
     public Tournament GenerateTournament(string title, List<string> playerNames, List<CustomSongInfo> songPool)
     {
-        int count = playerNames.Count switch
+        var names = playerNames.Select(n => n.Trim()).ToList();
+        if (names.Count is < 2 or > 16 || names.Any(string.IsNullOrWhiteSpace) ||
+            names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count)
+            throw new ArgumentException("Enter 2–16 distinct player names.");
+        var players = names.Select((name, i) => new TournamentPlayer(name, "", i + 1)).ToList();
+        var tournament = new Tournament(Guid.NewGuid().ToString("N")[..8], title, names.Count, players, [], DateTime.UtcNow);
+        AddRound(tournament, players, 1, songPool);
+        return tournament;
+    }
+
+    private static void AddRound(Tournament t, List<TournamentPlayer> players, int round, List<CustomSongInfo> songs)
+    {
+        int slots = 2;
+        while (slots < players.Count) slots *= 2;
+        int byes = slots - players.Count;
+        for (int i = byes; i < slots / 2; i++)
         {
-            >= 16 => 16,
-            >= 8 => 8,
-            _ => 4
+            var picks = songs.Select(s => s.Title).Where(title => !string.IsNullOrWhiteSpace(title))
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(_ => Random.Shared.Next()).Take(3).ToArray();
+            t.Matches.Add(new(t.Matches.Count + 1, round, players[i], players[slots - 1 - i],
+                picks.ElementAtOrDefault(0), picks.ElementAtOrDefault(1), picks.ElementAtOrDefault(2), 0, 0, null));
+        }
+    }
+
+    public bool ScoreNext(Tournament t, long first, long second, string track, List<CustomSongInfo> songs)
+    {
+        var index = t.Matches.FindIndex(m => m.Winner == null);
+        if (index < 0 || first < 0 || second < 0 || first == second || string.IsNullOrWhiteSpace(track)) return false;
+        var match = t.Matches[index];
+        t.Matches[index] = match with
+        {
+            Player1Score = first, Player2Score = second, Winner = first > second ? match.Player1 : match.Player2,
+            PickedSongTitle = track.Trim(),
+            BannedSong1 = Same(match.BannedSong1) ? null : match.BannedSong1,
+            BannedSong2 = Same(match.BannedSong2) ? null : match.BannedSong2
         };
-
-        var players = new List<TournamentPlayer>();
-        for (int i = 0; i < count; i++)
+        if (t.Matches.All(m => m.Winner != null))
         {
-            string name = i < playerNames.Count ? playerNames[i] : $"Rocker {i + 1}";
-            players.Add(new TournamentPlayer(name, $"GH3-{i + 1:D4}", i + 1));
+            var eliminated = t.Matches.Select(m => m.Winner == m.Player1 ? m.Player2.Seed : m.Player1.Seed).ToHashSet();
+            var remaining = t.Players.Where(p => !eliminated.Contains(p.Seed)).OrderBy(p => p.Seed).ToList();
+            if (remaining.Count > 1) AddRound(t, remaining, match.Round + 1, songs);
         }
+        return true;
 
-        var matches = new List<TournamentMatch>();
-        int matchId = 1;
-        var random = new Random();
+        bool Same(string? title) => string.Equals(title, track.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
 
-        // Round 1
-        for (int i = 0; i < count / 2; i++)
-        {
-            var p1 = players[i];
-            var p2 = players[count - 1 - i]; // Standard 1 vs N seeding
-
-            string? song = songPool.Count > 0 ? songPool[random.Next(songPool.Count)].Title : "Through the Fire and Flames";
-            string? ban1 = songPool.Count > 1 ? songPool[random.Next(songPool.Count)].Title : "Raining Blood";
-            string? ban2 = songPool.Count > 2 ? songPool[random.Next(songPool.Count)].Title : "One";
-
-            matches.Add(new TournamentMatch(
-                MatchId: matchId++,
-                Round: 1,
-                Player1: p1,
-                Player2: p2,
-                PickedSongTitle: song,
-                BannedSong1: ban1,
-                BannedSong2: ban2,
-                Player1Score: 0,
-                Player2Score: 0,
-                Winner: null
-            ));
-        }
-
-        return new Tournament(
-            TournamentId: Guid.NewGuid().ToString("N")[..8],
-            Title: title,
-            PlayerCount: count,
-            Players: players,
-            Matches: matches,
-            CreatedAt: DateTime.UtcNow
-        );
+    public bool UndoLastResult(Tournament t)
+    {
+        int index = t.Matches.FindLastIndex(m => m.Winner != null);
+        if (index < 0) return false;
+        var last = t.Matches[index];
+        t.Matches.RemoveAll(m => m.Round > last.Round);
+        t.Matches[index] = last with { Player1Score = 0, Player2Score = 0, Winner = null };
+        return true;
     }
 
     public string ExportTournamentMarkdown(Tournament t)
     {
+        static string Cell(string? value) => (value ?? "TBD").Replace("|", "\\|").ReplaceLineEndings(" ");
         var sb = new StringBuilder();
-        sb.AppendLine($"# 🏆 {t.Title.ToUpperInvariant()} — TOURNAMENT BRACKET");
-        sb.AppendLine($"*Generated by GH3-Sync Concert Master • {t.PlayerCount} Players Single Elimination*");
-        sb.AppendLine();
-        sb.AppendLine("| Match | Round | Player 1 | Player 2 | Selected Song | Vetoed Songs | Winner |");
-        sb.AppendLine("|---|---|---|---|---|---|---|");
-
+        sb.AppendLine($"# 🏆 {Cell(t.Title)} — {t.PlayerCount} players");
+        sb.AppendLine("| Match | Round | Player 1 | Player 2 | Track | Suggested vetoes | Score | Winner |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|");
         foreach (var m in t.Matches)
         {
-            string winner = m.Winner?.Name ?? "TBD";
-            string vetoes = $"{m.BannedSong1} / {m.BannedSong2}";
-            sb.AppendLine($"| #{m.MatchId} | R{m.Round} | **{m.Player1.Name}** | **{m.Player2.Name}** | 🎸 {m.PickedSongTitle} | 🚫 {vetoes} | 👑 {winner} |");
+            string score = m.Winner == null ? "—" : $"{m.Player1Score} – {m.Player2Score}";
+            var vetoes = string.Join(" / ", new[] { m.BannedSong1, m.BannedSong2 }.Where(v => v != null));
+            sb.AppendLine($"| #{m.MatchId} | R{m.Round} | {Cell(m.Player1.Name)} | {Cell(m.Player2.Name)} | {Cell(m.PickedSongTitle)} | {Cell(vetoes)} | {score} | {Cell(m.Winner?.Name)} |");
         }
-
-        sb.AppendLine();
-        sb.AppendLine("### ⚔️ Song Veto & Pick Rules:");
-        sb.AppendLine("1. **Coin Toss**: Higher seed chooses pick order or ban order.");
-        sb.AppendLine("2. **Bans**: Player 1 bans 1 song, Player 2 bans 1 song from the lobby setlist.");
-        sb.AppendLine("3. **Picks**: The decider track is played in Head-to-Head Pro Face-Off.");
-        sb.AppendLine("4. **Victory**: Player with highest score advances to the next round!");
+        if (t.Matches.LastOrDefault()?.Winner is { } champion) sb.AppendLine($"\n🏆 Champion • {Cell(champion.Name)}");
+        sb.AppendLine("\nHigher seeds receive first-round byes when needed. Each player can veto one song. Highest score advances. Replay ties.");
         return sb.ToString();
     }
 }

@@ -429,18 +429,7 @@ public class Gh3Service
             }
             if (isCloneHero) isOnogami = false;
 
-            long totalBytes = 0;
-            DateTime lastWrite = Directory.GetLastWriteTimeUtc(dirPath);
-            try
-            {
-                foreach (var f in Directory.GetFiles(dirPath, "*.*", SearchOption.AllDirectories))
-                {
-                    var fi = new FileInfo(f);
-                    totalBytes += fi.Length;
-                    if (fi.LastWriteTimeUtc > lastWrite) lastWrite = fi.LastWriteTimeUtc;
-                }
-            }
-            catch { }
+            var (totalBytes, lastWrite) = ProjectFolders.Measure(dirPath);
 
             var ghprojPath = ghprojFiles.FirstOrDefault() ?? "";
             bool hasStandalonePak = standalonePaks.Length > 0 || !string.IsNullOrWhiteSpace(compiledSongId);
@@ -732,7 +721,9 @@ public class Gh3Service
                         IsCloneHeroImport = isCloneHero,
                         OnogamiFingerprint = ComputeFingerprint(title, artist),
                         IsProject = false,
-                        InstalledInGame = pakInfo.Length > 0 && fsbInfo?.Length > 0,
+                        InstalledInGame = pakInfo.Length > 0 && fsbInfo?.Length > 0
+                            && new FileInfo(Path.Combine(MusicPath, $"{songId}.dat.xen")) is { Exists: true, Length: > 0 }
+                            && (pakMetaMap.Count == 0 || pakMetaMap.ContainsKey(songId)),
                         IsCompiled = true
                     });
                     seenSongIds.Add(songId);
@@ -742,53 +733,19 @@ public class Gh3Service
         }
 
         // 2. Scan created/project songs across all songs directories and merge cleanly (zero duplicates!)
-        var rootDirs = GetCreatedSongsRootDirectories();
-        foreach (var root in rootDirs)
+        foreach (var folder in ProjectFolders.Unique(GetCreatedSongsRootDirectories()))
         {
-            if (!Directory.Exists(root)) continue;
-
-            var directSong = ParseProjectDirectory(root);
-            if (directSong != null)
-            {
-                AddOrMergeSong(directSong, songs, seenSongIds);
-            }
-
-            try
-            {
-                foreach (var subDir in Directory.GetDirectories(root))
-                {
-                    var projectSong = ParseProjectDirectory(subDir);
-                    if (projectSong != null)
-                    {
-                        AddOrMergeSong(projectSong, songs, seenSongIds);
-                    }
-                }
-            }
-            catch { }
+            var project = ParseProjectDirectory(folder);
+            if (project != null) AddOrMergeSong(project, songs, seenSongIds);
         }
 
-        if (AppConfig.Current.CreatedSongDirectories != null)
-        {
-            foreach (var regDir in AppConfig.Current.CreatedSongDirectories)
-            {
-                if (Directory.Exists(regDir))
-                {
-                    var projectSong = ParseProjectDirectory(regDir);
-                    if (projectSong != null)
-                    {
-                        AddOrMergeSong(projectSong, songs, seenSongIds);
-                    }
-                }
-            }
-        }
-
-        var favs = AppConfig.Current.FavoriteSongIds ?? new List<string>();
-        var lobby = AppConfig.Current.LobbySetlistIds ?? new List<string>();
+        var favs = new HashSet<string>(AppConfig.Current.FavoriteSongIds ?? [], StringComparer.OrdinalIgnoreCase);
+        var lobby = new HashSet<string>(AppConfig.Current.LobbySetlistIds ?? [], StringComparer.OrdinalIgnoreCase);
         var tempIds = TemporarySessionService.GetActiveTempSongIds();
         foreach (var s in songs)
         {
-            s.IsFavorite = favs.Any(f => f.Equals(s.SongId, StringComparison.OrdinalIgnoreCase));
-            s.IsInLobbySetlist = lobby.Any(l => l.Equals(s.SongId, StringComparison.OrdinalIgnoreCase));
+            s.IsFavorite = favs.Contains(s.SongId);
+            s.IsInLobbySetlist = lobby.Contains(s.SongId);
             s.IsTemporarySessionSong = tempIds.Contains(s.SongId);
         }
 

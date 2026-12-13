@@ -77,7 +77,7 @@
                             <TextBlock Text="GH3" FontSize="21" FontWeight="Black" Foreground="{DynamicResource TextPrimary}"/>
                             <TextBlock Text="-SYNC" FontSize="21" FontWeight="Black" Foreground="{DynamicResource FlameGradient}"/>
                             <Border Background="{DynamicResource VersionBadgeBg}" BorderBrush="{DynamicResource VersionBadgeBorder}" BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.0.0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
+                                <TextBlock x:Name="HeaderVersionBadge" Text="v1.1.1" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentFlameText}"/>
                             </Border>
                         </StackPanel>
                         <TextBlock Text="Guitar Hero III Companion  •  Studio Edition  •  by Mad Scientist" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
@@ -165,7 +165,7 @@
                     <TextBlock Text="WHAT'S NEW" FontSize="10.5" FontWeight="Black" Foreground="#000000"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.0.0 — Custom Song Studio &amp; P2P Multiplayer Companion" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
+                    <TextBlock x:Name="WhatsNewTitleText" Text="🎸 GH3-Sync v1.1.1 — Custom Song Studio &amp; P2P Multiplayer Companion" FontSize="13" FontWeight="Bold" Foreground="#FDE68A"/>
                     <TextBlock x:Name="WhatsNewSubtitleText" Text="• Built-In Custom Song Studio &amp; Stem Tools • Clone Hero Converter • Global Friend Directory, Offline Requests &amp; P2P Setlist Sync • OpenSpy Ready" FontSize="11.5" Foreground="#F59E0B" Margin="0,2,0,0"/>
                 </StackPanel>
                 <Button Grid.Column="2" Content="✕" Style="{StaticResource OutlineButton}" Padding="10,4" VerticalAlignment="Center" Click="DismissWhatsNewBanner_Click" ToolTip="Dismiss What's New"/>
@@ -852,6 +852,7 @@
                                 <WrapPanel Margin="0,6">
                                     <CheckBox x:Name="DraftAuto" VerticalAlignment="Center" Content="Autosave every 15s (last 10)" Click="DraftAuto_Click" Margin="0,0,10,0"/>
                                     <Button Style="{StaticResource OutlineButton}" Content="Save version" Click="DraftSave_Click"/>
+                                    <CheckBox x:Name="IncludeDraftStems" Content="Include stems" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="Include matching Demucs WAV tracks when saving with files. Requires additional disk space."/>
                                     <Button Style="{StaticResource OutlineButton}" Content="Save with files" Click="SourceSave_Click" Margin="6,0,0,0" ToolTip="Archive selected audio and chart with this draft. Uses extra disk space."/>
                                     <ComboBox x:Name="DraftList" Width="230" Margin="6,0" AutomationProperties.Name="Studio draft versions"/>
                                     <Button Style="{StaticResource OutlineButton}" Content="Restore" Click="DraftRestore_Click"/>
@@ -927,6 +928,7 @@
                                         <ComboBoxItem Content="Sort: Best Match"/>
                                         <ComboBoxItem Content="Sort: Most Notes"/>
                                         <ComboBoxItem Content="Sort: Difficulty"/>
+                                        <ComboBoxItem Content="Sort: Ratings"/>
                                     </ComboBox>
                                 </DockPanel>
                                 <TextBlock x:Name="CommunitySearchStatus" Text="" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,0" Visibility="Collapsed"/>
@@ -1209,7 +1211,7 @@
 
                                 <!-- Exclusive Enhancements (Compact 2-Column Stage Features) -->
                                 <UniformGrid x:Name="CreatorEnhancements" Columns="2" Margin="0,12,0,0">
-                                    <CheckBox x:Name="CrStadiumChantsChk" Content="🏟️ Stadium Sing-Along &amp; Crowd Chants (Experimental)" IsChecked="True" Margin="0,0,12,6" Checked="ExperimentalOption_Checked"/>
+                                    <CheckBox x:Name="CrStadiumChantsChk" ToolTip="Uses separated vocals for a quieter audience sing-along. Without vocal stems the song is saved without synthetic chanting." Content="🏟️ Stadium Sing-Along &amp; Crowd Chants (Experimental)" IsChecked="True" Margin="0,0,12,6" Checked="ExperimentalOption_Checked"/>
                                     <CheckBox x:Name="CrBossBattleChk" Content="⚡ Boss Battle Duel (Power-Ups) (Experimental)" IsChecked="False" Margin="0,0,0,6" Checked="ExperimentalOption_Checked"/>
                                     <CheckBox x:Name="CrSignCharterChk" Content="🔏 Cryptographic Charter Signature (.gh3sig) (Experimental)" IsChecked="True" Margin="0,0,12,6" Checked="ExperimentalOption_Checked"/>
                                     <CheckBox x:Name="CrTradeOffSoloChk" Content="🎸 Trade-Off Solo Duels (P1 / P2 Co-Op) (Experimental)" IsChecked="False" Margin="0,0,0,6" Checked="ExperimentalOption_Checked"/>
@@ -1984,7 +1986,10 @@
                                     <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsTimerBoostChk" Content="Enable Windows 11 High-Precision Timer Boost (0.5ms microsecond note timing)" Margin="0,0,0,6"/>
                                     <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsZeroTrustChk" Content="Active Zero-Trust Sonic Quarantine (Pre-scan archives against zip bombs &amp; exploits)" Margin="0,0,0,6"/>
                                     <CheckBox FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="SettingsGpuToggleChk" Content="Use CUDA for Demucs when available" Margin="0,0,0,3"/>
-                                    <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="CheckGpu" Click="CheckGpu_Click" Content="Check GPU" Style="{StaticResource OutlineButton}" HorizontalAlignment="Left" Margin="0,6"/>
+                                    <WrapPanel>
+                                        <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" x:Name="CheckGpu" Click="CheckGpu_Click" Content="Check GPU" Style="{StaticResource OutlineButton}" HorizontalAlignment="Left" Margin="0,6"/>
+                                        <Button x:Name="GpuRepair" Visibility="Collapsed" Click="RepairSetup_Click" Content="Fix files" Style="{StaticResource FlameButton}" Margin="8,6,0,6" ToolTip="Review the setup scan and repair the portable stem tools."/>
+                                    </WrapPanel>
                                     <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" x:Name="SettingsGpuStatusLabel" Text="Checking GPU..." Foreground="{DynamicResource AccentFlameText}" Margin="20,0,0,10"/>
 
                                     <!-- Authentic Stage Vintage Amp Rotary Knobs (These go to 11!) -->
@@ -2437,7 +2442,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="CreditsVersionTitle" Text="GH3-Sync v1.0.0 — Created by Mad Scientist" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
+                                        <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" x:Name="CreditsVersionTitle" Text="GH3-Sync v1.1.1 — Created by Mad Scientist" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}"/>
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
                                             <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="GitHub: " Foreground="{DynamicResource TextMuted}"/>
                                             <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold">
@@ -2448,7 +2453,7 @@
                                                 <Hyperlink NavigateUri="https://github.com/tbailey639/GH3-Sync" RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource CardInfoTitle}">GH3-Sync Repository</Hyperlink>
                                             </TextBlock>
                                         </StackPanel>
-                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="AboutUpdateStatus" Text="Version 1.0.0 — Guitar Hero III Custom Song Studio &amp; P2P Multiplayer Companion" Foreground="{DynamicResource TextSecondary}"/>
+                                        <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="AboutUpdateStatus" Text="Version 1.1.1 — Guitar Hero III Custom Song Studio &amp; P2P Multiplayer Companion" Foreground="{DynamicResource TextSecondary}"/>
                                     </StackPanel>
                                     <Button FontFamily="Bahnschrift, Meiryo UI" FontSize="15" FontWeight="SemiBold" Grid.Column="1" Content="Check for Updates" Style="{StaticResource FlameButton}" VerticalAlignment="Center" Click="CheckUpdatesBtn_Click"/>
                                 </Grid>
@@ -2622,6 +2627,7 @@
 
                                     <TextBlock Text="Email (Optional — Recommended for Password Reset &amp; Support)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                     <TextBox x:Name="AccountEmailBox" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="EmailPrivacyNotice" Visibility="Collapsed" Text="Email hidden by Privacy mode. Turn off Privacy in the top bar to view or edit it." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,4,0,14"/>
 
                                     <TextBlock Text="Favorite / Signature Song (Shown to Friends)" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,4"/>
                                     <DockPanel Margin="0,0,0,12">
@@ -2889,7 +2895,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock x:Name="UpdateGuitarTitle" Text="Installing Update" FontSize="20" FontWeight="Black" Foreground="#F8FAFC"/>
                                 <Border Background="#172554" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="12,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="UpdateGuitarVersionBadge" Text="v1.0.0" FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC" FontFamily="Consolas"/>
+                                    <TextBlock x:Name="UpdateGuitarVersionBadge" Text="v1.1.1" FontSize="11.5" FontWeight="Bold" Foreground="#7DD3FC" FontFamily="Consolas"/>
                                 </Border>
                             </StackPanel>
                             <TextBlock x:Name="UpdateGuitarStatusText" Text="Preparing silent update with your existing configuration..."

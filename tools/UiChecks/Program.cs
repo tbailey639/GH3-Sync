@@ -8,7 +8,7 @@ using GH3_Sync.Views;
 internal static class Program
 {
     // Render the checked-in layout without starting the game watchers, network or account services.
-    private static void CheckShell(int width, bool contrast = false)
+    private static void CheckShell(int width, bool contrast = false, int height = 880, double dpi = 1)
     {
         var xaml = XElement.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "Shell.xaml"));
         XNamespace wpf = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
@@ -33,8 +33,12 @@ internal static class Program
         var root = (FrameworkElement)shell.Content;
         shell.Content = null;
         root.Resources = shell.Resources;
-        using var surface = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Layout", width, 880) { WindowStyle = 0 });
-        surface.RootVisual = root;
+        NameScope.SetNameScope(root, NameScope.GetNameScope(shell));
+        var fit = WindowFit.Scale(width, height, shell.MinWidth, shell.MinHeight);
+        root.LayoutTransform = new System.Windows.Media.ScaleTransform(fit, fit);
+        using var surface = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Layout", width, height) { WindowStyle = 0 });
+        DpiChecks.VerifyWindow(surface.Handle);
+        surface.RootVisual = new Border { Width = width, Height = height, Child = root };
         var pages = new[] { "PageCustoms","PageHome","PageCreator","PageP2P","PageSaves","PageSettings","PageAccount","PageFriends","PageAiTools","PageImport" }
             .Select(name => (FrameworkElement)shell.FindName(name)).ToArray();
         ((Expander)shell.FindName("TourPanel")).IsExpanded = true;
@@ -45,31 +49,98 @@ internal static class Program
         lobby.IsExpanded = true;
         ((Border)shell.FindName("PadStrip")).Visibility = Visibility.Visible;
         ((TextBlock)shell.FindName("PadHints")).Text = "↑↓ Browse   •   Cross Preview   •   Circle Exit songs   •   Square Lobby   •   Triangle Favorite   •   L1/R1 pages";
+        ((Border)shell.FindName("GuideCard")).Visibility = Visibility.Visible;
         ((StackPanel)shell.FindName("SetupPanel")).Visibility = Visibility.Visible;
         ((TextBlock)shell.FindName("SetupInstructions")).Text = "Choose the folder containing GH3.exe. You can skip this step to work on charts without a game installation.";
+        var bell = (System.Windows.Controls.Primitives.ToggleButton)shell.FindName("HomeBell");
+        ((TextBlock)shell.FindName("HomeTitle")).Text = "Welcome, Player";
+        bell.IsChecked = true;
+        var notices = (StackPanel)shell.FindName("NoticeRows");
+        for (int i = 0; i < 50; i++) notices.Children.Add(new TextBlock { Text = $"Notification {i}", Height = 40, Foreground = System.Windows.Media.Brushes.White });
+        ((TextBlock)shell.FindName("PracticeSummary")).Text = "150 / 250 notes  •  100 to go";
+        ((TextBlock)shell.FindName("PracticeStreak")).Text = "3 active days  •  1,230 notes hit in Highway Preview";
+        foreach (string name in new[] { "TourRecap", "SeasonProgress", "LimitStatus", "SettingsGpuStatusLabel" })
+        {
+            var text = (TextBlock)shell.FindName(name);
+            if (!text.FontFamily.Source.Contains("Bahnschrift") || text.FontSize < 16) throw new Exception("Body typography lost on " + name);
+        }
+        foreach (string name in new[] { "SettingsDirectInstallChk", "SettingsGpuToggleChk", "PauseDownloads" })
+        {
+            var box = (CheckBox)shell.FindName(name);
+            if (!box.FontFamily.Source.Contains("Bahnschrift") || box.FontSize < 16) throw new Exception("Option typography lost on " + name);
+        }
+        if (shell.FindName("EmailPrivacyNotice") is not TextBlock notice || !notice.Text.Contains("Privacy")
+            || shell.FindName("AccountEmailBox") is not TextBox || shell.FindName("AutoFindCovers") is not CheckBox)
+            throw new Exception("Privacy explanation or controls missing.");
+        if (shell.FindName("CrStadiumChantsChk") is not CheckBox chant || chant.ToolTip == null)
+            throw new Exception("Missing vocal stem guidance.");
+        var tiles = (StackPanel)shell.FindName("RecentTiles");
+        for (int i = 0; i < 20; i++) tiles.Children.Add(new Button { Width = 164, Height = 190, Content = $"Album {i}" });
+        ((TextBlock)shell.FindName("HeaderVersionBadge")).Text = "UI preview";
         foreach (var page in pages)
         {
+            ((RadioButton)shell.FindName("Nav" + page.Name[4..])).IsChecked = true;
             foreach (var other in pages) other.Visibility = other == page ? Visibility.Visible : Visibility.Collapsed;
             root.UpdateLayout();
+            if (page.Name == "PageHome")
+            {
+                var drawer = (Border)shell.FindName("NoticeDrawer");
+                if (drawer.ActualWidth > 425 || drawer.ActualHeight > 480) throw new Exception("Notification drawer overflow");
+                var guide = (CheckBox)shell.FindName("GuideStartup");
+                var settings = (CheckBox)shell.FindName("StartAtHome");
+                guide.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+                if (settings.IsChecked != true) throw new Exception("Guide startup preference disconnected");
+                settings.IsChecked = false;
+                if (guide.IsChecked != false) throw new Exception("Settings startup preference disconnected");
+                if (!((TextBlock)shell.FindName("HomeNotifications")).IsVisible) throw new Exception("Bell did not open notifications");
+            }
+            if (page.Name == "PageCustoms")
+            {
+                var sort = (ComboBox)shell.FindName("SongSortCombo");
+                if (sort.Template.FindName("frame", sort) == null) throw new Exception("Missing themed song sort template");
+            }
             if (page.ActualWidth <= 0) throw new Exception("Empty layout " + page.Name);
-            if (page.ActualWidth > width - 228) throw new Exception("Page overflow " + page.Name);
+            if (page.ActualWidth > width / fit - 227) throw new Exception("Page overflow " + page.Name);
+            if (root.ActualWidth * fit > width + 1 || root.ActualHeight * fit > height + 1)
+                throw new Exception($"Scaled shell overflow at {dpi:P0} on {page.Name}");
             if (width == 1360 && System.Environment.GetEnvironmentVariable("GH3_LAYOUT_PREVIEW") == "1")
             {
-                var image = new System.Windows.Media.Imaging.RenderTargetBitmap(850, 550, 60, 60, System.Windows.Media.PixelFormats.Pbgra32);
+                var scroll = (ScrollViewer)shell.FindName("PageScroll");
+                if (page.Name == "PageHome")
+                {
+                    bell.IsChecked = false;
+                    ((Expander)shell.FindName("QueuePreferences")).IsExpanded = true;
+                    ((TextBlock)shell.FindName("TourRecap")).Text = "7 songs scored   •   1 full combo   •   95 longest streak";
+                    ((TextBlock)shell.FindName("SeasonProgress")).Text = "Highway Preview • 250 notes hit • Next goal 1,000";
+                    root.UpdateLayout();
+                    scroll.ScrollToBottom();
+                    root.UpdateLayout();
+                }
+                var image = new System.Windows.Media.Imaging.RenderTargetBitmap(width, 880, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
                 image.Render(root);
                 var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
                 png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
-                using var stream = System.IO.File.Create(System.IO.Path.Combine(AppContext.BaseDirectory, page.Name + ".png"));
+                using var stream = System.IO.File.Create(System.IO.Path.Combine(AppContext.BaseDirectory, page.Name + (contrast ? "-Contrast" : "") + ".png"));
                 png.Save(stream);
+                scroll.ScrollToTop();
+                root.UpdateLayout();
             }
         }
-        Console.WriteLine($"PASS {pages.Length} page layouts at width {width}, contrast {contrast}");
+        Console.WriteLine($"PASS {pages.Length} page layouts at {width}x{height}, simulated scale {dpi:P0}, contrast {contrast}");
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
-        _ = new Application();
+        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        foreach (var factor in new[] { 1.25, 1.5, 1.75, 2.0 })
+        {
+            var area = WindowFit.LogicalArea(1920, 1080 - (int)(48 * factor), new DpiScale(factor, factor));
+            CheckShell((int)area.Width, false, (int)area.Height, factor);
+        }
+        DpiChecks.VerifyFit();
+        DpiChecks.VerifyHighway();
+        LibraryChecks.Run(args.FirstOrDefault());
         foreach (var theme in new[] { "Dark", "Light", "StarPower", "FireFlames", "Synthwave", "Contrast" })
         {
             var colors = new ResourceDictionary { Source = new Uri($"/UiChecks;component/Themes/{theme}Theme.xaml", UriKind.Relative) };
@@ -112,6 +183,7 @@ internal static class Program
             if (built == 0 || built >= count || list.ItemContainerGenerator.ContainerFromIndex(0) is not ListBoxItem { Content: TextBlock { Text: "1" } })
                 throw new Exception($"Unexpected initial viewport {built}/{count}");
             Console.WriteLine($"PASS {count} rows, {built} visual rows, first layout {watch.ElapsedMilliseconds} ms");
+            watch.Restart();
             foreach (int index in new[] { count - 1, count / 2, 0 })
             {
                 list.ScrollIntoView(list.Items[index]);
@@ -122,7 +194,7 @@ internal static class Program
                     throw new Exception($"Wrong row or accessibility label after scrolling to {index + 1}");
             }
             if (built >= count) throw new Exception($"Scroll materialized the entire list at {count} items");
-            Console.WriteLine($"PASS recycled labels and rows after three jumps at {count} items");
+            Console.WriteLine($"PASS recycled labels and rows after three jumps at {count} items in {watch.Elapsed.TotalMilliseconds:F1} ms");
         }
     }
 }

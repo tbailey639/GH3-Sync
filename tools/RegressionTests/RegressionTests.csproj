@@ -6,21 +6,34 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../LibraryRefresh.cs" />
+    <Compile Include="../../LibraryQuery.cs" />
+    <Compile Include="../../ChartRatings.cs" />
     <Compile Include="../../PlaylistRule.cs" />
     <Compile Include="../../SongRecovery.cs" />
+    <Compile Include="../../InstalledPreview.cs" />
+    <Compile Include="../../SetupFiles.cs" />
+    <Compile Include="../../HomeSnippet.cs" />
     <Compile Include="../../PreviewCache.cs" />
     <Compile Include="../../NotificationHistory.cs" />
+    <Compile Include="../../StemDevicePolicy.cs" />
+    <Compile Include="../../DownloadQueuePolicy.cs" />
+    <Compile Include="../../DownloadReader.cs" />
     <Compile Include="../../MenuInput.cs" />
     <Compile Include="../../UnifiedControllerService.cs" />
     <Compile Include="../../Rematch.cs" />
     <Compile Include="../../TourHistory.cs" />
+    <Compile Include="../../PracticePower.cs" />
+    <Compile Include="../../TournamentBracketService.cs" />
     <Compile Include="../../StudioDraft.cs" />
     <Compile Include="../../TimelineAudio.cs" />
     <Compile Include="../../ChartTimeline.cs" />
+    <Compile Include="../../MidiToGh3ChartMapper.cs" />
     <Compile Include="../../SaveManager.cs" />
     <Compile Include="../../Loudness.cs" />
     <Compile Include="../../LibraryVerification.cs" />
     <Compile Include="../../LobbyComparison.cs" />
+    <Compile Include="../../SetlistDraft.cs" />
     <Compile Include="../../TemporarySessionService.cs" />
   </ItemGroup>
 </Project>

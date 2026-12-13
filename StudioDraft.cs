@@ -77,7 +77,10 @@ public sealed class StudioHistory(string folder)
         return (chart ? "notes" : "song") + ext;
     }
 
-    public void SaveSources(StudioDraft draft)
+    private static readonly string[] StemFiles = ["guitar.wav", "vocals.wav", "bass.wav", "drums.wav", "piano.wav", "other.wav"];
+    private const string StemPrefix = "stems/htdemucs_6s/song/";
+
+    public void SaveSources(StudioDraft draft, bool includeStems = false)
     {
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".source.zip");
@@ -87,9 +90,9 @@ public sealed class StudioHistory(string folder)
         {
             using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
-                void Copy(string file, bool chart)
+                void Copy(string file, bool chart, string? stemName = null)
                 {
-                    var name = SourceName(file, chart);
+                    var name = stemName ?? SourceName(file, chart);
                     using var input = File.OpenRead(file);
                     if (input.Length == 0) throw new InvalidDataException("Empty source file.");
                     hashes[name] = Convert.ToHexString(SHA256.HashData(input));
@@ -98,6 +101,15 @@ public sealed class StudioHistory(string folder)
                     input.CopyTo(output);
                 }
                 Copy(draft.Audio, false);
+                if (includeStems)
+                {
+                    var project = Path.GetDirectoryName(Path.GetFullPath(draft.Audio))!;
+                    var stemDir = Path.Combine(project, "stems", "htdemucs_6s", Path.GetFileNameWithoutExtension(draft.Audio));
+                    var paths = StemFiles.Select(name => Path.Combine(stemDir, name)).Where(File.Exists).ToArray();
+                    if (paths.Length == 0)
+                        throw new InvalidDataException("No separated stems beside this audio. Select the project song file or uncheck Include stems.");
+                    foreach (var file in paths) Copy(file, false, StemPrefix + Path.GetFileName(file));
+                }
                 if (draft.Upload || !string.IsNullOrWhiteSpace(draft.Chart)) Copy(draft.Chart, true);
                 using (var metadata = zip.CreateEntry("draft.json").Open()) JsonSerializer.Serialize(metadata, draft);
                 using var checks = zip.CreateEntry("hashes.json").Open();
@@ -124,9 +136,9 @@ public sealed class StudioHistory(string folder)
         string dir = Path.Combine(destination, $"Studio-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         var created = new List<string>();
-        string Extract(string original, bool chart)
+        string Extract(string original, bool chart, string? stemName = null)
         {
-            var name = SourceName(original, chart);
+            var name = stemName ?? SourceName(original, chart);
             var path = Path.Combine(dir, name);
             var entry = zip.GetEntry(name) ?? throw new InvalidDataException($"Missing {name}.");
             using var output = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite);
@@ -140,6 +152,13 @@ public sealed class StudioHistory(string folder)
         }
         try
         {
+            foreach (var file in StemFiles)
+            {
+                var key = StemPrefix + file;
+                if (!hashes.ContainsKey(key) && zip.GetEntry(key) == null) continue;
+                Directory.CreateDirectory(Path.Combine(dir, StemPrefix));
+                Extract(file, false, key);
+            }
             return draft with
             {
                 Audio = Extract(draft.Audio, false),
@@ -149,6 +168,11 @@ public sealed class StudioHistory(string folder)
         catch
         {
             foreach (var path in created) File.Delete(path);
+            foreach (var child in new[] { StemPrefix, "stems/htdemucs_6s", "stems" })
+            {
+                var subdir = Path.Combine(dir, child);
+                if (Directory.Exists(subdir)) Directory.Delete(subdir);
+            }
             Directory.Delete(dir);
             throw;
         }

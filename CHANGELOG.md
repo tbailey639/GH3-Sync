@@ -1,5 +1,18 @@
 # Changelog
 
+## [v1.1.1] - 2026-12-12
+
+**Windows x64** · Install over your current copy with **GH3-Sync-Setup.exe**. Existing users can also check for updates in Settings.
+
+- **Stem tools** now wait for GPU detection during setup. Check GPU tests the portable PyTorch environment and offers Fix files when the installed packages need repair.
+- **My Customs and Home** load cover art in the background and avoid repeated project scans. Privacy mode explains hidden email and paused artwork searches.
+- **ONOGAMI Studio** improves note timing, chord detection and sustains. Save with files can include separated stems. Compilation checks for missing files and stops if a pre-compile backup fails.
+- **Controller and display** improvements cover more dialogs, text input, high-DPI displays and the Highway editor toolbar.
+- **Multiplayer** improves queue ordering, cancellation, retry handling, rematch delivery and recovery of temporary setlists.
+- **Community charts** support optional ratings shared by code. Averages include only locally collected votes.
+
+Crowd sing-along remains experimental and can be too quiet. Existing songs are unchanged.
+
 ## [v1.0.0] - 2026-12-11
 
 ### Features

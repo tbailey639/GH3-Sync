@@ -327,8 +327,10 @@ public class SongCreatorService
                 {
                     var cached = JsonSerializer.Deserialize<SongAiAnalysisCache>(File.ReadAllText(aiCachePath));
                     bool sameFocus = cached != null && string.Equals(cached.InstrumentFocusRequested, meta.InstrumentFocus ?? "Auto", StringComparison.OrdinalIgnoreCase);
-                    bool cacheVersionOk = cached != null && cached.CacheSchemaVersion >= 3 && cached.AudioEndCutoffSeconds > 5.0;
+                    bool cacheVersionOk = cached != null && cached.CacheSchemaVersion >= 4 && cached.AudioEndCutoffSeconds > 5.0;
                     bool canReuseAudio = cached != null && (!cached.IsGuitarDominant || meta.AudioMixMode.Equals("StudioMaster", StringComparison.OrdinalIgnoreCase) || !meta.SeparateStemsWithDemucs);
+                    if (meta.EnableStadiumChants && meta.SeparateStemsWithDemucs)
+                        canReuseAudio = false; // The note cache does not contain isolated vocal audio.
                     if (cached != null && sameFocus && cacheVersionOk && canReuseAudio && cached.TranscribedGuitarNotes.Count >= 12)
                     {
                         onProgress?.Invoke(62, "Instant Re-Chart Cache hit! Skipping Demucs & Basic Pitch (~5s build)...");
@@ -392,10 +394,19 @@ public class SongCreatorService
                         bestBeats = demucsRes.PreciseBeatTimes;
                     }
 
-                    if (demucsRes.TranscribedGuitarNotes.Count >= 12)
+                    if (demucsRes.TranscribedGuitarNotes.Count >= 12 || (meta.InstrumentFocus == "Guitar" && demucsRes.TranscribedGuitarNotes.Count > 0))
                     {
                         bestNotes = demucsRes.TranscribedGuitarNotes;
                         chartingEngine = $"ONOGAMI v3 ({resolvedLeadFocus})";
+                    }
+                    else if (meta.InstrumentFocus == "Guitar" && File.Exists(demucsRes.GuitarTrackPath))
+                    {
+                        var isolated = _audioAnalysis?.AnalyzeAudio(demucsRes.GuitarTrackPath);
+                        if (isolated?.TranscribedNotes.Count > 0)
+                        {
+                            bestNotes = isolated.TranscribedNotes;
+                            chartingEngine = "Isolated guitar pitch analyzer";
+                        }
                     }
                     if (demucsRes.TranscribedBassNotes.Count >= 16)
                     {
@@ -407,7 +418,7 @@ public class SongCreatorService
                     {
                         var cacheObj = new SongAiAnalysisCache
                         {
-                            CacheSchemaVersion = 3,
+                            CacheSchemaVersion = 4,
                             InstrumentFocusRequested = meta.InstrumentFocus ?? "Auto",
                             ResolvedLeadFocus = resolvedLeadFocus,
                             StemEnergySummary = stemEnergySummary,
@@ -615,16 +626,24 @@ public class SongCreatorService
             File.WriteAllText(iniPath, iniSb.ToString());
 
             // 5b. Full-Song Per-Song Stadium Crowd Singalong (Vocal/Melodic Stereo Choir blended into Backing Stream 2)
+            string crowdNotice = "";
+            bool crowdReady = false;
             string stemsDirResolved = Path.Combine(targetDir, "stems");
             if (meta.EnableStadiumChants && !string.IsNullOrEmpty(backingAudioPath) && File.Exists(backingAudioPath))
             {
-                onProgress?.Invoke(77, "Synthesizing full-song stadium crowd singalong choir...");
-                await _stadiumChants.GenerateStadiumChantsAsync(
+                onProgress?.Invoke(77, "Checking vocal stems for crowd response…");
+                var chants = await _stadiumChants.GenerateStadiumChantsAsync(
                     backingAudioPath,
                     chartFullPath,
                     exactBpm,
                     (p, m) => onProgress?.Invoke(p, m),
                     Directory.Exists(stemsDirResolved) ? stemsDirResolved : null);
+                crowdReady = chants.Success;
+                if (!crowdReady)
+                {
+                    crowdNotice = chants.Message;
+                    AiStadiumChantsService.SetSongIniCrowdFlag(targetDir, false);
+                }
             }
             else
             {
@@ -649,17 +668,7 @@ public class SongCreatorService
             int safeGuitarTier = Math.Clamp(meta.DiffGuitar, 1, 10);
             int safeBassTier = Math.Clamp(meta.DiffRhythm, 1, 10);
 
-            var crowdStemWav = Path.Combine(targetDir, "song_crowd.wav");
-            if (!meta.EnableStadiumChants)
-            {
-                foreach (var cName in new[] { "song_crowd.wav", "song_crowd.mp3", "crowd.wav", "crowd.mp3" })
-                {
-                    var cp = Path.Combine(targetDir, cName);
-                    if (File.Exists(cp)) { try { File.Delete(cp); } catch { } }
-                }
-            }
-            string effectiveCrowd = (meta.EnableStadiumChants && File.Exists(crowdStemWav)) ? crowdStemWav : "";
-            string effectiveRhythm = !string.IsNullOrEmpty(rhythmAudioPath) ? rhythmAudioPath : effectiveCrowd;
+            string effectiveRhythm = rhythmAudioPath ?? "";
 
             var projData = new
             {
@@ -826,6 +835,7 @@ public class SongCreatorService
                 }
             }
 
+            if (crowdNotice.Length > 0) result.Message += "\n" + crowdNotice;
             onProgress?.Invoke(100, "Done!");
             return result;
         }

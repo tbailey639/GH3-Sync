@@ -111,14 +111,6 @@ public static class MidiToGh3ChartMapper
         int maxCutoffTick = Math.Max(TicksPerBar, secondsToTick(effectiveCutoffSec));
         allEvents.RemoveAll(e => e.Tick > maxCutoffTick);
 
-        // Musical Key & Scale Snapping (eliminates microtonal feedback and out-of-scale dissonant notes)
-        var detectedScale = DetectMusicalScale(allEvents);
-        foreach (var ev in allEvents)
-        {
-            ev.RootPitch = detectedScale.SnapMidiPitch(ev.RootPitch);
-            ev.TopPitch = detectedScale.SnapMidiPitch(ev.TopPitch);
-        }
-
         double songDuration = effectiveCutoffSec;
 
         var (lowPitch, highPitch) = ComputeRobustPitchRange(allEvents, 45, 72);
@@ -163,14 +155,6 @@ public static class MidiToGh3ChartMapper
                 DurationTicks = e.DurationTicks
             }).ToList();
         }
-        else
-        {
-            foreach (var bev in bassEvents)
-            {
-                bev.RootPitch = detectedScale.SnapMidiPitch(bev.RootPitch);
-                bev.TopPitch = detectedScale.SnapMidiPitch(bev.TopPitch);
-            }
-        }
 
         var sb = new StringBuilder();
         sb.AppendLine("[Song]");
@@ -200,7 +184,7 @@ public static class MidiToGh3ChartMapper
         foreach (var anchor in tempoAnchors)
         {
             if (anchor.Tick == lastEmittedTick) continue;
-            if (anchor.Tick == 0 || Math.Abs(anchor.Bpm - lastEmittedBpm) >= 0.35)
+            if (anchor.Tick == 0 || Math.Abs(anchor.Bpm - lastEmittedBpm) >= 0.0005)
             {
                 int bpmMicro = (int)Math.Round(anchor.Bpm * 1000.0);
                 sb.AppendLine($"  {anchor.Tick} = B {bpmMicro}");
@@ -217,7 +201,7 @@ public static class MidiToGh3ChartMapper
         // Build all 4 Lead Guitar difficulties (with Riff Memory, Hand-Box Ergonomics, Forced HOPOs/Strums, Energy Chords)
         WriteDifficultyTrack(sb, "ExpertSingle", allEvents, lowPitch, highPitch, measureEnergies,
             soloStartTick, soloEndTick, safeBpm,
-            maxFrets: 5, minSpacingSec: 0.098 * feelScale,
+            maxFrets: 5, minSpacingSec: 0.078 * feelScale,
             allowChords: true, allowThreeNoteChords: true, allowSustains: true, allowForcedMarkers: true,
             ampFloor: 0.14f, isBassTrack: false, statsOut: statsOut, maxCutoffTick: maxCutoffTick);
 
@@ -296,65 +280,33 @@ public static class MidiToGh3ChartMapper
             return anchors;
         }
 
-        double firstBeat = beats[0];
-        double secPerBeat = 60.0 / baseBpm;
-
-        // Align downbeat cleanly: pick lead-in beat count (1..4 beats) so firstBeat lands on an exact beat grid line
-        if (useStudioConstant)
+        // Each interval must end on its observed beat. Smoothing BPM independently
+        // of the anchor time makes the exported chart drift away from the recording.
+        double first = beats[0];
+        if (!double.IsFinite(first) || first < 0) return [new TempoAnchor(0, 0, baseBpm)];
+        int tick = 0;
+        double time = 0;
+        if (first >= 0.25)
         {
-            if (firstBeat > 0.06 && firstBeat < secPerBeat * 4.5)
+            int count = Math.Max(1, (int)Math.Round(first * baseBpm / 60));
+            anchors.Add(new TempoAnchor(0, 0, 60 * count / first));
+            tick = count * Resolution;
+            time = first;
+        }
+        if (!useStudioConstant)
+        {
+            for (int i = 4; i < beats.Count; i += 4)
             {
-                int leadBeats = Math.Clamp((int)Math.Round(firstBeat / secPerBeat), 1, 4);
-                double leadBpm = Math.Clamp((leadBeats * 60.0) / firstBeat, 45.0, 260.0);
-                anchors.Add(new TempoAnchor(0, 0.0, leadBpm));
-                anchors.Add(new TempoAnchor(leadBeats * Resolution, firstBeat, baseBpm));
+                double dt = beats[i] - time;
+                if (!double.IsFinite(dt) || dt <= 0) break;
+                double bpm = 240 / dt;
+                if (bpm < baseBpm * 0.7 || bpm > baseBpm * 1.4) break;
+                anchors.Add(new TempoAnchor(tick, time, bpm));
+                tick += 4 * Resolution;
+                time = beats[i];
             }
-            else
-            {
-                anchors.Add(new TempoAnchor(0, 0.0, baseBpm));
-            }
-            return anchors;
         }
-
-        // Smooth Live Variable Tempo Map (median-filtered 4-bar windows to eliminate jitter)
-        double initialBpm = baseBpm;
-        int startTick = 0;
-        double startTime = 0.0;
-        if (firstBeat > 0.12 && firstBeat < 2.8)
-        {
-            int leadBeats = Math.Clamp((int)Math.Round(firstBeat / secPerBeat), 1, 4);
-            initialBpm = Math.Clamp((leadBeats * 60.0) / firstBeat, baseBpm * 0.70, baseBpm * 1.35);
-            startTick = leadBeats * Resolution;
-            startTime = firstBeat;
-        }
-        anchors.Add(new TempoAnchor(0, 0.0, initialBpm));
-
-        int stepBeats = 4;
-        var rawMeasures = new List<(int Tick, double Time, double Bpm)>();
-        int curTick = startTick;
-        double curTime = startTime;
-
-        for (int i = 0; i + stepBeats < beats.Count; i += stepBeats)
-        {
-            double dt = beats[i + stepBeats] - beats[i];
-            if (dt <= 0.25) continue;
-            double mBpm = Math.Clamp((stepBeats * 60.0) / dt, baseBpm * 0.80, baseBpm * 1.24);
-            rawMeasures.Add((curTick, curTime, mBpm));
-            curTick += stepBeats * Resolution;
-            curTime += dt;
-        }
-
-        // 3-measure rolling median smoothing so genuine tempo drifts track smoothly without jitter
-        for (int i = 0; i < rawMeasures.Count; i++)
-        {
-            var window = new List<double> { rawMeasures[i].Bpm };
-            if (i > 0) window.Add(rawMeasures[i - 1].Bpm);
-            if (i + 1 < rawMeasures.Count) window.Add(rawMeasures[i + 1].Bpm);
-            window.Sort();
-            double smoothed = window[window.Count / 2];
-            anchors.Add(new TempoAnchor(rawMeasures[i].Tick, rawMeasures[i].Time, smoothed));
-        }
-
+        anchors.Add(new TempoAnchor(tick, time, baseBpm));
         return anchors;
     }
 
@@ -401,14 +353,14 @@ public static class MidiToGh3ChartMapper
         if (rawNotes == null || rawNotes.Count == 0) return events;
 
         var filtered = rawNotes
-            .Where(n => n.StartSec >= 0.20 && n.EndSec > n.StartSec + 0.03 && n.MidiPitch >= 28 && n.MidiPitch <= 96)
+            .Where(n => n.StartSec >= 0 && n.EndSec > n.StartSec + 0.03 && n.MidiPitch >= 28 && n.MidiPitch <= 96)
             .OrderBy(n => n.StartSec)
             .ThenByDescending(n => n.Amplitude)
             .ToList();
 
         if (filtered.Count == 0) return events;
 
-        const double chordWindowSec = 0.044;
+        const double chordWindowSec = 0.032;
         var groupedRaw = new List<(double StartSec, double EndSec, int RootPitch, int TopPitch, int NoteCount, float PeakAmp, int RawTick, int RawEndTick)>();
 
         int i = 0;
@@ -423,7 +375,9 @@ public static class MidiToGh3ChartMapper
                 j++;
             }
 
+            float strongest = group.Max(n => n.Amplitude);
             var distinctPitches = group
+                .Where(n => n.Amplitude >= strongest * 0.35f)
                 .GroupBy(n => n.MidiPitch)
                 .Select(g => g.OrderByDescending(x => x.Amplitude).First())
                 .OrderByDescending(n => n.Amplitude)
@@ -432,7 +386,7 @@ public static class MidiToGh3ChartMapper
                 .ToList();
 
             double startSec = distinctPitches.Min(n => n.StartSec);
-            double endSec = distinctPitches.Max(n => n.EndSec);
+            double endSec = distinctPitches.OrderByDescending(n => n.Amplitude).First().EndSec;
             float peakAmp = distinctPitches.Max(n => n.Amplitude);
 
             groupedRaw.Add((startSec, endSec, distinctPitches[0].MidiPitch, distinctPitches[^1].MidiPitch,
@@ -484,7 +438,7 @@ public static class MidiToGh3ChartMapper
                 finalTick = err64 <= maxSnapMs ? snap64 : g.RawTick;
             }
 
-            if (finalTick < Resolution) finalTick = Resolution;
+            finalTick = Math.Max(0, finalTick);
 
             // Prevent overlapping ticks (merge stronger chord if two events quantized onto the exact same slot)
             if (events.Count > 0 && finalTick <= events[^1].Tick)
@@ -499,9 +453,9 @@ public static class MidiToGh3ChartMapper
                 continue;
             }
 
-            // Quantize duration cleanly to 16th-note increments
+            // Keep the actual release before rounding the displayed sustain.
             int rawDur = Math.Max(0, g.RawEndTick - finalTick);
-            int quantDur = ((rawDur + 24) / 48) * 48;
+            int quantDur = rawDur;
 
             events.Add(new NoteEvent
             {
@@ -734,19 +688,11 @@ public static class MidiToGh3ChartMapper
                 }
             }
 
-            // Vanilla GH3 Strict Register Boundaries:
-            // Low notes NEVER climb past Red (1), high screams NEVER drop to Green (0)
-            if (maxFrets == 5)
+            // Preserve chromatic runs and bends, even near the limits of the hand position.
+            if (prevPitch >= 0 && ev.RootPitch != prevPitch)
             {
-                if (normPitch <= 0.20) fret = 0;                          // Strict Green anchor
-                else if (normPitch <= 0.38) fret = Math.Min(fret, 1);     // Max Red for low-register riffs
-                else if (normPitch >= 0.86) fret = 4;                     // Strict Orange for screaming bends/solos
-                else if (normPitch >= 0.70) fret = Math.Max(fret, 2);     // Min Yellow for high register
-            }
-            else if (maxFrets >= 4)
-            {
-                if (normPitch <= 0.22) fret = 0;
-                else if (normPitch >= 0.82) fret = maxFrets - 1;
+                if (ev.RootPitch > prevPitch && prevFret < maxFrets - 1) fret = Math.Max(fret, prevFret + 1);
+                if (ev.RootPitch < prevPitch && prevFret > 0) fret = Math.Min(fret, prevFret - 1);
             }
 
             fret = Math.Clamp(fret, 0, maxFrets - 1);
@@ -792,35 +738,11 @@ public static class MidiToGh3ChartMapper
             int sustain = 0;
             if (allowSustains && maxSustainHeadroom >= 48)
             {
-                // Measure the note's acoustic duration in ticks
-                double acousticDurationSec = Math.Max(0.0, ev.EndSec - ev.StartSec);
-                int acousticTicks = (int)Math.Round(acousticDurationSec * (Resolution * (safeBpm / 60.0)));
-                int rawSustainTicks = Math.Max(ev.DurationTicks, acousticTicks);
-
-                // In vanilla GH3, whenever a note has musical space before the next strike (gap >= 8th note / 96 ticks):
-                // 1) Ringing chords & downbeats sustain across 80%-85% of the space
-                // 2) Singing solo notes, melody vibratos, and phrase ends hold long whammyable sustains
-                // 3) Any note with a gap >= quarter note (192 ticks) naturally rings out unless rapid strumming
-                bool hasMusicalGap = availableGapTicks >= 72; // >= 8th note / dotted 16th gap
-                bool isSustainedNote = availableGapTicks >= 96 || rawSustainTicks >= 40 || acousticDurationSec >= 0.10 || onBarDownbeat || inSolo || (ev.NoteCount >= 2);
-
-                if (hasMusicalGap && isSustainedNote)
-                {
-                    // Fill 80%-85% of the musical gap, leaving a crisp visual release gap before next note
-                    double fillRatio = availableGapTicks >= 384 ? 0.88 : (availableGapTicks >= 192 ? 0.84 : 0.78);
-                    int targetSustain = Math.Max(rawSustainTicks, (int)(availableGapTicks * fillRatio));
-                    int boundedSustain = Math.Min(targetSustain, maxSustainHeadroom);
-
-                    if (boundedSustain >= 36)
-                    {
-                        sustain = (boundedSustain / 12) * 12; // Snap cleanly to musical grid
-                    }
-                }
-                else if (rawSustainTicks >= 36 && maxSustainHeadroom >= 36)
-                {
-                    int boundedSustain = Math.Min(rawSustainTicks, maxSustainHeadroom);
-                    if (boundedSustain >= 36) sustain = (boundedSustain / 12) * 12;
-                }
+                // A rest after a picked note is not a sustain. Use the mapped end tick,
+                // which already accounts for local tempo changes.
+                int bounded = Math.Min(ev.DurationTicks, maxSustainHeadroom);
+                if (bounded >= 72 && ev.EndSec - ev.StartSec >= 0.18)
+                    sustain = bounded / 12 * 12;
             }
 
             int intervalSemitones = ev.TopPitch - ev.RootPitch;
@@ -828,10 +750,10 @@ public static class MidiToGh3ChartMapper
 
             // Keep solos & basslines crisp single notes; unleash chords on driving riffs & high-energy choruses!
             bool isChord = allowChords && !isBassTrack && !inSolo && maxFrets >= 3 &&
-                (isPolyphonic || (onBarDownbeat && energy >= 0.75 && ev.PeakAmplitude >= 0.50f));
+                isPolyphonic;
 
             bool isThreeNote = allowThreeNoteChords && isChord && maxFrets >= 5 && energy >= 0.76 &&
-                ((ev.NoteCount >= 3 && intervalSemitones >= 5) || (onBarDownbeat && energy >= 0.85 && ev.PeakAmplitude >= 0.60f));
+                ev.NoteCount >= 3 && intervalSemitones >= 5;
 
             if (isThreeNote)
             {

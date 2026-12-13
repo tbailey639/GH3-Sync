@@ -6,6 +6,21 @@ namespace GH3_Sync.Views;
 
 public partial class MainWindow
 {
+    private void CloseNotices(object sender, RoutedEventArgs e)
+    {
+        HomeBell.IsChecked = false;
+        HomeBell.Focus();
+    }
+
+    private void HomeBell_Click(object sender, RoutedEventArgs e)
+    {
+        if (HomeBell.IsChecked != true) return;
+        RefreshNotifications();
+        NoticeDrawer.UpdateLayout();
+        if (NoticeSearch.IsVisible) NoticeSearch.Focus();
+        else NoticeDrawer.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First));
+    }
+
     private void NoticeFilter_Changed(object sender, RoutedEventArgs e) => RefreshNotifications();
 
     private void NoticeRead_Click(object sender, RoutedEventArgs e)
@@ -27,7 +42,8 @@ public partial class MainWindow
         if (NoticeRows == null || NavHome == null) return;
         bool hidden = AppConfig.Current.StreamerPrivacyMode;
         int unread = _notifications.Unread;
-        NavHome.Content = hidden || unread == 0 ? "★  Home" : $"★  Home  ({unread})";
+        HomeBell.Content = hidden || unread == 0 ? "🔔" : $"🔔  {unread}";
+        NavHome.Content = "★  " + Caption("Home") + (hidden || unread == 0 ? "" : $"  ({unread})");
         NoticeTools.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
         NoticeRows.Children.Clear();
         if (hidden) { HomeNotifications.Text = "Notifications hidden"; return; }

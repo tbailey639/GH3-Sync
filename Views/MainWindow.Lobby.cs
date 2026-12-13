@@ -4,6 +4,101 @@ namespace GH3_Sync.Views;
 
 public partial class MainWindow
 {
+    private void SetlistDraftBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var connected = CanChat;
+        var peer = connected ? _conversation : "";
+        var mine = connected ? _myVote : null;
+        var theirs = connected ? _theirVote : null;
+        var local = _allSongs.ToArray();
+        var remote = connected ? _lastPeerManifest!.Songs.ToArray() : null;
+        var panel = new System.Windows.Controls.StackPanel { Margin = new Thickness(22) };
+        var dialog = new Window
+        {
+            Owner = this, Title = "Best of three", Width = 590, SizeToContent = SizeToContent.Height,
+            Background = (System.Windows.Media.Brush)FindResource("BgCard"),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, MaxHeight = SystemParameters.WorkArea.Height,
+            Content = new System.Windows.Controls.ScrollViewer { Content = panel, VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto }
+        };
+        var title = LabelText("");
+        title.FontSize = 22;
+        title.FontWeight = FontWeights.Bold;
+        panel.Children.Add(title);
+        panel.Children.Add(LabelText(connected
+            ? "Use the same series number on both PCs. First pick alternates each series. Compare tracks before playing. Reopen to load new votes."
+            : "Local draft using installed songs. Connect to a trusted friend to draft from shared tracks and votes."));
+        var picks = LabelText("");
+        picks.Margin = new Thickness(0, 14, 0, 14);
+        picks.FontSize = 16;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(picks, System.Windows.Automation.AutomationLiveSetting.Polite);
+        panel.Children.Add(picks);
+        var controls = new System.Windows.Controls.WrapPanel();
+        panel.Children.Add(controls);
+        var status = LabelText("");
+        panel.Children.Add(status);
+        int series = 1;
+        SetlistDraft? draft = null;
+        var previous = new System.Windows.Controls.Button { Content = "Previous", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(4) };
+        previous.Click += (_, _) => { if (series > 1) { series--; Draw(); } };
+        controls.Children.Add(previous);
+        controls.Children.Add(ActionButton("Next series", () => { series++; Draw(); }));
+        controls.Children.Add(ActionButton("Copy invite", () =>
+        {
+            if (draft == null) return;
+            var songs = draft.Tracks.Select((song, i) => $"{i + 1}. {song.Title} — {song.Artist}");
+            var text = $"🎸 Join me in GH3-Sync for a best of three • Series {series}\n" + string.Join("\n", songs);
+            try
+            {
+                System.Windows.Clipboard.SetText(text.Replace("@", "＠"));
+                status.Text = "Copied for Discord. Paste it yourself to invite a friend.";
+            }
+            catch (System.Runtime.InteropServices.ExternalException) { status.Text = "Clipboard busy. Try again."; }
+        }));
+        var apply = ActionButton("Replace setlist", () =>
+        {
+            if (draft == null) return;
+            var ids = draft.Tracks.Select(s => s.SongId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (ids.Count > AppConfig.Current.MaxLobbyAutoSyncSongs)
+            {
+                status.Text = $"Raise the lobby cap to at least {ids.Count} first.";
+                return;
+            }
+            if (connected && (!CanChat || _conversation != peer || mine != _myVote || theirs != _theirVote ||
+                !ids.All(id => _lastPeerManifest!.Songs.Any(s => s.InstalledInGame != false && string.Equals(s.SongId, id, StringComparison.OrdinalIgnoreCase)))) ||
+                !ids.All(id => _allSongs.Any(s => s.InstalledInGame != false && s.SongId == id)))
+            {
+                status.Text = "The lobby or library changed. Reopen the draft.";
+                return;
+            }
+            AppConfig.Current.LobbySetlistIds = ids;
+            AppConfig.Save();
+            foreach (var song in _allSongs) song.IsInLobbySetlist = ids.Contains(song.SongId, StringComparer.OrdinalIgnoreCase);
+            UpdateLobbyCounters();
+            RenderSongs(false);
+            dialog.Close();
+            ShowStageToast("Setlist saved", $"{ids.Count} distinct songs for three rounds.");
+        });
+        controls.Children.Add(apply);
+        controls.Children.Add(ActionButton("Close", dialog.Close));
+        void Draw()
+        {
+            previous.IsEnabled = series > 1;
+            title.Text = $"Best of three  •  Series {series}";
+            draft = SetlistDraft.Create(local, remote, SignalingRelayService.NormalizeCode(AppConfig.Current.FriendCode),
+                peer, mine, theirs, series);
+            var labels = connected ? (draft.LocalFirst ? new[] { "You", "Friend" } : new[] { "Friend", "You" })
+                : (draft.LocalFirst ? new[] { "Player 1", "Player 2" } : new[] { "Player 2", "Player 1" });
+            picks.Text = string.Join("\n", draft.Tracks.Select((s, i) =>
+                $"{i + 1}  •  {(i == 2 ? "Decider" : labels[i])}  •  {s.Title} — {s.Artist}"));
+            status.Text = draft.Tracks[0] == draft.Tracks[2] ? "Two tracks available. The decider repeats the opening track." :
+                "Replace setlist updates your local lobby selection. Ready Up stays separate.";
+        }
+        try { Draw(); }
+        catch (InvalidOperationException ex) { ShowStageToast("Draft unavailable", ex.Message); return; }
+        EnableDialogPad(dialog);
+        dialog.ShowDialog();
+    }
+
     private bool _stopAfterSong;
     private void PauseBatch_Click(object sender, RoutedEventArgs e)
     {

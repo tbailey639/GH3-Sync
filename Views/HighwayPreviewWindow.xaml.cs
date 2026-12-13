@@ -61,6 +61,7 @@ public partial class HighwayPreviewWindow : Window
     private int _notesHit;
     private int _notesMissed;
     private double _rockMeterVal = 75.0; // 0..100
+    private readonly PracticePower _powerClock = new();
     private double _starPowerCharge = 0.0; // 0..100
     private bool _starPowerActive;
     public event Action? PreviewRunRecorded;
@@ -95,6 +96,7 @@ public partial class HighwayPreviewWindow : Window
         ChartStudioToolsService? studioTools = null)
     {
         InitializeComponent();
+        WindowFit.Attach(this);
 
         _songTitle = title;
         _songArtist = artist;
@@ -218,6 +220,7 @@ public partial class HighwayPreviewWindow : Window
         EditorActionPanel.Visibility = m == "edit" ? Visibility.Visible : Visibility.Collapsed;
 
         if (m == "play") ResetPlayStats();
+        else { _powerClock.Pause(); _starPowerActive = false; _starPowerCharge = 0; }
         RenderHighwayFrame();
     }
 
@@ -345,6 +348,7 @@ public partial class HighwayPreviewWindow : Window
         _notesHit = 0;
         _notesMissed = 0;
         _rockMeterVal = 75.0;
+        _powerClock.Pause();
         _starPowerCharge = 0.0;
         _starPowerActive = false;
         _hasRecordedScoreThisRun = false;
@@ -376,6 +380,7 @@ public partial class HighwayPreviewWindow : Window
     {
         if (_starPowerActive || _starPowerCharge < 50.0) return;
         _starPowerActive = true;
+        if (_isPlaying) _powerClock.Resume(Environment.TickCount64);
         AudioWaveformAndSfxService.PlayStarPowerChime();
         UpdatePlayHud();
     }
@@ -477,7 +482,7 @@ public partial class HighwayPreviewWindow : Window
         bool isFc = _notesMissed == 0 && _notesHit >= Math.Max(15, _activeNotes.Count - 2);
         var diff = DifficultyCombo.SelectedItem?.ToString() ?? "Expert";
         if (!AppConfig.Current.PreviewHistory.RecordOnce(ref _hasRecordedScoreThisRun, DateTime.Now,
-            _notesHit, _notesMissed, _maxStreak, _score, isFc)) return;
+            _notesHit, _notesMissed, _maxStreak, _score, isFc, _songId, diff, _practiceSpeedRatio)) return;
         AppConfig.Current.LifetimeStats.TotalNotesHit += _notesHit;
         if (AppConfig.RecordHighScore(_songId, _score, pct, _maxStreak, isFc, diff))
         {
@@ -574,7 +579,7 @@ public partial class HighwayPreviewWindow : Window
         // Drain active Star Power smoothly (~12 seconds per full bar)
         if (_starPowerActive && _isPlaying)
         {
-            _starPowerCharge -= 0.14;
+            _starPowerCharge = _powerClock.Advance(_starPowerCharge, Environment.TickCount64);
             if (_starPowerCharge <= 0)
             {
                 _starPowerCharge = 0;
@@ -905,6 +910,7 @@ public partial class HighwayPreviewWindow : Window
         if (_isPlaying)
         {
             _isPlaying = false;
+            _powerClock.Pause();
             if (_hasAudio) _player.Pause();
             _fallbackClock.Stop();
             PlayPauseBtn.Content = "▶ Play";
@@ -912,6 +918,7 @@ public partial class HighwayPreviewWindow : Window
         else
         {
             _isPlaying = true;
+            if (_starPowerActive) _powerClock.Resume(Environment.TickCount64);
             if (_hasAudio)
             {
                 _player.Position = TimeSpan.FromSeconds(_currentTimeSec);
@@ -932,6 +939,7 @@ public partial class HighwayPreviewWindow : Window
     private void StopPlayback(bool keepResultsVisible = false)
     {
         _isPlaying = false;
+        _powerClock.Pause();
         _currentTimeSec = _loopASec ?? 0;
         if (_hasAudio) { _player.Stop(); _player.Position = TimeSpan.FromSeconds(_currentTimeSec); }
         _fallbackClock.Reset();
@@ -1052,7 +1060,9 @@ public partial class HighwayPreviewWindow : Window
 
         double offsetSec = (_offsetShiftMs + AppConfig.Current.CalibrationOffsetMs) / 1000.0;
         bool inSpNow = _starPowerActive || _chart.StarPower.Any(sp => (_currentTimeSec - offsetSec) >= sp.StartSec && (_currentTimeSec - offsetSec) <= sp.EndSec);
-        StarPowerBadge.Visibility = inSpNow ? Visibility.Visible : Visibility.Collapsed;
+        StarPowerBadge.Visibility = inSpNow || _starPowerCharge >= 50 ? Visibility.Visible : Visibility.Collapsed;
+        PowerState.Text = _starPowerActive ? "⚡ STAR POWER ACTIVE" : _starPowerCharge >= 50
+            ? "⚡ READY   •   RIGHT SHIFT" : "★ STAR POWER PHRASE";
 
         int npsTotal;
         if (_trackMode == "split")
@@ -1260,7 +1270,7 @@ public partial class HighwayPreviewWindow : Window
                 X1 = LaneX(i, 0.0) + 1.0, Y1 = topY,
                 X2 = LaneX(i, 1.12) + 1.0, Y2 = h,
                 Stroke = new SolidColorBrush(WpfColor.FromArgb(120, 10, 15, 24)),
-                StrokeThickness = 2.4
+                StrokeThickness = 3.4 - i * .32
             });
             // Metallic nickel string body
             HighwayCanvas.Children.Add(new Line
@@ -1268,7 +1278,7 @@ public partial class HighwayPreviewWindow : Window
                 X1 = LaneX(i, 0.0), Y1 = topY,
                 X2 = LaneX(i, 1.12), Y2 = h,
                 Stroke = new SolidColorBrush(WpfColor.FromArgb(180, 203, 213, 225)),
-                StrokeThickness = 2.0
+                StrokeThickness = 2.8 - i * .32
             });
             // Specular center light streak
             HighwayCanvas.Children.Add(new Line
@@ -1496,7 +1506,7 @@ public partial class HighwayPreviewWindow : Window
             }
 
             int fret = Math.Clamp(n.Fret, 0, 4);
-            var gemColor = n.InStarPower ? WpfColor.FromRgb(56, 189, 248) : FretColors[fret];
+            var gemColor = _starPowerActive ? WpfColor.FromRgb(56, 189, 248) : FretColors[fret];
 
             // Authentic GH3 3D Sustain Neon Beams (Thick luminous neon cylinder with brilliant white spine)
             if (tEnd > tStart + 0.05)
@@ -1542,6 +1552,19 @@ public partial class HighwayPreviewWindow : Window
             double nx = LaneX(fret, normStart);
             double gemW = 46.0 * scale;
             double gemH = 24.0 * scale;
+
+            if (n.InStarPower)
+            {
+                var star = new Polygon { Fill = new SolidColorBrush(WpfColor.FromArgb(205, 18, 177, 238)),
+                    Stroke = System.Windows.Media.Brushes.LightCyan, StrokeThickness = Math.Max(1, scale) };
+                for (int point = 0; point < 10; point++)
+                {
+                    double angle = point * Math.PI / 5 - Math.PI / 2;
+                    double radius = point % 2 == 0 ? .78 : .45;
+                    star.Points.Add(new WpfPoint(nx + Math.Cos(angle) * gemW * radius, yStart + Math.Sin(angle) * gemH * radius * 1.32));
+                }
+                HighwayCanvas.Children.Add(star);
+            }
 
             // 1. Drop shadow beneath note
             var noteShadow = new Ellipse

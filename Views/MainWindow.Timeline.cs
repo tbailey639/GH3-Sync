@@ -78,12 +78,37 @@ public partial class MainWindow
                 box.ToolTip = tempo ? "No supported SyncTrack block." : "No supported Events block.";
             }
         }
+        var anchorTools = new WrapPanel();
+        panel.Children.Add(anchorTools);
+        anchorTools.Children.Add(LabelText("Anchor (seconds before chart offset)"));
+        var anchor = new System.Windows.Controls.TextBox { Width = 110, Margin = new Thickness(6) };
+        System.Windows.Automation.AutomationProperties.SetName(anchor, "First visible beat anchor in seconds");
+        anchorTools.Children.Add(anchor);
+        void ApplyAnchor(string value)
+        {
+            try
+            {
+                chart.SetAnchor(beat * chart.Resolution, value);
+                anchor.Text = chart.ReadAnchor(beat * chart.Resolution);
+                refreshAudio(beat);
+                hint.Text = anchor.Text.Length == 0 ? $"No anchor at beat {beat + 1}." : $"Beat {beat + 1} locked at {anchor.Text} s before offset.";
+            }
+            catch (Exception ex) { hint.Text = ex.Message; }
+        }
+        anchorTools.Children.Add(ActionButton("Set anchor", () =>
+        {
+            if (string.IsNullOrWhiteSpace(anchor.Text)) hint.Text = "Enter a time in seconds or choose Remove anchor.";
+            else ApplyAnchor(anchor.Text);
+        }));
+        anchorTools.Children.Add(ActionButton("Remove anchor", () => ApplyAnchor("")));
+        anchorTools.IsEnabled = inputs[true].IsEnabled;
         var colors = new[] { "#22C55E", "#F87171", "#FACC15", "#60A5FA", "#FB923C" };
         var names = new[] { "G", "R", "Y", "B", "O" };
         void Draw()
         {
             refreshAudio(beat);
             grid.Children.Clear();
+            if (anchorTools.IsEnabled) anchor.Text = chart.ReadAnchor(beat * chart.Resolution);
             foreach (var (tempo, box) in inputs)
                 if (box.IsEnabled) box.Text = chart.ReadMarker(beat * chart.Resolution, tempo);
             var section = (string)track.SelectedItem;
@@ -118,8 +143,15 @@ public partial class MainWindow
                         try
                         {
                             long sustain = (long)new[] { 0, 1, 2, 4, 8, 16 }[length.SelectedIndex] * chart.Resolution / 4;
+                            bool restoreFocus = cell.IsKeyboardFocused;
+                            int position = grid.Children.IndexOf(cell);
                             chart.Toggle(section, tick, fret, sustain);
                             Draw();
+                            if (restoreFocus && grid.Children[position] is Button updated)
+                            {
+                                updated.Focus();
+                                if (AppConfig.Current.ControllerMenus) Outline(updated);
+                            }
                         }
                         catch (Exception ex) { hint.Text = ex.Message; }
                     };
@@ -192,6 +224,7 @@ public partial class MainWindow
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes;
         };
         Draw();
+        EnableDialogPad(editor);
         editor.ShowDialog();
     }
 }

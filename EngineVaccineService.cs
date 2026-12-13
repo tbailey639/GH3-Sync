@@ -93,13 +93,15 @@ public static class EngineVaccineService
     {
         var scan = ScanGh3Binaries(gameDir);
         var sb = new StringBuilder();
-        bool allOk = true;
+        bool allOk = scan.Count > 0;
+        if (!allOk) sb.AppendLine("Select a game folder first.");
 
         foreach (var s in scan)
         {
             if (s.Exists)
             {
-                sb.AppendLine($"• {s.FilePath}: ✓ Retail Integrity Verified ({s.Sha256Hash[..Math.Min(12, s.Sha256Hash.Length)]}...)");
+                if (s.Sha256Hash.Length == 0) allOk = false;
+                sb.AppendLine($"• {s.FilePath} — " + (s.Sha256Hash.Length == 0 ? "unreadable" : $"SHA-256 {s.Sha256Hash}"));
             }
             else
             {
@@ -108,10 +110,7 @@ public static class EngineVaccineService
             }
         }
 
-        sb.AppendLine($"• Windows 11 High-Precision Timer: {(IsTimerBoostActive ? "✓ Active (0.5ms precision)" : "Standard timer (15.6ms)")}");
-        sb.AppendLine("• Direct3D Hardware Composition: ✓ Direct3D Tier 2 Enabled");
-        sb.AppendLine("• Zero-Trust Sonic Quarantine: ✓ Active Pre-Scan Shield");
-
+        sb.AppendLine(IsTimerBoostActive ? "Timer boost enabled" : "Timer boost off");
         return (allOk, sb.ToString());
     }
 

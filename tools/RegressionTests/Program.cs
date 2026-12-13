@@ -6,6 +6,129 @@ static void Check(bool ok, string label)
     Console.WriteLine("PASS " + label);
 }
 
+static async Task VerifyLibraryRefresh()
+{
+    var scans = new LibraryRefresh<int>();
+    var values = new List<int>();
+    var gate = new TaskCompletionSource<int>();
+    int reads = 0;
+    Task<int> Scan() => ++reads == 1 ? gate.Task : Task.FromResult(reads);
+    var initial = scans.Request(false, Scan, values.Add);
+    var waiting = scans.Request(true, Scan, values.Add);
+    Check(scans.Busy && waiting == scans.Request(true, Scan, values.Add) && reads == 1, "overlapping refresh requests share one pending task");
+    gate.SetResult(1);
+    await Task.WhenAll(initial, waiting);
+    Check(!scans.Busy && reads == 2 && values.SequenceEqual(new[] { 2 }), "one follow-up scan replaces outdated data");
+    var stale = new TaskCompletionSource<int>();
+    var background = scans.Request(false, () => stale.Task, values.Add);
+    scans.Supersede();
+    stale.SetResult(3);
+    await background;
+    Check(values.Count == 1 && !scans.Busy, "foreground refresh supersedes delayed result");
+    try { await scans.Request(true, () => Task.FromException<int>(new IOException()), values.Add); }
+    catch (IOException) { }
+    await scans.Request(true, () => Task.FromResult(4), values.Add);
+    Check(values.Last() == 4 && !scans.Busy, "scan retries after folder read failure");
+}
+await VerifyLibraryRefresh();
+
+static void VerifyLibraryQuery()
+{
+    CustomSongInfo[] songs = [
+        new("song_a") { Title = "Zulu", Artist = "Artist", IsFavorite = true, CreatedWithOnogamiCreator = true, TotalSizeBytes = 40 },
+        new("song_b") { Title = "Beta", Artist = "Example", IsInLobbySetlist = true, LastModified = DateTime.Today },
+        new("song_c") { Title = "Alpha", IsCreatedLocally = true }
+    ];
+    var query = new LibraryQuery("created", "", 0, null);
+    Check(query.Apply(songs).SequenceEqual(new[] { songs[2], songs[0] }), "creator filter and title order");
+    Check((query with { Category = "synced", Search = " EXAM " }).Apply(songs).Single() == songs[1], "imported artist search");
+    Check((query with { Category = "favorites", Search = "SONG_", Tagged = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "SONG_A" } }).Apply(songs).Single() == songs[0],
+        "favorites intersect case-insensitive tag and ID");
+    Check((query with { Category = "all", Sort = 2 }).Apply(songs).First() == songs[1] &&
+        (query with { Category = "all", Sort = 3 }).Apply(songs).First() == songs[0], "recent and largest-first ordering");
+}
+VerifyLibraryQuery();
+
+var chartKey = new string('a', 32);
+var mineVotes = new ChartRatings { Mine = 3 };
+var peerVotes = new ChartRatings { Mine = 5 };
+mineVotes.Import(chartKey, peerVotes.Export(chartKey));
+Check(mineVotes.Average == 4 && mineVotes.Count == 2, "average shared chart votes");
+peerVotes.Mine = 1;
+mineVotes.Import(chartKey, peerVotes.Export(chartKey));
+Check(mineVotes.Count == 2 && mineVotes.Average == 2, "shared ballot updates instead of double counting");
+mineVotes.Import(chartKey, mineVotes.Export(chartKey));
+mineVotes.Import(chartKey, new ChartRatings { Mine = 5 }.Export(new string('b', 32)));
+mineVotes.Import(chartKey, peerVotes.Export(chartKey)[..^1] + "9");
+Check(mineVotes.Count == 2 && mineVotes.Average == 2, "reject own, mismatched and invalid votes");
+
+var testPicks = new List<TranscribedNote>();
+void Pick(double start, double duration, int pitch, float amp = 0.8f) =>
+    testPicks.Add(new TranscribedNote { StartSec = start, EndSec = start + duration, MidiPitch = pitch, Amplitude = amp });
+Pick(0.125, .08, 47);
+Pick(0.25, .08, 48);
+Pick(0.375, .08, 49);
+Pick(2, .06, 53);
+Pick(2.003, .06, 65, .1f);
+Pick(4, .50, 51);
+Pick(4.012, .49, 58);
+Pick(6, .08, 52);
+Pick(6.085, .08, 52);
+var mapped = MidiToGh3ChartMapper.BuildChartFromNotes(new SongCreationRequest(), testPicks, 120, 10,
+    measureEnergies: [1,1,1,1,1]);
+var picked = System.Text.RegularExpressions.Regex.Matches(mapped.Split("[ExpertSingle]")[1].Split('}')[0],
+    @"(\d+) = N ([0-4]) (\d+)").Select(m => (tick:int.Parse(m.Groups[1].Value), lane:int.Parse(m.Groups[2].Value), hold:int.Parse(m.Groups[3].Value))).ToList();
+Check(picked.Take(3).Select(n => n.tick).SequenceEqual(new[]{48,96,144}), "preserve pickup attacks before the first beat");
+Check(picked[0].lane < picked[1].lane && picked[1].lane < picked[2].lane, "chromatic guitar climb preserves direction");
+Check(picked.Count(n => n.tick == 768) == 1 && picked.Single(n => n.tick == 768).hold == 0, "loud single downbeat stays short across a rest");
+Check(picked.Count(n => n.tick == 1536 && n.hold == 192) == 2, "audible double stop rings to its release");
+Check(picked.Count(n => n.tick >= 2304) == 2, "fast repeated strums survive Expert filtering");
+var live = MidiToGh3ChartMapper.BuildChartFromNotes(new SongCreationRequest(), testPicks, 120, 10,
+    beatTimestamps: [0,.5,1,1.5,2,2.6,3.2,3.8,4.4], isStudioConstantTempo:false);
+Check(live.Contains("768 = B 100000") && live.Contains("1536 = B 120000"), "tempo map keeps a real four-beat slowdown");
+
+Check(StemDevicePolicy.NeedsRepair(true, true, CudaIssue.CpuBuild) &&
+    StemDevicePolicy.NeedsRepair(true, true, CudaIssue.MissingPackages), "offer built-in repair for CPU-only or incomplete NVIDIA packages");
+Check(!StemDevicePolicy.NeedsRepair(true, false, CudaIssue.CpuBuild) &&
+    !StemDevicePolicy.NeedsRepair(false, true, CudaIssue.CpuBuild) &&
+    !StemDevicePolicy.NeedsRepair(true, true, CudaIssue.Runtime), "avoid CUDA reinstall for CPU preference, non-NVIDIA or runtime failure");
+Check(StemDevicePolicy.PackageArguments(true, true).EndsWith("/cu128 --force-reinstall") &&
+    StemDevicePolicy.PackageArguments(false, false).EndsWith("/cpu"), "CUDA repair replaces installed CPU wheels and CPU setup stays available");
+Check(StemDevicePolicy.Describe(true, true, CudaIssue.CpuBuild, "CPU").Contains("Fix files") &&
+    !StemDevicePolicy.Describe(true, false, CudaIssue.CpuBuild, "CPU").Contains("Fix files"), "show actionable CUDA advice only on matching hardware");
+
+await QueueChecks.Run(Check);
+
+var localPolicy = new DownloadQueuePolicy(false, true);
+Check(!localPolicy.NotifyPeer && !localPolicy.CanStart(false), "local queue blocks relay notification and automatic downloads");
+Check(localPolicy.Include(true, true, true) && !localPolicy.Include(false, true, false), "manual start only includes selected song");
+var regularPolicy = new DownloadQueuePolicy(false, false);
+Check(regularPolicy.Include(false, false, false) && !regularPolicy.Include(true, false, false), "canceled song stays on hold during automatic sync");
+Check(!new DownloadQueuePolicy(true, false).CanStart(true), "global pause blocks manual download from queue");
+var payload = new byte[131073];
+new Random(7).NextBytes(payload);
+var meter = new TransferMeter();
+var received = await DownloadReader.ReadAsync(new MemoryStream(payload), payload.Length, 0, meter, default);
+Check(received.SequenceEqual(payload) && meter.Last.Bytes == payload.Length && meter.Last.Display().Contains("100%"),
+    "direct download reads multiple chunks and reports final size");
+Check((await DownloadReader.ReadAsync(new MemoryStream(payload), null, 0, meter, default)).SequenceEqual(payload)
+    && meter.Last.Total == null, "unknown length transfer");
+try { await DownloadReader.ReadAsync(new MemoryStream(payload), payload.Length + 1, 0, null, default); throw new Exception("short body accepted"); }
+catch (EndOfStreamException) { Check(true, "truncated transfer rejected"); }
+try { await DownloadReader.ReadAsync(new MemoryStream(payload), payload.Length - 1, 0, null, default); throw new Exception("long body accepted"); }
+catch (InvalidDataException) { Check(true, "oversized transfer rejected"); }
+var clock = System.Diagnostics.Stopwatch.StartNew();
+await DownloadReader.ReadAsync(new MemoryStream(new byte[2048]), 2048, 8, null, default);
+Check(clock.ElapsedMilliseconds >= 220, "local rate limit paces reads");
+using (var stopDownload = new CancellationTokenSource())
+{
+    var localStream = new MemoryStream(payload);
+    var pendingRead = DownloadReader.ReadAsync(localStream, payload.Length, 1, null, stopDownload.Token);
+    stopDownload.Cancel();
+    try { await pendingRead; throw new Exception("canceled body delivered"); }
+    catch (OperationCanceledException) { Check(localStream.Position > 0 && localStream.Position < payload.Length, "cancel mid-stream before returning data"); }
+}
+
 var alerts = new NotificationHistory();
 var time = DateTime.Today;
 alerts.Add("Sync", "Done", time);
@@ -56,6 +179,16 @@ Check(playerA.Resolve(false, "wrong", true, nowUtc) == null &&
     playerB.Resolve(true, invite.Id, true, nowUtc)?.Song == "shared" &&
     playerA.Resolve(false, invite.Id, true, nowUtc)?.Song == "shared" &&
     playerA.MyTurn == false && playerB.MyTurn == true, "rematch replies match the offer and suggest alternate picks");
+Check(!playerB.Receive(Rematch.Encode(invite), nowUtc, _ => true) && playerB.Incoming == null &&
+    !playerA.Receive(Rematch.Encode(invite), nowUtc, _ => true), "accepted rematch never reopens on repeated delivery or echo");
+var receiver = new Rematch();
+var newer = new Rematch().Propose("new", nowUtc.AddSeconds(2));
+var older = new Rematch().Propose("old", nowUtc);
+Check(receiver.Receive(Rematch.Encode(newer), nowUtc.AddSeconds(3), _ => true) &&
+    receiver.Resolve(true, newer.Id, false, nowUtc.AddSeconds(4)) != null &&
+    !receiver.Receive(Rematch.Encode(older), nowUtc.AddSeconds(5), _ => true) &&
+    !receiver.Receive(Rematch.Encode(newer), nowUtc.AddSeconds(5), _ => true),
+    "declined and out-of-order offers cannot replace a newer decision");
 var expired = playerB.Propose("another", nowUtc);
 Check(!playerA.Receive(Rematch.Encode(expired), nowUtc.AddMinutes(3), _ => true)
     && playerB.Resolve(false, expired.Id, true, nowUtc.AddMinutes(3)) == null, "ignore late rematches");
@@ -65,6 +198,81 @@ playerA.Receive(Rematch.Encode(b), nowUtc, _ => true);
 playerB.Receive(Rematch.Encode(a), nowUtc, _ => true);
 Check((playerA.Incoming ?? playerA.Outgoing)?.Id == (playerB.Incoming ?? playerB.Outgoing)?.Id &&
     (playerA.Incoming == null) != (playerB.Incoming == null), "simultaneous rematch requests converge");
+var winner = (playerA.Incoming ?? playerA.Outgoing)!;
+playerA.Resolve(playerA.Incoming != null, winner.Id, true, nowUtc);
+playerB.Resolve(playerB.Incoming != null, winner.Id, true, nowUtc);
+Check(!playerA.Receive(Rematch.Encode(b), nowUtc, _ => true) &&
+      !playerB.Receive(Rematch.Encode(a), nowUtc, _ => true), "simultaneous losing proposal stays dismissed");
+CustomSongInfo[] sideA = [new("b"), new("A"), new("c"), new("local"), new("project") { InstalledInGame = false }];
+CustomSongInfo[] sideB = [new("remote"), new("C"), new("a"), new("B"), new("project")];
+foreach (var (left, right) in new[] { ("B", "C"), ("A", "a"), ("local", "C"), ("", "") })
+{
+    for (int series = 1; series <= 2; series++)
+    {
+        var one = SetlistDraft.Create(sideA, sideB, "001", "002", left, right, series);
+        var two = SetlistDraft.Create(sideB, sideA, "002", "001", right, left, series);
+        var order = one.Tracks.Select(s => s.SongId.ToUpperInvariant()).ToArray();
+        Check(one.LocalFirst == (series == 1) && two.LocalFirst != one.LocalFirst &&
+            order.SequenceEqual(two.Tracks.Select(s => s.SongId.ToUpperInvariant())) &&
+            order.Order().SequenceEqual(new[] { "A", "B", "C" }), $"shared draft series {series} votes {left}/{right}");
+    }
+}
+var shortDraft = SetlistDraft.Create(sideA.Take(2), null, "", "", null, null, 1);
+Check(shortDraft.Tracks[0] == shortDraft.Tracks[2] && shortDraft.Tracks[0] != shortDraft.Tracks[1], "two-song draft rematch");
+var bracketService = new TournamentBracketService();
+foreach (int count in Enumerable.Range(2, 15))
+{
+    var bracket = bracketService.GenerateTournament("Cup", Enumerable.Range(1, count).Select(n => $"Player {n}").ToList(), []);
+    if (bracketService.ScoreNext(bracket, 1, 1, "Tie", []) || bracketService.ScoreNext(bracket, -1, 0, "Bad", []))
+        throw new Exception("Invalid result accepted");
+    for (int i = 1; i < count; i++)
+    {
+        bracket = System.Text.Json.JsonSerializer.Deserialize<TournamentBracketService.Tournament>(System.Text.Json.JsonSerializer.Serialize(bracket))!;
+        if (!bracketService.ScoreNext(bracket, 2, 1, "A|B", [])) throw new Exception("Lost match after reload");
+    }
+    Check(bracket.Matches.Count == count - 1 && bracket.Matches.Last().Winner?.Seed == 1 &&
+        bracket.Matches.Select(m => m.Player2.Seed).Distinct().Count() == count - 1 &&
+        !bracketService.ScoreNext(bracket, 3, 1, "Extra", []) && bracketService.ExportTournamentMarkdown(bracket).Contains("Champion"),
+        $"single elimination with {count} players and restart");
+}
+var correction = bracketService.GenerateTournament("Cup", ["A", "B", "C", "D"], []);
+bracketService.ScoreNext(correction, 2, 1, "Song", []);
+bracketService.ScoreNext(correction, 2, 1, "Song", []);
+Check(correction.Matches.Count == 3 && bracketService.UndoLastResult(correction) &&
+    correction.Matches.Count == 2 && correction.Matches[1].Winner == null &&
+    bracketService.ScoreNext(correction, 1, 2, "Song", []) && correction.Matches.Last().Player2.Name == "C",
+    "correcting a semifinal rebuilds the final with the new winner");
+var songHistory = new TourHistory();
+for (int i = 0; i <= 500; i++)
+{
+    bool saved = false;
+    songHistory.RecordOnce(ref saved, DateTime.Today, 30, 10, 20, i, false, i == 500 ? "TRACK" : "other", "Hard", .75);
+    songHistory.RecordOnce(ref saved, DateTime.Today, 30, 10, 20, i, false, "duplicate");
+}
+Check(songHistory.RecentRuns.Count == 500 && songHistory.RecentRuns.Last().Score == 1 &&
+    !songHistory.RunsFor("duplicate").Any(), "bounded history excludes repeat saves");
+var reloadedHistory = System.Text.Json.JsonSerializer.Deserialize<TourHistory>(System.Text.Json.JsonSerializer.Serialize(songHistory))!;
+Check(reloadedHistory.RunsFor("track").Single() is { Accuracy: 75, Score: 500, Difficulty: "Hard", Speed: .75 },
+    "local song history survives reload with speed and difficulty");
+Check(System.Text.Json.JsonSerializer.Deserialize<TourHistory>("{}")!.RecentRuns.Count == 0, "old history starts without fabricated runs");
+var power = new PracticePower();
+power.Resume(0);
+var half = power.Advance(100, 6000);
+power.Pause();
+Check(half == 50 && power.Advance(half, 66000) == 50, "paused practice preserves Star Power");
+power.Resume(66000);
+Check(power.Advance(half, 72000) == 0, "Star Power drains after 12 active seconds");
+power.Resume(0);
+double charge = 100;
+for (var ms = 10; ms <= 6000; ms += 10) charge = power.Advance(charge, ms);
+Check(Math.Abs(charge - half) < .00001, "Star Power duration independent of redraw count");
+var practice = new TourHistory();
+foreach (int age in new[] { -1, 0, 0, 6, 7 })
+{
+    bool counted = false;
+    practice.RecordOnce(ref counted, DateTime.Today.AddDays(-age), 50, 5, 25, 300, false, "practice");
+}
+Check(practice.PracticeWeek(DateTime.Today).SequenceEqual(new long[] { 50, 0, 0, 0, 0, 0, 100 }), "practice totals combine same-day runs and respect the seven-day boundary");
 var tour = new TourHistory();
 bool recorded = false;
 var day = new DateTime(2026, 3, 31);
@@ -154,6 +362,17 @@ var openNotes = new ChartTimeline([..chartLines[..^1], "  48 = N 7 0", "}"]);
 try { openNotes.RebuildDifficultyWindow("EasySingle", 0); throw new Exception("modified notes replaced"); }
 catch (InvalidOperationException) { Check(!openNotes.Changed, "rebuild refuses open notes"); }
 var variable = new ChartTimeline([..chartLines, "[SyncTrack]", "{", "  0 = B 120000", "  240 = B 60000", "}"]);
+var anchored = new ChartTimeline([..chartLines, "Offset = -0.25", "[SyncTrack]", "{", "  0 = B 120000", "  192 = B 60000", "  384 = A 3000000", "}"]);
+var anchoredGrid = anchored.AudioGrid(0);
+Check(anchoredGrid[0] == -.25 && anchoredGrid[4] == .75 && anchoredGrid[8] == 2.75 &&
+    anchoredGrid[16] == 4.75 && anchored.AudioGrid(4)[0] == anchoredGrid[16], "anchors preserve tempo ratios, offset and contiguous loops");
+anchored.SetAnchor(192, "1");
+Check(anchored.ReadAnchor(192) == "1" && anchored.Lines.Contains("  192 = B 60000"), "anchor shares tick with BPM");
+anchored.Step(false);
+try { anchored.SetAnchor(192, "4"); throw new Exception("Reversed anchor accepted"); }
+catch (InvalidDataException) { anchored.Step(true); Check(anchored.ReadAnchor(192) == "1", "invalid anchor preserves redo"); }
+anchored.SetAnchor(192, "");
+Check(anchored.ReadAnchor(192) == "" && anchored.AudioGrid(0).SequenceEqual(anchoredGrid), "remove just the anchor");
 var positions = variable.AudioGrid(0);
 Check(positions[5] == 0.625 && positions[16] == 3.375 && variable.AudioGrid(4)[0] == positions[16], "tempo change inside beat and contiguous windows");
 variable.SetMarker(240, true, "120");
@@ -179,6 +398,45 @@ try
         foreach (var arg in new[] { "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", source }) psi.ArgumentList.Add(arg);
         using var gen = System.Diagnostics.Process.Start(psi)!;
         await gen.WaitForExitAsync();
+        var kit = Directory.CreateDirectory(Path.Combine(game.GamePath, "bundle")).FullName;
+        var installedTools = Directory.CreateDirectory(Path.Combine(game.GamePath, "repair")).FullName;
+        Directory.CreateDirectory(Path.Combine(kit, "Audio", "Blank Audio"));
+        foreach (var name in SetupFiles.CompilerFiles)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(kit, name))!);
+            File.WriteAllText(Path.Combine(kit, name), "bundled");
+        }
+        File.WriteAllText(Path.Combine(installedTools, "ffmpeg.exe"), "keep");
+        File.WriteAllText(Path.Combine(installedTools, "NAudio.dll"), "");
+        Check(SetupFiles.Missing(installedTools).Contains("NAudio.dll"), "detect empty compiler file");
+        SetupFiles.Restore(kit, installedTools);
+        Check(SetupFiles.Missing(installedTools).Length == 0 && File.ReadAllText(Path.Combine(installedTools, "ffmpeg.exe")) == "keep", "repair missing tools without replacing healthy files");
+        var bank = new byte[24 + 4 * 80 + 16];
+        "FSB3"u8.CopyTo(bank);
+        BitConverter.GetBytes(4).CopyTo(bank, 4);
+        BitConverter.GetBytes(320).CopyTo(bank, 8);
+        for (int i = 0; i < 4; i++) { bank[24 + 80*i] = 80; bank[60 + 80*i] = 4; }
+        "MENU"u8.CopyTo(bank.AsSpan(bank.Length - 4));
+        Check(InstalledPreview.MenuMix(bank).AsSpan().SequenceEqual("MENU"u8), "installed song uses menu mix");
+        Check(InstalledPreview.MenuMix(bank[..^1]).Count == 0, "reject truncated game audio");
+        var ogg = Path.Combine(game.GamePath, "hover test.ogg");
+        var snippet = Path.Combine(game.GamePath, "song_preview.wav");
+        var tone = new System.Diagnostics.ProcessStartInfo(args[0]) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=18", "-c:a", "libvorbis", ogg }) tone.ArgumentList.Add(arg);
+        using var oggGen = System.Diagnostics.Process.Start(tone)!;
+        await oggGen.WaitForExitAsync();
+        Check(HomeSnippet.Source(game.GamePath, ogg) == ogg, "hover uses local OGG fallback");
+        await HomeSnippet.DecodeAsync(args[0], ogg, snippet, default);
+        var clipBytes = File.ReadAllBytes(snippet);
+        int dataOffset = clipBytes.AsSpan().IndexOf("data"u8) + 8;
+        Check(clipBytes.Length - dataOffset == 15 * 44100 * 4 && clipBytes.Skip(44100).Take(44100).Any(b => b != 0),
+            "OGG hover produces 15 seconds of audible stereo PCM");
+        Check(HomeSnippet.Source(game.GamePath, ogg) == snippet, "prepared preview takes priority");
+        try { await HomeSnippet.DecodeAsync(args[0], ogg, snippet, new CancellationToken(true)); throw new Exception("cancel ignored"); }
+        catch (OperationCanceledException) { Check(true, "cancel hover before decoding"); }
+        var locked = await TimelineAudio.DecodeAsync(args[0], source, anchoredGrid, 1, default);
+        Check(locked.Wave.Length == 44 + 44100 * 10 && locked.Peaks.Take(10).All(v => v == 0)
+            && locked.Peaks.Skip(10).All(v => v > 0.05), "anchored five-second loop follows the offset and internal tempo change");
         var preview = await TimelineAudio.DecodeAsync(args[0], source, shifted.AudioGrid(0), 0.5, default);
         Check(preview.Wave.Length == 44 + 44100 * 4 && preview.Peaks.Take(20).All(v => v == 0) &&
             preview.Peaks.Skip(20).All(v => v > 0.05), "loop length and silence before audio starts");
@@ -214,11 +472,22 @@ try
     var noteSource = Path.Combine(folder, "take.chart");
     File.WriteAllText(audioSource, "original audio");
     File.WriteAllText(noteSource, "original chart");
-    history.SaveSources(draft with { Audio = audioSource, Chart = noteSource, Upload = true });
+    var stemFolder = Directory.CreateDirectory(Path.Combine(folder, "stems", "htdemucs_6s", Path.GetFileNameWithoutExtension(audioSource))).FullName;
+    var tracks = new[] { "vocals.wav", "guitar.wav", "bass.wav", "drums.wav", "other.wav", "piano.wav" };
+    foreach (var stemName in tracks)
+    {
+        using var channelFile = File.Create(Path.Combine(stemFolder, stemName));
+        channelFile.WriteByte((byte)stemName[0]);
+        channelFile.SetLength(16 * 1024 * 1024);
+    }
+    history.SaveSources(draft with { Audio = audioSource, Chart = noteSource, Upload = true }, includeStems: true);
     var fullVersion = history.List().Single(v => v.Sources);
     File.WriteAllText(audioSource, "new audio");
     File.Delete(noteSource);
     var recovered = history.RestoreSources(fullVersion, folder);
+    var restoredStems = Path.Combine(Path.GetDirectoryName(recovered.Audio)!, "stems", "htdemucs_6s", "song");
+    Check(tracks.All(t => new FileInfo(Path.Combine(restoredStems, t)).Length == 16 * 1024 * 1024),
+        "restore six verified stems totaling 96 MiB");
     Check(File.ReadAllText(recovered.Audio) == "original audio" && File.ReadAllText(recovered.Chart) == "original chart"
         && File.ReadAllText(audioSource) == "new audio", "recover sources in separate folder without changing current audio");
     using (var zip = System.IO.Compression.ZipFile.Open(fullVersion.Path, System.IO.Compression.ZipArchiveMode.Update))
@@ -228,7 +497,7 @@ try
         output.Write("changed");
     }
     try { history.RestoreSources(fullVersion, folder); throw new Exception("damaged version restored"); }
-    catch (InvalidDataException) { Check(Directory.GetDirectories(folder).Length == 1, "reject changed chart and clean partial copy"); }
+    catch (InvalidDataException) { Check(Directory.GetDirectories(folder, "Studio-*").Length == 1, "reject changed chart and clean partial copy"); }
     var saves = new SaveManager(new(), game.GamePath);
     Directory.CreateDirectory(SaveManager.SaveFolder);
     var career = Path.Combine(SaveManager.SaveFolder, "s000.d");
@@ -248,6 +517,25 @@ try
     File.Delete(Path.Combine(second.Path, "customs.pak.xen"));
     Check(!saves.RestoreBackup(second.BackupId), "missing paired setlist stops restore");
     var recovery = SongRecovery.Local;
+    if (args is ["--recycle-copy", var sourceChart] && OperatingSystem.IsWindows())
+    {
+        // Only recycle a fresh test directory. The supplied project is read-only.
+        var disposable = Directory.CreateDirectory(Path.Combine(game.GamePath, $"GH3-Sync-recycle-test-{Guid.NewGuid():N}")).FullName;
+        var chartReplica = Path.Combine(disposable, "notes.chart");
+        File.Copy(sourceChart, chartReplica);
+        var original = File.ReadAllBytes(chartReplica);
+        var testFolders = new Dictionary<string, string> { ["project"] = disposable };
+        var testItem = new RecoveredSong("fixture", "Fixture", "", "", "", "", game.GamePath, disposable, true, DateTime.UtcNow, new());
+        var testRecovery = new SongRecovery(Path.Combine(game.GamePath, "recycle-test-archives"));
+        var zipFile = testRecovery.Capture(testItem, testFolders)!;
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(disposable,
+            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+            Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+        Check(!Directory.Exists(disposable), "Windows recycle removed only the disposable project");
+        testRecovery.Restore(zipFile, testRecovery.List(0).Single().Song, testFolders, () => { });
+        Check(File.ReadAllBytes(chartReplica).SequenceEqual(original) && File.ReadAllBytes(sourceChart).SequenceEqual(original),
+            "restore recycled chart byte for byte and preserve source");
+    }
     var project = Path.Combine(GH3_Sync.Environment.Root, "project");
     Directory.CreateDirectory(Path.Combine(project, "stems"));
     var stem = Path.Combine(project, "stems", "guitar.wav");

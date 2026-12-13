@@ -53,7 +53,7 @@ public partial class MainWindow
             1 => !scores.ContainsKey(song.SongId),
             2 => scores.TryGetValue(song.SongId, out var record) && record.Stars < 5,
             3 => scores.TryGetValue(song.SongId, out var record) && record.IsFullCombo,
-            4 => string.IsNullOrWhiteSpace(song.AlbumArtPath),
+            4 => !CoverCandidates(song).Any(File.Exists),
             5 => !string.IsNullOrWhiteSpace(song.ProjectDirectory),
             6 => song.InstalledInGame == true,
             7 => shared?.Contains(song.SongId) == true,
@@ -135,33 +135,112 @@ public partial class MainWindow
         IndexPadSongs();
     }
 
+    private static ImageSource LoadCover(string path) => _albumThumbCache.Load(path, 300);
+
+    private static IEnumerable<string> CoverCandidates(CustomSongInfo song)
+    {
+        if (AppConfig.Current.LocalCoverPaths.TryGetValue(song.SongId, out var custom)) yield return custom;
+        yield return song.AlbumArtPath;
+        if (string.IsNullOrWhiteSpace(song.ProjectDirectory)) yield break;
+        foreach (var name in new[] { "album", "cover", "folder", "front", "artwork", "albumart", "background" })
+            foreach (var ext in new[] { ".jpg", ".png", ".jpeg", ".bmp" })
+                yield return Path.Combine(song.ProjectDirectory, name + ext);
+    }
+
+    private static readonly System.Threading.SemaphoreSlim CoverReaders = new(2);
+
+    private static readonly System.Threading.SemaphoreSlim OnlineCoverReaders = new(2);
+
+    private async void ReadSongCover(Border cover, CustomSongInfo song, bool allowOnline, int width)
+    {
+        ImageSource? image;
+        await CoverReaders.WaitAsync();
+        try
+        {
+            if (!cover.IsLoaded)
+            {
+                void OnLoaded(object sender, System.Windows.RoutedEventArgs args)
+                {
+                    cover.Loaded -= OnLoaded;
+                    ReadSongCover(cover, song, allowOnline, width);
+                }
+                cover.Loaded += OnLoaded;
+                return;
+            }
+            // Snapshot user preferences on the dispatcher. Only frozen images cross threads.
+            var candidates = CoverCandidates(song).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            image = await Task.Run(() =>
+            {
+                foreach (var candidate in candidates)
+                {
+                    if (!File.Exists(candidate)) continue;
+                    try { return _albumThumbCache.Load(candidate, width); }
+                    catch (Exception ex) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
+                }
+                var path = File.Exists(song.AudioPath) ? song.AudioPath : Gh3Service.FindSongAudioPath(song);
+                if (path == null) return null;
+                var key = $"embedded|{width}|{path}|{File.GetLastWriteTimeUtc(path).Ticks}";
+                if (_albumThumbCache.TryGetValue(key, out var cached)) return cached;
+                var bytes = AlbumArtMetadataService.TryExtractEmbeddedTags(path).EmbeddedImageBytes;
+                if (bytes == null || bytes.Length == 0) return null;
+                using var input = new MemoryStream(bytes);
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.DecodePixelWidth = width;
+                bitmap.StreamSource = input;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                _albumThumbCache.Add(key, bitmap);
+                return bitmap;
+            });
+        }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning(ex.Message); return; }
+        finally { CoverReaders.Release(); }
+
+        try
+        {
+            if (image == null && allowOnline && cover.IsLoaded)
+            {
+                await OnlineCoverReaders.WaitAsync();
+                try
+                {
+                    if (cover.IsLoaded && cover.IsVisible) image = await OnlineCover(song, false);
+                }
+                finally { OnlineCoverReaders.Release(); }
+            }
+            if (image == null) return;
+            cover.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            cover.Child = null;
+        }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
+    }
+
+    private static Border RecordSleeve(CustomSongInfo song, bool home)
+    {
+        string[] colors = ["#BF335E", "#3269BE", "#A64F18", "#0C806C", "#794ABB"];
+        int index = song.SongId.Aggregate(0, (sum, c) => (sum * 31 + c) % colors.Length);
+        var tint = (SolidColorBrush)GetFrozenBrush(colors[index]);
+        var surface = new Grid { ClipToBounds = true };
+        foreach (int diameter in new[] { 126, 112, 100, 88, 76, 60, 14 })
+            surface.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = diameter, Height = diameter, Fill = diameter == 60 ? tint : GetFrozenBrush("#12141F"),
+                Stroke = GetFrozenBrush("#525466"), StrokeThickness = 1,
+                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, -24, (126 - diameter) / 2 - 19, 0)
+            });
+        surface.Children.Add(new TextBlock { Text = song.Title.ToUpperInvariant(), FontFamily = new System.Windows.Media.FontFamily("Impact"),
+            FontSize = 18, Margin = new Thickness(8), Foreground = System.Windows.Media.Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Bottom });
+        return new Border { Height = home ? 144 : 106, CornerRadius = new CornerRadius(7), Child = surface,
+            Background = new LinearGradientBrush(tint.Color, System.Windows.Media.Color.FromRgb(18, 18, 33), 65) };
+    }
+
     private Button AlbumTile(CustomSongInfo song, bool home)
     {
         var content = new StackPanel();
-        var cover = new Border { Height = 106, Background = GetFrozenBrush("#222638"), CornerRadius = new CornerRadius(6),
-            Child = new TextBlock { Text = "♫", Foreground = System.Windows.Media.Brushes.White, FontSize = 38,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-        if (File.Exists(song.AlbumArtPath))
-        {
-            try
-            {
-                if (_albumThumbCache.Count > 350) _albumThumbCache.Clear();
-                var key = $"tile|{song.AlbumArtPath}|{File.GetLastWriteTimeUtc(song.AlbumArtPath).Ticks}";
-                var source = _albumThumbCache.GetOrAdd(key, _ =>
-                {
-                    var bitmap = new BitmapImage();
-                    bitmap.BeginInit();
-                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.DecodePixelWidth = 240;
-                    bitmap.UriSource = new Uri(song.AlbumArtPath, UriKind.Absolute);
-                    bitmap.EndInit();
-                    bitmap.Freeze();
-                    return bitmap;
-                });
-                cover.Child = new Image { Source = source, Stretch = Stretch.Uniform };
-            }
-            catch (Exception ex) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
-        }
+        var cover = RecordSleeve(song, home);
+        ReadSongCover(cover, song, home, 300);
         content.Children.Add(cover);
         foreach (var text in new[] { song.Title, song.Artist })
             content.Children.Add(new TextBlock { Text = text, FontWeight = text == song.Title ? FontWeights.Bold : FontWeights.Normal,
@@ -173,6 +252,37 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(tile, $"{song.Artist} — {song.Title}");
         tile.Click += (_, _) => ShowSongDetails(song);
         return tile;
+    }
+
+    private void AddSongTrend(StackPanel panel, string id)
+    {
+        var history = AppConfig.Current.PreviewHistory;
+        var latest = history.RunsFor(id).FirstOrDefault();
+        var heading = LabelText("Highway Preview  •  Accuracy");
+        heading.FontWeight = FontWeights.Bold;
+        heading.Margin = new Thickness(0, 18, 0, 6);
+        panel.Children.Add(heading);
+        if (latest == null)
+        {
+            panel.Children.Add(LabelText("Hit at least 15 notes in Play mode to start tracking runs."));
+            return;
+        }
+        var runs = history.RunsFor(id).Where(r => r.Difficulty == latest.Difficulty && r.Speed == latest.Speed)
+            .Take(8).Reverse().ToArray();
+        var delta = runs.Length > 1 ? $"  •  {latest.Accuracy - runs[^2].Accuracy:+0.0;-0.0;0.0} pts vs previous" : "";
+        panel.Children.Add(LabelText($"{latest.Difficulty}  •  {latest.Speed:0%} speed  •  {latest.Accuracy:F1}%{delta}"));
+        var bars = new UniformGrid { Rows = 1, Columns = 8, Height = 85, Margin = new Thickness(0, 8, 0, 6) };
+        foreach (var run in runs)
+        {
+            var column = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(3, 0, 3, 0),
+                ToolTip = $"{run.Played:g} • {run.Hits} hits • {run.Misses} misses • {run.Score:N0} points" };
+            column.Children.Add(LabelText($"{run.Accuracy:F0}%"));
+            column.Children.Add(new Border { Height = Math.Max(2, run.Accuracy * .56), CornerRadius = new CornerRadius(4, 4, 0, 0),
+                Background = GetFrozenBrush(ReferenceEquals(run, latest) ? "#F59E0B" : "#38BDF8") });
+            bars.Children.Add(column);
+        }
+        panel.Children.Add(bars);
+        panel.Children.Add(LabelText($"Latest • {latest.Played:g} • {latest.Score:N0} points • {latest.Streak:N0} streak\nIncludes practice and partial runs at this difficulty and speed."));
     }
 
     private void ShowSongDetails(CustomSongInfo song)
@@ -189,7 +299,60 @@ public partial class MainWindow
         panel.Children.Add(LabelText($"{song.Artist} • {song.Album} {song.Year}\n\nChart by {song.Charter}\n{song.SongId} • {song.TotalSizeBytes / 1048576d:F1} MB • {song.LastModified:d}\n" +
             (song.InstalledInGame == true ? "Installed in GH3" : "Project or incomplete installation") +
             (score == null ? "\nNo score recorded" : $"\nBest {score.BestScore:N0} • {score.Stars} stars • {score.Difficulty}")));
+        AddSongTrend(panel, song.SongId);
         var controls = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+        var favorite = new Button { Content = song.IsFavorite ? "★ Unfavorite" : "☆ Favorite",
+            Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(4) };
+        favorite.Click += (_, _) =>
+        {
+            song.IsFavorite = AppConfig.ToggleFavorite(song.SongId);
+            favorite.Content = song.IsFavorite ? "★ Unfavorite" : "☆ Favorite";
+            if (NavHome.IsChecked == true) RefreshShelf();
+            if (NavCustoms.IsChecked == true) RenderSongs(false);
+        };
+        controls.Children.Add(favorite);
+        var test = ActionButton("Test on highway", () => PracticeSong(dialog, song));
+        test.Style = (Style)FindResource("FlameButton");
+        controls.Children.Add(test);
+        var find = new Button { Content = "Find cover online", Style = (Style)FindResource("OutlineButton"), Margin = new Thickness(4) };
+        find.Click += async (_, _) =>
+        {
+            find.IsEnabled = false;
+            try
+            {
+                if (await OnlineCover(song, true) == null) { find.Content = "No cover • Retry"; return; }
+                if (dialog.IsVisible) dialog.Close();
+                RefreshShelf();
+                if (NavCustoms.IsChecked == true) RenderSongs(false);
+            }
+            catch (Exception ex) { find.Content = "Retry cover search"; find.ToolTip = ex.Message; }
+            finally { find.IsEnabled = true; }
+        };
+        controls.Children.Add(find);
+        controls.Children.Add(ActionButton("Choose cover", () =>
+        {
+            var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Cover image|*.jpg;*.jpeg;*.png;*.bmp" };
+            if (picker.ShowDialog(dialog) != true) return;
+            try
+            {
+                LoadCover(picker.FileName);
+                AppConfig.Current.LocalCoverPaths[song.SongId] = picker.FileName;
+                AppConfig.Save();
+                dialog.Close();
+                RefreshShelf();
+                if (NavCustoms.IsChecked == true) RenderSongs(false);
+            }
+            catch (Exception ex) { GuitarHeroModalDialog.Show(ex.Message, "Could not load cover"); }
+        }));
+        if (AppConfig.Current.LocalCoverPaths.ContainsKey(song.SongId))
+            controls.Children.Add(ActionButton("Reset cover", () =>
+            {
+                AppConfig.Current.LocalCoverPaths.Remove(song.SongId);
+                AppConfig.Save();
+                dialog.Close();
+                RefreshShelf();
+                if (NavCustoms.IsChecked == true) RenderSongs(false);
+            }));
         if (!string.IsNullOrWhiteSpace(song.ProjectDirectory) && Directory.Exists(song.ProjectDirectory))
             controls.Children.Add(ActionButton("Chart Doctor", () => { dialog.Close(); OpenChartDoctorDialog(song); }));
         var audio = Gh3Service.FindSongAudioPath(song);
@@ -205,6 +368,7 @@ public partial class MainWindow
         }));
         controls.Children.Add(ActionButton("Close", dialog.Close));
         panel.Children.Add(controls);
+        EnableDialogPad(dialog);
         dialog.ShowDialog();
     }
 }

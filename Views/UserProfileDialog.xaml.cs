@@ -46,6 +46,8 @@ public partial class UserProfileDialog : Window
         string? avatarBase64 = null)
     {
         InitializeComponent();
+        if (System.Windows.Application.Current?.MainWindow is MainWindow shell && shell.Resources.MergedDictionaries.Count > 0)
+            Resources.MergedDictionaries[0] = shell.Resources.MergedDictionaries[0];
 
         _username = string.IsNullOrWhiteSpace(username) ? "Rockstar" : username;
         _friendCode = friendCode ?? "";
@@ -108,7 +110,7 @@ public partial class UserProfileDialog : Window
         // Showcase / Signature Track
         if (!string.IsNullOrWhiteSpace(_showcaseSong))
         {
-            ShowcaseTrackTitle.Text = _showcaseSong;
+            ShowcaseTrackTitle.Text = _showcaseSong.Replace("�", "—");
             ShowcaseTrackSub.Text = "Signature Custom Track • Ready for Audio Preview";
             PreviewShowcaseBtn.Visibility = Visibility.Visible;
         }
@@ -134,58 +136,11 @@ public partial class UserProfileDialog : Window
         // Trophies Showcase
         var allAchievements = RockHallOfFameService.GetAllAchievements();
         int unlockedCount = allAchievements.Count(a => a.IsUnlocked);
+        TrophyProgress.Maximum = Math.Max(1, allAchievements.Count);
+        TrophyProgress.Value = unlockedCount;
         TrophyCountText.Text = $"({unlockedCount} / {allAchievements.Count} Unlocked)";
 
-        TrophiesWrapPanel.Children.Clear();
-        foreach (var ach in allAchievements)
-        {
-            var tierColor = ach.Tier switch
-            {
-                "Diamond" => "#38BDF8",
-                "Platinum" => "#C084FC",
-                _ => "#F59E0B"
-            };
-
-            var trophyBorder = new Border
-            {
-                Width = 180,
-                Margin = new Thickness(4),
-                Padding = new Thickness(8, 6, 8, 6),
-                CornerRadius = new CornerRadius(6),
-                Background = (WpfBrush)new BrushConverter().ConvertFromString(ach.IsUnlocked ? "#1A1528" : "#13111C")!,
-                BorderBrush = (WpfBrush)new BrushConverter().ConvertFromString(ach.IsUnlocked ? tierColor : "#27272A")!,
-                BorderThickness = new Thickness(1),
-                Opacity = ach.IsUnlocked ? 1.0 : 0.45,
-                ToolTip = $"{ach.Title} ({ach.Tier})\n{ach.Description}\nStatus: {(ach.IsUnlocked ? "✓ Unlocked" : "🔒 Locked")}"
-            };
-
-            var stack = new StackPanel();
-            var topSp = new StackPanel { Orientation = WpfOrientation.Horizontal };
-            topSp.Children.Add(new TextBlock { Text = ach.Icon, FontSize = 14, Margin = new Thickness(0, 0, 6, 0) });
-            topSp.Children.Add(new TextBlock
-            {
-                Text = ach.Title,
-                FontSize = 11,
-                FontWeight = FontWeights.Bold,
-                Foreground = (WpfBrush)new BrushConverter().ConvertFromString(ach.IsUnlocked ? "#F3F4F6" : "#71717A")!,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 135
-            });
-            stack.Children.Add(topSp);
-
-            var subText = new TextBlock
-            {
-                Text = ach.IsUnlocked ? $"✓ {ach.Tier.ToUpperInvariant()}" : "🔒 LOCKED",
-                FontSize = 9.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = (WpfBrush)new BrushConverter().ConvertFromString(ach.IsUnlocked ? tierColor : "#71717A")!,
-                Margin = new Thickness(20, 2, 0, 0)
-            };
-            stack.Children.Add(subText);
-
-            trophyBorder.Child = stack;
-            TrophiesWrapPanel.Children.Add(trophyBorder);
-        }
+        PopulateAchievements(TrophiesWrapPanel, allAchievements);
 
         // Action Buttons Visibility
         AskToPlayTogetherBtn.Visibility = (!_isSelf && _isFriend && _isTrusted && _isOnline) ? Visibility.Visible : Visibility.Collapsed;
@@ -194,6 +149,61 @@ public partial class UserProfileDialog : Window
         AddRegularFriendBtn.Visibility = (!_isSelf && !_isFriend) ? Visibility.Visible : Visibility.Collapsed;
         AddTrustedFriendBtn.Visibility = (!_isSelf && !_isFriend) ? Visibility.Visible : Visibility.Collapsed;
         ManageSavesBtn.Visibility = _isSelf ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal static void PopulateAchievements(WrapPanel panel, List<RockHallOfFameService.RockAchievement> allAchievements)
+    {
+        panel.Children.Clear();
+        foreach (var ach in allAchievements.OrderByDescending(a => a.IsUnlocked))
+        {
+            var tierColor = ach.Tier switch
+            {
+                "Diamond" => "#38BDF8",
+                "Platinum" => "#C084FC",
+                _ => "#F59E0B"
+            };
+
+            var medal = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(tierColor));
+            var card = new Border
+            {
+                Width = 240, MinHeight = 125, Margin = new Thickness(5), Padding = new Thickness(12),
+                CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Focusable = true
+            };
+            card.SetResourceReference(Border.BackgroundProperty, "BgCard");
+            if (ach.IsUnlocked) card.BorderBrush = medal;
+            else card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtle");
+            System.Windows.Automation.AutomationProperties.SetName(card,
+                $"{ach.Title}, {ach.Tier}, {(ach.IsUnlocked ? "unlocked" : "locked")}. {ach.Description}");
+            var stack = new StackPanel();
+            var header = new DockPanel();
+            var badge = new Border
+            {
+                Width = 42, Height = 42, CornerRadius = new CornerRadius(21),
+                Margin = new Thickness(0, 0, 10, 0), BorderBrush = medal, BorderThickness = new Thickness(1.5),
+                Background = new RadialGradientBrush(System.Windows.Media.Color.FromRgb(48, 49, 68), System.Windows.Media.Color.FromRgb(9, 11, 20)),
+                Child = new TextBlock { Text = ach.Icon, FontSize = 21, Foreground = medal,
+                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = System.Windows.HorizontalAlignment.Center }
+            };
+            header.Children.Add(badge);
+            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var name = new TextBlock { Text = ach.Title, FontSize = 15, FontWeight = FontWeights.ExtraBold, TextWrapping = TextWrapping.Wrap };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            labels.Children.Add(name);
+            var tier = new TextBlock { Text = $"{ach.Tier.ToUpperInvariant()}   {(ach.IsUnlocked ? "★ EARNED" : "• LOCKED")}",
+                FontWeight = FontWeights.Bold, FontSize = 10.5, Margin = new Thickness(0, 3, 0, 0) };
+            tier.SetResourceReference(TextBlock.ForegroundProperty, ach.IsUnlocked ? "AccentFlameText" : "TextMuted");
+            labels.Children.Add(tier);
+            header.Children.Add(labels);
+            stack.Children.Add(header);
+            var line = new Border { Height = 3, Margin = new Thickness(0, 9, 0, 8), CornerRadius = new CornerRadius(2) };
+            line.SetResourceReference(Border.BackgroundProperty, ach.IsUnlocked ? "FlameGradient" : "BorderSubtle");
+            stack.Children.Add(line);
+            var detail = new TextBlock { Text = ach.Description, TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
+            detail.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            stack.Children.Add(detail);
+            card.Child = stack;
+            panel.Children.Add(card);
+        }
     }
 
     private void CopyCodeBtn_Click(object sender, RoutedEventArgs e)

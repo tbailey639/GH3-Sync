@@ -49,7 +49,19 @@ public partial class MainWindow
     private void ApplyStreamerPrivacyVisuals()
     {
         bool priv = AppConfig.Current.StreamerPrivacyMode;
-        if (AccountEmailBox != null) AccountEmailBox.Visibility = priv ? Visibility.Hidden : Visibility.Visible;
+        if (AccountEmailBox != null)
+        {
+            bool wasMasked = AccountEmailBox.Visibility == Visibility.Collapsed;
+            AccountEmailBox.Visibility = priv ? Visibility.Collapsed : Visibility.Visible;
+            EmailPrivacyNotice.Visibility = priv ? Visibility.Visible : Visibility.Collapsed;
+            if (priv) AccountEmailBox.Clear();
+            else if (wasMasked) AccountEmailBox.Text = AppConfig.Current.Email ?? "";
+        }
+        if (AutoFindCovers != null)
+        {
+            AutoFindCovers.IsEnabled = !priv;
+            AutoFindCovers.Content = priv ? "Online covers paused by Privacy" : "Find missing covers online";
+        }
         if (priv)
         {
             _backupCodesRevealed = false;
@@ -501,6 +513,7 @@ public partial class MainWindow
             Height = 660,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize,
+            MaxWidth = SystemParameters.WorkArea.Width,
             MaxHeight = SystemParameters.WorkArea.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = this,
@@ -701,7 +714,7 @@ public partial class MainWindow
             sb.AppendLine($"{i + 1,2}. {s.Title} — {s.Artist}{scTxt}");
         }
         sb.AppendLine("```");
-        sb.AppendLine("_Synced with GH3-Sync v1.1.0_");
+        sb.AppendLine($"_Synced with GH3-Sync v{UpdateService.CurrentAppVersion}_");
         try { System.Windows.Clipboard.SetText(sb.ToString()); } catch { }
         ShowStageToast("📋 DISCORD SETLIST COPIED!", $"Copied {list.Count} song(s) formatted for Discord!", "#5865F2");
     }
