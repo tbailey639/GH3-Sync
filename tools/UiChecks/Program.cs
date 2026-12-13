@@ -139,6 +139,7 @@ internal static class Program
             CheckShell((int)area.Width, false, (int)area.Height, factor);
         }
         DpiChecks.VerifyFit();
+        KnobChecks.Verify();
         DpiChecks.VerifyHighway();
         LibraryChecks.Run(args.FirstOrDefault());
         foreach (var theme in new[] { "Dark", "Light", "StarPower", "FireFlames", "Synthwave", "Contrast" })

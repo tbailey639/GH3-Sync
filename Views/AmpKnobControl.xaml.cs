@@ -1,4 +1,7 @@
 using System;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -33,6 +36,8 @@ public partial class AmpKnobControl : System.Windows.Controls.UserControl
     public AmpKnobControl()
     {
         InitializeComponent();
+        Focusable = IsTabStop = true;
+        ToolTip = "Arrow keys adjust • Page Up/Down take larger steps • Home/End jump to limits";
         Loaded += (_, _) => UpdateRotation();
     }
 
@@ -71,6 +76,8 @@ public partial class AmpKnobControl : System.Windows.Controls.UserControl
         if (d is AmpKnobControl knob)
         {
             knob.UpdateRotation();
+            UIElementAutomationPeer.FromElement(knob)?.RaisePropertyChangedEvent(
+                RangeValuePatternIdentifiers.ValueProperty, e.OldValue, e.NewValue);
             knob.ValueChanged?.Invoke(knob, new RoutedPropertyChangedEventArgs<double>((double)e.OldValue, (double)e.NewValue));
         }
     }
@@ -90,10 +97,62 @@ public partial class AmpKnobControl : System.Windows.Controls.UserControl
         TxtValue.Text = $"{Value:F1}{unitSuffix}";
     }
 
+    private double Fine => Maximum - Minimum <= 11 ? 0.5 : 1;
+    private double Coarse => Maximum - Minimum <= 11 ? 1 : 5;
+
+    internal double Step(double current, Key key) => Math.Clamp(key switch
+    {
+        Key.Up or Key.Right => current + Fine,
+        Key.Down or Key.Left => current - Fine,
+        Key.PageUp => current + Coarse,
+        Key.PageDown => current - Coarse,
+        Key.Home => Minimum,
+        Key.End => Maximum,
+        _ => current
+    }, Minimum, Maximum);
+
+    protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers == ModifierKeys.None &&
+            e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+        {
+            SetCurrentValue(ValueProperty, Step(Value, e.Key));
+            e.Handled = true;
+            return;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new KnobPeer(this);
+
+    private sealed class KnobPeer(AmpKnobControl knob) : FrameworkElementAutomationPeer(knob), IRangeValueProvider
+    {
+        protected override string GetNameCore() => $"{knob.Header} {knob.Unit}".Trim();
+        protected override string GetClassNameCore() => nameof(AmpKnobControl);
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Slider;
+        public override object? GetPattern(PatternInterface pattern) =>
+            pattern == PatternInterface.RangeValue ? this : base.GetPattern(pattern);
+        public double Minimum => knob.Minimum;
+        public double Maximum => knob.Maximum;
+        public double SmallChange => knob.Fine;
+        public double LargeChange => knob.Coarse;
+        public double Value => knob.Value;
+        public bool IsReadOnly => !knob.IsEnabled;
+
+        public void SetValue(double value)
+        {
+            if (IsReadOnly) throw new ElementNotEnabledException();
+            if (!double.IsFinite(value) || value < Minimum || value > Maximum)
+                throw new ArgumentOutOfRangeException(nameof(value));
+            knob.SetCurrentValue(ValueProperty, value);
+        }
+    }
+
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton == MouseButtonState.Pressed)
         {
+            Focus();
             _isDragging = true;
             _dragStart = e.GetPosition(this);
             _valueOnDragStart = Value;

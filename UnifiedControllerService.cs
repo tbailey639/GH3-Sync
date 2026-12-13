@@ -92,6 +92,7 @@ public class UnifiedControllerSnapshot
     public bool BackPressed { get; set; }
     public double WhammyNormalized { get; set; } // 0..1
     public double TiltNormalized { get; set; }   // 0..1
+    public double RightStickY { get; set; }      // -1..1 (down..up)
     public double LeftTrigger { get; set; }      // 0..1 (L2/LT)
     public double RightTrigger { get; set; }     // 0..1 (R2/RT)
     public uint RawButtonsMask { get; set; }
@@ -242,6 +243,8 @@ public static class UnifiedControllerService
             snap.MenuRight = (b & 8) != 0;
             snap.StartPressed = (b & XInputNative.START) != 0;
             snap.BackPressed = (b & XInputNative.BACK) != 0;
+            double rawRightY = Math.Clamp(xState.Gamepad.sThumbRY / 32768.0, -1.0, 1.0);
+            snap.RightStickY = Math.Abs(rawRightY) < 0.22 ? 0.0 : rawRightY;
 
             if (useGamepadLayout)
             {
@@ -347,6 +350,10 @@ public static class UnifiedControllerService
                 double lx = Math.Abs(NormalizeAxisSigned(ji.dwXpos, caps.wXmin, caps.wXmax));
                 double ly = Math.Abs(NormalizeAxisSigned(ji.dwYpos, caps.wYmin, caps.wYmax));
                 snap.WhammyNormalized = Math.Clamp(Math.Max(lx, ly), 0.0, 1.0);
+
+                // Right Stick Y axis (winmm dwRpos: top = -1, bottom = +1, so negate for up = +1, down = -1)
+                double rawRightY = -NormalizeAxisSigned(ji.dwRpos, caps.wRmin, caps.wRmax);
+                snap.RightStickY = Math.Abs(rawRightY) < 0.22 ? 0.0 : Math.Clamp(rawRightY, -1.0, 1.0);
 
                 snap.StartPressed = btnOptions;
                 snap.BackPressed = btnShare;

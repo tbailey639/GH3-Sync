@@ -274,6 +274,7 @@ public partial class MainWindow
             var status = _downloadQueue.Transferring(entry) ? "Downloading" :
                 _downloadQueue.Failed(entry) ? (entry.OnHold ? "Retry needed • On hold" : "Retry needed") :
                 entry.OnHold ? "On hold" : config.PauseQueuedDownloads ? "Paused" : "Waiting";
+            if (entry.KeepForever) status += " • Keep Forever";
             row.Children.Add(LabelText($"{status} • {entry.Artist} — {entry.SongTitle} • {(privacy ? "Friend" : entry.FriendUsername)}"));
             DownloadRows.Children.Add(row);
         }

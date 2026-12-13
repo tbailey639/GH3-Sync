@@ -2128,7 +2128,7 @@ public partial class MainWindow : Window
         if (AppConfig.Current.QueuedSongDownloads?.Count > 0)
         {
             var installedIds = _allSongs.Where(s => s.InstalledInGame == true).Select(s => s.SongId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (AppConfig.Current.QueuedSongDownloads.RemoveAll(q => installedIds.Contains(q.SongId)) > 0)
+            if (AppConfig.Current.QueuedSongDownloads.RemoveAll(q => installedIds.Contains(q.SongId) && (!q.KeepForever || AppConfig.IsKeptFriendSong(q.SongId))) > 0)
                 AppConfig.Save();
         }
 
@@ -2347,7 +2347,11 @@ public partial class MainWindow : Window
             };
             keepBtn.Click += (_, _) =>
             {
-                _tempSession.KeepSongPermanently(song.SongId);
+                if (!_tempSession.KeepSongPermanently(song.SongId))
+                {
+                    ShowStageToast("Cleanup incomplete", "Retry cleanup before keeping songs.", "#F59E0B");
+                    return;
+                }
                 RefreshSongsList();
                 RefreshTempSessionBanner();
             };
@@ -5736,6 +5740,8 @@ public partial class MainWindow : Window
 
     private void HandleRemoteLobbySessionJoin(string peerCode, string peerUsername, string peerAddr)
     {
+        if (_comparing || _activeDownloads.Count > 0 || string.IsNullOrWhiteSpace(peerCode)) return;
+        _lastPeerFriendCode = peerCode;
         // Switch to P2P Sync & Lobby Tab so both users share identical screens
         NavP2P.IsChecked = true;
 
@@ -5750,6 +5756,7 @@ public partial class MainWindow : Window
         {
             PeerAddressBox.Text = peerAddr;
         }
+        else PeerAddressBox.Text = $"relay://{peerCode}";
 
         var secret = matchingFriend?.TrustToken;
         if (string.IsNullOrWhiteSpace(secret))
@@ -5766,7 +5773,7 @@ public partial class MainWindow : Window
         ShowStageToast("🎸 LOBBY SYNC ACTIVE", $"{peerUsername} connected to multiplayer lobby! Comparing library...", "#22C55E");
         AudioWaveformAndSfxService.PlayStarPowerChime();
 
-        ComparePeerBtn_Click(this, new RoutedEventArgs());
+        _ = RunComparisonAsync(incoming: true);
     }
 
     private void UpdateNotificationsBadge()
@@ -7079,7 +7086,12 @@ public partial class MainWindow : Window
                         PeerPinBox.Text = secretToUse;
 
                     ShowStageToast("🎸 CONNECTING TO LOBBY", $"Connected to {friend.Username} via {transport} ({latencyMs}ms)...", "#22C55E");
-                    ComparePeerBtn_Click(this, new RoutedEventArgs());
+                    await RunComparisonAsync(incoming: false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarn($"[P2P] Could not open comparison: {ex.Message}");
+                    ShowStageToast("Compare failed", "Check your friend's status and retry.", "#F59E0B");
                 }
                 finally
                 {
@@ -7178,6 +7190,11 @@ public partial class MainWindow : Window
 
     private void EndTempSessionBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_activeDownloads.Count > 0 || _downloadQueue.AnyBusy)
+        {
+            ShowStageToast("Downloads active", "Finish or cancel transfers before cleanup.");
+            return;
+        }
         var (_, _, msg) = _tempSession.EndSessionAndCleanup();
         RefreshSongsList();
         RefreshTempSessionBanner();
@@ -8502,7 +8519,28 @@ public partial class MainWindow : Window
         RefreshNetworkSummary();
     }
 
-    private async void ComparePeerBtn_Click(object sender, RoutedEventArgs e)
+    private bool _comparing;
+
+    private async void ComparePeerBtn_Click(object sender, RoutedEventArgs e) =>
+        await RunComparisonAsync(incoming: false);
+
+    private async Task RunComparisonAsync(bool incoming)
+    {
+        if (_comparing) return;
+        _comparing = true;
+        try
+        {
+            await CompareLibraryAsync(new LobbyCompareAttempt(incoming));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarn($"[P2P] Comparison stopped: {ex.Message}");
+            PeerCompareStatus.Text = "Comparison failed. Please retry.";
+        }
+        finally { _comparing = false; }
+    }
+
+    private async Task CompareLibraryAsync(LobbyCompareAttempt attempt)
     {
         var addr = PeerAddressBox.Text.Trim();
         var secret = PeerPinBox.Text.Trim();
@@ -8548,7 +8586,7 @@ public partial class MainWindow : Window
         }
 
         // Notify remote friend over Global Signaling Relay that a lobby sync session has started
-        if (matchingFriend != null && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(matchingFriend.FriendCode))
+        if (attempt.Announce && matchingFriend != null && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(matchingFriend.FriendCode))
         {
             var myAddress = FriendService.BestAddressProvider?.Invoke() ?? "";
             _ = FriendService.SignalingRelay.SendLobbySessionJoinPacketAsync(
@@ -8648,7 +8686,7 @@ public partial class MainWindow : Window
                 (!string.IsNullOrWhiteSpace(f.LastAddress) && f.LastAddress.TrimEnd('/').Equals(baseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrWhiteSpace(f.TrustToken) && f.TrustToken.Equals(secret, StringComparison.OrdinalIgnoreCase)));
 
-            if (matchingFriend != null)
+            if (matchingFriend != null && attempt.TryAlternate())
             {
                 PeerCompareStatus.Text = $"Primary path timed out. Racing alternate paths & relay for {matchingFriend.Username}...";
                 if (FriendService.SignalingRelay != null)
@@ -8658,7 +8696,7 @@ public partial class MainWindow : Window
                 {
                     PeerAddressBox.Text = bestAddr;
                     ShowStageToast("🔄 AUTO-HEALED PATH", $"Switched to {matchingFriend.Username} via {transport} ({pingMs}ms)", "#22C55E");
-                    ComparePeerBtn_Click(sender, e);
+                    await CompareLibraryAsync(attempt);
                     return;
                 }
                 if (await OpenOfflineFriendCatalogInP2pAsync(matchingFriend.FriendCode, matchingFriend.Username))
@@ -8743,6 +8781,13 @@ public partial class MainWindow : Window
                     _logger.LogWarn($"Queue interrupted — {ex.Message}");
                     break;
                 }
+                if (ok && item.KeepForever && !_tempSession.KeepSongPermanently(item.SongId))
+                {
+                    ok = false;
+                    message = "Finish lobby cleanup before retrying Keep Forever.";
+                }
+                if (!ok && message != CanceledDownload)
+                    ShowStageToast("Queued download failed", $"{item.SongTitle} • {message}", "#F59E0B");
                 batch.Finish(ok, message == CanceledDownload, DateTimeOffset.UtcNow);
                 if (ok)
                 {
@@ -8827,9 +8872,9 @@ public partial class MainWindow : Window
         Gh3NotebookOuter.Visibility = Visibility.Visible;
         Gh3TierHeader.Text = $"4. {_lastPeerManifest.MachineName.ToUpperInvariant()}'S SETLIST";
 
-        var activeFriend = AppConfig.Current.Friends.FirstOrDefault(f =>
-            (_lastPeerManifest != null && f.Username.Equals(_lastPeerManifest.MachineName, StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(_lastPeerBaseUrl) && !string.IsNullOrEmpty(f.LastAddress) && f.LastAddress.TrimEnd('/').Equals(_lastPeerBaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)));
+        var activeFriend = _isLastPeerOfflineCatalog
+            ? AppConfig.Current.Friends.FirstOrDefault(f => string.Equals(f.FriendCode, _lastPeerFriendCode, StringComparison.OrdinalIgnoreCase))
+            : _noteTarget;
         bool isTrusted = activeFriend?.IsTrusted == true;
         Gh3FriendBadge.Text = isTrusted ? "★ TRUSTED FRIEND" : "👥 REGULAR FRIEND";
         Gh3FriendBadgeBorder.Background = isTrusted ? (WpfBrush)new BrushConverter().ConvertFromString("#FEF3C7")! : (WpfBrush)new BrushConverter().ConvertFromString("#F3F4F6")!;
@@ -9011,6 +9056,15 @@ public partial class MainWindow : Window
                         keepBtn.IsEnabled = false;
                         keepBtn.Content = "Saving...";
 
+                        if (!alreadyOwned && _isLastPeerOfflineCatalog)
+                        {
+                            QueueCatalogSong(s, true);
+                            AppConfig.Save();
+                            RenderPeerLibrary();
+                            ShowStageToast("Queued to keep", $"'{s.Title}' will be kept after download. Manage it on Home.");
+                            return;
+                        }
+
                         if (!alreadyOwned)
                         {
                             var (dlOk, dlErr) = await DownloadAndInstallPeerSongAsync(s, temporaryMode: true);
@@ -9025,6 +9079,8 @@ public partial class MainWindow : Window
 
                         if (!_tempSession.KeepSongPermanently(s.SongId))
                         {
+                            keepBtn.IsEnabled = true;
+                            keepBtn.Content = "Retry Keep";
                             ShowStageToast("CLEANUP INCOMPLETE", "Retry cleanup before keeping songs.", "#F59E0B");
                             return;
                         }
@@ -9054,27 +9110,15 @@ public partial class MainWindow : Window
                     : (alreadyOwned ? (isTempSessionSong ? "⚡ Temp Synced" : "Re-Sync") : "⚡ Sync Song"),
                 Style = (Style)FindResource(alreadyOwned || isAlreadyQueued ? "OutlineButton" : "GreenButton"),
                 Padding = new Thickness(10, 4, 10, 4),
-                IsEnabled = !(_isLastPeerOfflineCatalog && (alreadyOwned || isAlreadyQueued))
+                IsEnabled = !(_isLastPeerOfflineCatalog && (!isTrusted || alreadyOwned || isAlreadyQueued))
             };
             dlBtn.Click += async (_, _) =>
             {
                 if (_isLastPeerOfflineCatalog)
                 {
-                    AppConfig.Current.QueuedSongDownloads.Add(new OfflineQueuedSong
-                    {
-                        OnHold = AppConfig.Current.LocalQueueOnly,
-                        FriendCode = _lastPeerFriendCode,
-                        FriendUsername = _lastPeerManifest?.MachineName ?? "Friend",
-                        SongId = s.SongId,
-                        SongTitle = s.Title,
-                        Artist = s.Artist
-                    });
+                    QueueCatalogSong(s, false);
                     AppConfig.Save();
-                    if (QueuePolicy.NotifyPeer && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(_lastPeerFriendCode))
-                        _ = FriendService.SignalingRelay.RequestOfflineSongSyncAsync(_lastPeerFriendCode, s.SongId, s.Title, AppConfig.Current.Username);
-                    dlBtn.IsEnabled = false;
-                    dlBtn.Content = "⏳ Queued";
-                    ShowStageToast("⏳ QUEUED FOR SYNC", AppConfig.Current.LocalQueueOnly ? "Saved locally. Start the song from Home." : $"'{s.Title}' will auto-download when {_lastPeerManifest?.MachineName} comes online!", "#38BDF8");
+                    RenderPeerLibrary();
                     return;
                 }
                 dlBtn.IsEnabled = false;
@@ -9127,6 +9171,21 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool QueueCatalogSong(CustomSongInfo song, bool keep)
+    {
+        var request = new OfflineQueuedSong
+        {
+            FriendCode = _lastPeerFriendCode,
+            FriendUsername = _lastPeerManifest?.MachineName ?? "Friend",
+            SongId = song.SongId, SongTitle = song.Title, Artist = song.Artist,
+            OnHold = AppConfig.Current.LocalQueueOnly, KeepForever = keep
+        };
+        bool added = OfflineQueuedSong.Enqueue(AppConfig.Current.QueuedSongDownloads, request);
+        if (added && QueuePolicy.NotifyPeer && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(request.FriendCode))
+            _ = FriendService.SignalingRelay.RequestOfflineSongSyncAsync(request.FriendCode, song.SongId, song.Title, AppConfig.Current.Username);
+        return added;
+    }
+
     private async void AutoSyncLobbyBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_lastPeerManifest == null) return;
@@ -9140,24 +9199,15 @@ public partial class MainWindow : Window
 
         if (_isLastPeerOfflineCatalog)
         {
+            if (!AppConfig.Current.Friends.Any(f => f.IsTrusted && string.Equals(f.FriendCode, _lastPeerFriendCode, StringComparison.OrdinalIgnoreCase)))
+            {
+                ShowStageToast("Queue unavailable", "Offline downloads require a trusted friend.");
+                return;
+            }
             int added = 0;
             foreach (var s in missing)
             {
-                if (!AppConfig.Current.QueuedSongDownloads.Any(q => q.FriendCode.Equals(_lastPeerFriendCode, StringComparison.OrdinalIgnoreCase) && q.SongId.Equals(s.SongId, StringComparison.OrdinalIgnoreCase)))
-                {
-                    AppConfig.Current.QueuedSongDownloads.Add(new OfflineQueuedSong
-                    {
-                        OnHold = AppConfig.Current.LocalQueueOnly,
-                        FriendCode = _lastPeerFriendCode,
-                        FriendUsername = _lastPeerManifest.MachineName,
-                        SongId = s.SongId,
-                        SongTitle = s.Title,
-                        Artist = s.Artist
-                    });
-                    added++;
-                    if (QueuePolicy.NotifyPeer && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(_lastPeerFriendCode))
-                        _ = FriendService.SignalingRelay.RequestOfflineSongSyncAsync(_lastPeerFriendCode, s.SongId, s.Title, AppConfig.Current.Username);
-                }
+                if (QueueCatalogSong(s, false)) added++;
             }
             AppConfig.Save();
             RenderPeerLibrary();

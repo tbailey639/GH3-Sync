@@ -1,5 +1,19 @@
 namespace GH3_Sync;
 
+// One user gesture can announce a join once. Incoming joins and fallback attempts never echo it.
+internal sealed class LobbyCompareAttempt(bool incoming)
+{
+    public bool Announce => !incoming && !_retried;
+    private bool _retried;
+
+    public bool TryAlternate()
+    {
+        if (_retried) return false;
+        _retried = true;
+        return true;
+    }
+}
+
 // Compare catalog IDs only. The local UI scan does not compute file hashes or slot order.
 public sealed class LobbyComparison
 {

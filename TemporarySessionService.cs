@@ -286,6 +286,23 @@ public class TemporarySessionService
             {
                 if (!OriginalGameDetected())
                     throw new IOException("Select the original GH3 installation.");
+                // Avoid changing the index or blocking Keep when a player still holds a song.
+                // A later lock race is still covered by the persisted recovery state below.
+                if (!CurrentState.CleanupPending)
+                {
+                    foreach (var file in toRemove.SelectMany(song => SongFiles(song.SongId)))
+                    {
+                        if (!File.Exists(file)) continue;
+                        try { using var probe = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None); }
+                        catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
+                        {
+                            message = $"Cleanup paused. Close GH3 or stop playback of {Path.GetFileName(file)}, then retry. You can still keep songs.";
+                            _logger.LogWarn($"[TEMP SESSION] {message}");
+                            SessionCleanedUp?.Invoke(message);
+                            return (0, 0, message);
+                        }
+                    }
+                }
                 CurrentState.CleanupPending = true;
                 WriteState(CurrentState);
                 if (CurrentState.Songs.Count > 0)

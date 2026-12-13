@@ -297,6 +297,17 @@ Check(!rule.Matches(track, _ => ["party"]), "installed playlist excludes unknown
 
 var peer = new LibraryManifest { Songs = [new("A"), new("B"), new("C")], LobbySetlistIds = ["a", "B"] };
 CustomSongInfo[] local = [new("a"), new("B")];
+var outgoingCompare = new LobbyCompareAttempt(false);
+Check(outgoingCompare.Announce && outgoingCompare.TryAlternate() && !outgoingCompare.Announce &&
+    !outgoingCompare.TryAlternate(), "one lobby announcement and bounded fallback");
+var incomingCompare = new LobbyCompareAttempt(true);
+Check(!incomingCompare.Announce && incomingCompare.TryAlternate() && !incomingCompare.Announce, "no lobby join echo");
+var keepQueue = new List<OfflineQueuedSong>();
+Check(OfflineQueuedSong.Enqueue(keepQueue, new() { FriendCode = "A", SongId = "Song", OnHold = true }) &&
+    !OfflineQueuedSong.Enqueue(keepQueue, new() { FriendCode = "a", SongId = "song", KeepForever = true }) &&
+    keepQueue.Single() is { OnHold: true, KeepForever: true }, "upgrade queue to keep without duplicate or unpausing");
+Check(System.Text.Json.JsonSerializer.Deserialize<OfflineQueuedSong>(
+    System.Text.Json.JsonSerializer.Serialize(keepQueue[0]))!.KeepForever, "preserve keep across restart");
 var lobby = new LobbyComparison(local, peer, false);
 Check(!lobby.SameIds && lobby.PeerOnly == 1 && lobby.Missing.Count == 0, "lobby match with extra peer song");
 Check(new LobbyComparison(local, peer, true).Missing.Single().SongId == "C", "full selection");
@@ -583,7 +594,14 @@ try
     var snapshot = service.CurrentState.PreSessionCustomsPakBackup;
     service.InstallTemporarySong("fixture", new("kept"), () =>
         File.WriteAllText(Path.Combine(game.GamePath, "kept_song.pak.xen"), "chart"));
-    service.KeepSongPermanently("kept");
+    var busyAudio = Path.Combine(game.GamePath, "temp.fsb.xen");
+    using (File.Open(busyAudio, FileMode.Create, FileAccess.Write, FileShare.None))
+    {
+        service.EndSessionAndCleanup();
+        Check(service.CurrentState.Active && !service.CurrentState.CleanupPending &&
+            File.ReadAllText(game.CustomsPakPath) == "changed" && File.Exists(chart) &&
+            service.KeepSongPermanently("kept"), "busy audio leaves setlist intact and Keep available");
+    }
     service.EndSessionAndCleanup();
     Check(service.CurrentState.CleanupPending && File.Exists(snapshot) && File.Exists(chart), "missing kept audio preserves recovery");
     File.WriteAllText(Path.Combine(game.GamePath, "kept.fsb.xen"), "audio");

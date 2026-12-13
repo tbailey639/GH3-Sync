@@ -27,6 +27,8 @@ public partial class MainWindow
     private AdornerLayer? _outlineLayer;
     private int _comboIndex = -1;
     private ComboBox? _menuCombo;
+    private AmpKnobControl? _editingKnob;
+    private double _pendingValue;
 
     private sealed class MenuOutline(UIElement target) : Adorner(target)
     {
@@ -145,6 +147,7 @@ public partial class MainWindow
 
     private void LeavePadFocus()
     {
+        _editingKnob = null;
         if (_songCursor < 0 && _outline == null && _menuCombo == null) return;
         _songCursor = -1;
         _menuCombo = null;
@@ -195,6 +198,16 @@ public partial class MainWindow
                 _menuDevice = pad.DeviceName;
                 PadSelection.Text = pad.DeviceName;
                 PadHints.Text = pad.Connected ? MenuHints(pad, false) : "Connect a gamepad or guitar. Turn navigation off in Settings.";
+            }
+            if (pad.Connected && !pad.IsGuitarDevice && Math.Abs(pad.RightStickY) > 0.22)
+            {
+                ShelfInteraction();
+                double nextOffset = Math.Clamp(
+                    PageScroll.VerticalOffset - pad.RightStickY * 28.0,
+                    0.0,
+                    PageScroll.ScrollableHeight);
+                if (Math.Abs(nextOffset - PageScroll.VerticalOffset) > 0.5)
+                    PageScroll.ScrollToVerticalOffset(nextOffset);
             }
             var action = _menuInput.Read(pad, Environment.TickCount64);
             if (action == MenuAction.None) return;
@@ -276,6 +289,30 @@ public partial class MainWindow
             CloseNotices(this, new());
             Outline(HomeBell);
             return;
+        }
+        if (_editingKnob is { } dial)
+        {
+            _editingKnob = null;
+            if (dial.IsKeyboardFocused && dial.IsEnabled && dial.IsVisible)
+            {
+                if (action is MenuAction.Up or MenuAction.Down or MenuAction.Left or MenuAction.Right)
+                {
+                    _pendingValue = dial.Step(_pendingValue, action switch
+                    {
+                        MenuAction.Up => Key.Up, MenuAction.Down => Key.Down,
+                        MenuAction.Left => Key.PageDown, _ => Key.PageUp
+                    });
+                    ShowDialEdit(dial);
+                    return;
+                }
+                if (action is MenuAction.Select or MenuAction.Back)
+                {
+                    if (action == MenuAction.Select)
+                        dial.SetCurrentValue(AmpKnobControl.ValueProperty, _pendingValue);
+                    PadSelection.Text = MenuLabel(dial);
+                    return;
+                }
+            }
         }
         RadioButton[] pages = [NavHome, NavCustoms, NavCreator, NavAiTools, NavImport, NavFriends, NavP2P, NavAccount, NavSaves, NavSettings];
         int page = Math.Max(0, Array.FindIndex(pages, p => p.IsChecked == true));
@@ -368,6 +405,12 @@ public partial class MainWindow
                 return;
             }
             if (_outline.AdornedElement != focused) { Outline(focused); return; }
+            if (focused is AmpKnobControl dialTarget)
+            {
+                _pendingValue = dialTarget.Value;
+                ShowDialEdit(dialTarget);
+                return;
+            }
             if (focused is Expander expander) expander.IsExpanded = !expander.IsExpanded;
             else if (focused is ToggleButton toggle)
             {
@@ -474,8 +517,15 @@ public partial class MainWindow
             (song.IsFavorite ? " ★" : "") + (song.IsInLobbySetlist ? " • Lobby" : "") + message;
     }
 
+    private void ShowDialEdit(AmpKnobControl dial)
+    {
+        _editingKnob = dial;
+        PadSelection.Text = $"{dial.Header} {_pendingValue:F1} {dial.Unit} • ↑↓ Fine • ←→ Coarse • Select applies • Back cancels";
+    }
+
     private static string MenuLabel(object target)
     {
+        if (target is AmpKnobControl dial) return $"{dial.Header} {dial.Value:F1} {dial.Unit} • Select to adjust";
         if (target is FrameworkElement element)
         {
             var name = AutomationProperties.GetName(element);

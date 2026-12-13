@@ -38,6 +38,12 @@ A desktop companion for **Guitar Hero III: Legends of Rock (PC)** that lets play
 
 ---
 
+### Adjusting Settings knobs
+
+On a controller, press Select on a knob. Up and Down make small adjustments. Left and Right take bigger steps. The controller bar shows the proposed value. Press Select to apply or Back to cancel.
+
+On a keyboard, Tab to a knob. Arrow keys adjust immediately, Page Up and Page Down take larger steps, and Home and End jump to the limits.
+
 ## Installation
 
 1. Download **`GH3-Sync-Setup.exe`** from the [Latest Release](https://github.com/tbailey639/GH3-Sync/releases/latest).

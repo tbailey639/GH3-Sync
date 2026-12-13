@@ -13,6 +13,21 @@ public readonly record struct DownloadQueuePolicy(bool Paused, bool LocalOnly)
 public class OfflineQueuedSong
 {
     public bool OnHold { get; set; }
+    public bool KeepForever { get; set; }
+
+    public static bool Enqueue(List<OfflineQueuedSong> queue, OfflineQueuedSong request)
+    {
+        var existing = queue.FirstOrDefault(q =>
+            string.Equals(q.FriendCode, request.FriendCode, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(q.SongId, request.SongId, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            existing.KeepForever |= request.KeepForever;
+            return false;
+        }
+        queue.Add(request);
+        return true;
+    }
     public string FriendCode { get; set; } = "";
     public string FriendUsername { get; set; } = "";
     public string SongId { get; set; } = "";

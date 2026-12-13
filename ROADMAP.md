@@ -81,6 +81,7 @@ The development branch starts from main at a1ffb32. The first recovery checkpoin
 - [x] Add command palette and selected modal controller navigation, shelf browsing and tournament score pad.
 - [x] Add a controller keyboard for search, song fields and supported dialogs. Navigate confirmation dialogs, the timeline, tags and presets.
 - [x] Add pad controls to support, account setup, backup codes, passphrase prompts, library migration and victory dialogs. Add editable text and masked replacement input.
+- [x] Add keyboard and controller editing to all seven Settings knobs and verify Windows UI Automation ranges offline.
 - [ ] Audit with a screen reader and verify live background contrast. Test calibration, controller tester and native file pickers separately.
 
 ## 10. Release preparation

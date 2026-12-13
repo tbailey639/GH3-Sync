@@ -7,6 +7,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Page Include="../../Views/AmpKnobControl.xaml" Link="Views/AmpKnobControl.xaml"/>
+    <Compile Include="../../Views/AmpKnobControl.xaml.cs"/>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <None Include="../../Views/HighwayPreviewWindow.xaml" Link="Highway.xaml" CopyToOutputDirectory="PreserveNewest"/>
     <Compile Include="../../Views/WindowFit.cs" />
