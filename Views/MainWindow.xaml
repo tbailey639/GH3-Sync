@@ -2335,9 +2335,13 @@
                                         </WrapPanel>
                                         <TextBlock FontFamily="Impact, Bahnschrift, Meiryo UI" FontSize="19" Text="BetterGH3 Quick-Tweaks &amp; Plugin Manager" FontWeight="Normal" Foreground="{DynamicResource AccentFlameText}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Toggle BetterGH3 plugins in PLUGINS\ and test connected controllers."
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" Text="Enabled plugins load on startup. The last loader log confirms loading only. Test effects in game."
                                                Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="BetterGh3TweaksStatusText" Text="" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <CheckBox x:Name="SkipStartupMovies" Click="SkipStartupMovies_Click" Content="Skip startup movies" FontWeight="SemiBold" Margin="0,0,14,0"/>
+                                        <TextBlock x:Name="StartupMoviesDetail" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    </WrapPanel>
+                                    <TextBlock FontFamily="Bahnschrift, Meiryo UI" FontSize="16" FontWeight="SemiBold" x:Name="BetterGh3TweaksStatusText" TextWrapping="Wrap" Text="" Foreground="{DynamicResource CardSuccessTitle}" Margin="0,0,0,8"/>
                                     <StackPanel x:Name="BetterGh3PluginsPanel"/>
                                 </StackPanel>
                             </Border>

@@ -10669,10 +10669,25 @@ public partial class MainWindow : Window
     // ==================== BETTERGH3 QUICK-TWEAKS & PLUGIN MANAGER ====================
     private void RefreshBetterGh3PluginsBtn_Click(object sender, RoutedEventArgs e) => RefreshBetterGh3Plugins();
 
+    private void ShowTweakResult((bool Ok, string Message) result)
+    {
+        BetterGh3TweaksStatusText.SetResourceReference(TextBlock.ForegroundProperty,
+            result.Ok ? "CardSuccessTitle" : "CardWarnTitle");
+        BetterGh3TweaksStatusText.Text = result.Message;
+        RefreshBetterGh3Plugins();
+    }
+
+    private void SkipStartupMovies_Click(object sender, RoutedEventArgs e) =>
+        ShowTweakResult(_betterGh3Tweaks.SetSkipStartupMovies(SkipStartupMovies.IsChecked == true));
+
     private void RefreshBetterGh3Plugins()
     {
         if (BetterGh3PluginsPanel == null) return;
         BetterGh3PluginsPanel.Children.Clear();
+        var movies = _betterGh3Tweaks.StartupStatus();
+        SkipStartupMovies.IsEnabled = movies.Available;
+        SkipStartupMovies.IsChecked = movies.Skipped;
+        StartupMoviesDetail.Text = movies.Detail;
         LaunchX360ceBtn.Visibility = File.Exists(_betterGh3Tweaks.X360ceExePath) ? Visibility.Visible : Visibility.Collapsed;
 
         var plugins = _betterGh3Tweaks.GetPlugins();
@@ -10707,10 +10722,19 @@ public partial class MainWindow : Window
             titleRow.Children.Add(new TextBlock { Text = $"{p.DisplayName}  ({p.FileName})", FontSize = 13.5, FontWeight = FontWeights.Bold, Foreground = (WpfBrush)FindResource("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
             if (p.VerifiedLoadedInLastLaunch)
             {
-                var verBadge = MakeBadge($"✓ Loaded ({p.LoadedAddress})", "#064E3B", "#6EE7B7");
+                var verBadge = MakeBadge("Loaded in last log", "#064E3B", "#6EE7B7");
                 verBadge.Margin = new Thickness(8, 0, 0, 0);
                 titleRow.Children.Add(verBadge);
             }
+            else if (p.IsEnabled)
+            {
+                var badge = MakeBadge(p.IsCoreProtected ? "Core file present" : "Load unconfirmed", "#3E2B16", "#FFCD83");
+                badge.Margin = new Thickness(8, 0, 0, 0);
+                titleRow.Children.Add(badge);
+            }
+            titleRow.ToolTip = p.VerifiedLoadedInLastLaunch
+                ? $"{p.FileName} appears in PLUGINS\\_log.txt at {p.LoadedAddress}. Gameplay effect unverified."
+                : $"{p.FileName} has no matching entry in the last loader log.";
             left.Children.Add(titleRow);
             left.Children.Add(new TextBlock { Text = p.Description, FontSize = 11.5, Foreground = (WpfBrush)FindResource("TextMuted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
             Grid.SetColumn(left, 0);
@@ -10718,7 +10742,7 @@ public partial class MainWindow : Window
 
             var toggleBtn = new System.Windows.Controls.Button
             {
-                Content = p.IsCoreProtected ? "Protected (Active)" : (p.IsEnabled ? "✓ Enabled (Disable)" : "Disabled (Enable)"),
+                Content = p.IsCoreProtected ? "Protected" : (p.IsEnabled ? "✓ Enabled (Disable)" : "Disabled (Enable)"),
                 Style = (Style)FindResource(p.IsEnabled ? "GreenButton" : "OutlineButton"),
                 IsEnabled = !p.IsCoreProtected,
                 Padding = new Thickness(11, 5, 11, 5),
@@ -10727,10 +10751,7 @@ public partial class MainWindow : Window
             };
             toggleBtn.Click += (_, _) =>
             {
-                var (ok, msg) = _betterGh3Tweaks.SetPluginEnabled(p.FileName, !p.IsEnabled);
-                BetterGh3TweaksStatusText.Text = msg;
-                if (!ok) WpfMessageBox.Show(msg, "BetterGH3 Tweaks", MessageBoxButton.OK, MessageBoxImage.Warning);
-                RefreshBetterGh3Plugins();
+                ShowTweakResult(_betterGh3Tweaks.SetPluginEnabled(p.FileName, !p.IsEnabled));
             };
             Grid.SetColumn(toggleBtn, 1);
             grid.Children.Add(toggleBtn);
@@ -10748,16 +10769,12 @@ public partial class MainWindow : Window
 
     private void ApplyCompetitivePresetBtn_Click(object sender, RoutedEventArgs e)
     {
-        var (_, msg) = _betterGh3Tweaks.ApplyPresetProfile("Competitive");
-        BetterGh3TweaksStatusText.Text = msg;
-        RefreshBetterGh3Plugins();
+        ShowTweakResult(_betterGh3Tweaks.ApplyPresetProfile("Competitive"));
     }
 
     private void ApplyClassicPresetBtn_Click(object sender, RoutedEventArgs e)
     {
-        var (_, msg) = _betterGh3Tweaks.ApplyPresetProfile("Classic");
-        BetterGh3TweaksStatusText.Text = msg;
-        RefreshBetterGh3Plugins();
+        ShowTweakResult(_betterGh3Tweaks.ApplyPresetProfile("Classic"));
     }
 
     private void RefreshHighwaySkins()

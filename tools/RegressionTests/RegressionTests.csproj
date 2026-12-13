@@ -43,5 +43,6 @@
     <Compile Include="../../SetlistDraft.cs" />
     <Compile Include="../../FriendRequestItem.cs" />
     <Compile Include="../../TemporarySessionService.cs" />
+    <Compile Include="../../BetterGh3TweaksService.cs" />
   </ItemGroup>
 </Project>

@@ -771,6 +771,31 @@ try
     File.WriteAllText(existing, "local");
     service.InstallTemporarySong("fixture", new("existing"), () => File.WriteAllText(existing, "updated"));
     Check(!service.CurrentState.Active, "re-sync excludes permanent files from cleanup");
+    var tweaks = new BetterGh3TweaksService(game, new SyncLogger());
+    var movies = Directory.CreateDirectory(Path.Combine(game.GamePath, "DATA", "MOVIES", "BIK")).FullName;
+    File.WriteAllText(Path.Combine(game.GamePath, "GH3.exe"), "fixture");
+    var logos = new[] { "atvi", "ro_logo", "ns_logo", "intro", "GH3_Intro" }
+        .Select(name => Path.Combine(movies, name + ".bik.xen")).ToArray();
+    foreach (var logo in logos) File.WriteAllText(logo, logo);
+    var careerClip = Path.Combine(movies, "singleplayer_01.bik.xen");
+    File.WriteAllText(careerClip, "career");
+    Check(tweaks.SetSkipStartupMovies(true).Ok && tweaks.StartupStatus().Skipped == true &&
+        logos.All(path => !File.Exists(path)) && File.Exists(careerClip), "skip only startup clips");
+    Check(tweaks.SetSkipStartupMovies(false).Ok && logos.All(path => File.ReadAllText(path) == path),
+        "restore all original movies");
+    using (File.Open(logos.Last(), FileMode.Open, FileAccess.Read, FileShare.None))
+        Check(!tweaks.SetSkipStartupMovies(true).Ok && logos.All(File.Exists), "locked movie rolls back earlier moves");
+    File.WriteAllText(logos[0] + ".gh3sync-disabled", "other");
+    Check(!tweaks.SetSkipStartupMovies(true).Ok && File.ReadAllText(logos[0]) == logos[0], "preserve movie conflicts");
+    Directory.CreateDirectory(tweaks.DisabledDir);
+    File.WriteAllText(Path.Combine(tweaks.PluginsDir, "core.dll"), "core");
+    File.WriteAllText(Path.Combine(tweaks.PluginsDir, "UncappedFPS.dll"), "new");
+    File.WriteAllText(Path.Combine(tweaks.DisabledDir, "UncappedFPS.dll"), "old");
+    File.WriteAllText(Path.Combine(tweaks.PluginsDir, "_log.txt"), @"Loaded: plugins\uncappedfps.dll @ 00812345");
+    Check(tweaks.GetPlugins().Single(p => p.VerifiedLoadedInLastLaunch).FileName == "UncappedFPS.dll",
+        "no inferred core load from unrelated log entries");
+    Check(!tweaks.ApplyPresetProfile("Classic").Ok &&
+        File.ReadAllText(Path.Combine(tweaks.DisabledDir, "UncappedFPS.dll")) == "old", "preset reports conflicting plugins");
     var chart = Path.Combine(game.GamePath, "temp_song.pak.xen");
     service.InstallTemporarySong("fixture", new("temp"), () =>
     {
