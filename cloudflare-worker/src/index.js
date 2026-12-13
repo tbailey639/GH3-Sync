@@ -548,11 +548,12 @@ export default {
       if (evType === "FRIEND_ACCEPT" || evType === "TRUST_UPGRADE_ACCEPT") {
         const pk = pairKey(senderCode, toCode);
         const [ca, cb] = senderCode < toCode ? [senderCode, toCode] : [toCode, senderCode];
+        const trusted = evType === "TRUST_UPGRADE_ACCEPT" || body.isTrusted === true ? 1 : 0;
         await env.DB.prepare(`
           INSERT INTO friendships (pair_key, code_a, code_b, trusted_a, trusted_b, created_at, updated_at)
-          VALUES (?, ?, ?, 1, 1, ?, ?)
-          ON CONFLICT(pair_key) DO UPDATE SET trusted_a = 1, trusted_b = 1, updated_at = excluded.updated_at
-        `).bind(pk, ca, cb, now, now).run();
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(pair_key) DO UPDATE SET trusted_a = excluded.trusted_a, trusted_b = excluded.trusted_b, updated_at = excluded.updated_at
+        `).bind(pk, ca, cb, trusted, trusted, now, now).run();
         await env.DB.prepare(
           "UPDATE friend_requests SET status = 'Accepted' WHERE (from_code = ? AND to_code = ?) OR (from_code = ? AND to_code = ?)"
         ).bind(toCode, senderCode, senderCode, toCode).run();
@@ -1049,7 +1050,7 @@ export default {
       // Also restore D1 bilateral friends list in case E2EE backup blob wasn't decryptable (e.g. Security Questions / Reset)
       const { results: friendRows } = await env.DB.prepare(`
         SELECT CASE WHEN f.code_a = ? THEN f.code_b ELSE f.code_a END AS fcode,
-               u.username, u.avatar_b64, u.showcase_song
+               f.trusted_a, f.trusted_b, u.username, u.avatar_b64, u.showcase_song
         FROM friendships f
         LEFT JOIN users u ON u.friend_code = (CASE WHEN f.code_a = ? THEN f.code_b ELSE f.code_a END)
         WHERE f.code_a = ? OR f.code_b = ?
@@ -1057,6 +1058,7 @@ export default {
 
       const graphFriends = (friendRows || []).map(fr => ({
         friendCode: fr.fcode,
+        isTrusted: fr.trusted_a === 1 && fr.trusted_b === 1,
         username: fr.username || fr.fcode,
         avatarB64: fr.avatar_b64 || "",
         showcaseSong: fr.showcase_song || ""
