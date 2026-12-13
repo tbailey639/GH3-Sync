@@ -280,9 +280,7 @@ public partial class MainWindow
             controls.Children.Add(retry);
             controls.Children.Add(cancel);
             row.Children.Add(controls);
-            var status = _downloadQueue.Transferring(entry) ? "Downloading" :
-                _downloadQueue.Failed(entry) ? (entry.OnHold ? "Retry needed • On hold" : "Retry needed") :
-                entry.OnHold ? "On hold" : config.PauseQueuedDownloads ? "Paused" : "Waiting";
+            var status = entry.StatusText(_downloadQueue.Transferring(entry), QueuePolicy, DateTimeOffset.UtcNow);
             if (entry.KeepForever) status += " • Keep Forever";
             row.Children.Add(LabelText($"{status} • {entry.Artist} — {entry.SongTitle} • {(privacy ? "Friend" : entry.FriendUsername)}"));
             DownloadRows.Children.Add(row);

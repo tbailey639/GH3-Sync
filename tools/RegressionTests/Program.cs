@@ -108,6 +108,31 @@ Check(StemDevicePolicy.Describe(true, true, CudaIssue.CpuBuild, "CPU").Contains(
     !StemDevicePolicy.Describe(true, false, CudaIssue.CpuBuild, "CPU").Contains("Fix files"), "show actionable CUDA advice only on matching hardware");
 
 await QueueChecks.Run(Check);
+await PresenceChecks.Run(Check);
+var sampleLog = """
+[2026-12-13 10:10:00.001] [WARN] [DOWNLOAD] HTTP 429 for user@example.invalid
+[2026-12-13 10:10:02.002] [WARN] [DOWNLOAD] HTTP 429 secret
+[2026-12-13 10:10:04.004] [ERROR] [CUSTOMS PAK] save failed
+Exception: System.IO.FileNotFoundException: private path
+[2026-12-13 10:10:05.000] [INFO] [DOWNLOAD] completed
+[2026-12-13 10:10:06.000] [ERROR] [Song Creator] GPU unavailable
+""";
+var findings = DiagnosticReport.Parse(sampleLog);
+Check(findings.Count == 3 && findings.Last() is { Count: 2, Issue: "Rate limited", Feature: "Downloads" },
+    "group warning repeats and ignore successful activity");
+Check(findings[1] is { Feature: "Setlist", Issue: "File missing" } && findings[0].Issue == "GPU unavailable",
+    "diagnose exception continuation and on-screen errors");
+var storm = DiagnosticReport.Parse("[2026-12-12 19:32:56.048] [WARN] [SECURITY] Rate-limited IP relay-peer (90 req/min).\n" +
+    "[2026-12-13 19:32:56.048] [WARN] [SECURITY] Rate-limited IP relay-peer (90 req/min).");
+Check(storm.Count == 2 && storm.All(r => r.Feature == "Multiplayer" && r.Issue == "Local relay throttled"),
+    "local relay throttling classified separately by day");
+Check(DiagnosticReport.Parse("[2026-12-12 19:32:56.048] [WARN] [QUEUE] failed. Issue=RateLimit. Automatic retry deferred.").Single()
+    is { Feature: "Queue", Issue: "Rate limited" }, "queue reason preserved");
+var shared = DiagnosticReport.Format(findings);
+Check(!shared.Contains("secret") && !shared.Contains("@") && !shared.Contains("private") &&
+    DiagnosticReport.Decode("hello\\n" + shared).Count() == 3, "support report contains approved labels only");
+Check(DiagnosticReport.Format(findings, 12) == "" && DiagnosticReport.Decode(shared.Replace("Downloads","secret")).Count() == 2,
+    "bounded report lines and unknown categories rejected");
 
 var localPolicy = new DownloadQueuePolicy(false, true);
 Check(!localPolicy.NotifyPeer && !localPolicy.CanStart(false), "local queue blocks relay notification and automatic downloads");
@@ -362,9 +387,75 @@ Check(!rule.Matches(track, _ => ["party"]), "installed playlist excludes unknown
 
 var peer = new LibraryManifest { Songs = [new("A"), new("B"), new("C")], LobbySetlistIds = ["a", "B"] };
 CustomSongInfo[] local = [new("a"), new("B")];
+{
+    var joins = new LobbyJoinGate();
+    int comparisons = 0;
+    for (int i = 0; i < 17; i++)
+    {
+        if (joins.Accept("peer", i * 250)) comparisons++;
+        if (i == 3) Check(joins.Accept("other", 755), "other lobby remains independent");
+    }
+    Check(comparisons == 1, "17 join echoes in five seconds trigger one comparison");
+
+    var limit = new RelayBackoff();
+    long nowMs = 0;
+    int sent = 0;
+    var first = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+    Task<int> Exchange(int status, int seconds = 0) => limit.SendAsync(
+        () => ++sent == 1 ? first.Task : Task.FromResult(status),
+        result => result == 429 ? seconds : null, () => 429, () => nowMs, CancellationToken.None);
+    var requests = Enumerable.Range(0, 479).Select(_ => Exchange(200)).ToArray();
+    first.SetResult(429);
+    var statuses = await Task.WhenAll(requests);
+    Check(sent == 1 && statuses.All(x => x == 429), "479 concurrent relay attempts stop at first rejection");
+    nowMs = 60000;
+    Check(await Exchange(200) == 429 && sent == 1, "rolling minute protected");
+    nowMs = 61000;
+    Check(await Exchange(429, 120) == 429 && sent == 2, "retry allowed after local cooldown");
+    nowMs += 119999;
+    Check(await Exchange(200) == 429 && sent == 2, "longer relay retry interval respected");
+    nowMs++;
+    Check(await Exchange(200) == 200 && sent == 3, "suppressed requests do not extend cooldown");
+}
 var joinGate = new LobbyJoinGate();
 Check(joinGate.Accept("B", 0) && !joinGate.Accept("b", 100) && joinGate.Accept("B", 5500),
     "repeated incoming lobby joins coalesce without blocking later requests");
+for (int cancelBeat = -1; cancelBeat <= 3; cancelBeat++)
+{
+    var players = new[] { new LobbyReadiness(), new LobbyReadiness() };
+    players[0].Select("B");
+    players[1].Select("A");
+    foreach (var player in players)
+    {
+        player.SetLocal(true, 1000);
+        player.Receive(player.Peer, true, 1000, 1000);
+        player.Confirm(player.Peer, 1000);
+    }
+    var gates = Enumerable.Range(0, 4).Select(_ => new TaskCompletionSource()).ToArray();
+    var reached = Enumerable.Range(0, 2).Select(_ => Enumerable.Range(0, 4).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray()).ToArray();
+    var beats = new[] { new List<int>(), new List<int>() };
+    var countdowns = players.Select((p, i) => p.CountDownAsync(p.Revision, () => true,
+        beat => { beats[i].Add(beat); reached[i][beat].SetResult(); }, ms => gates[beats[i].Last()].Task)).ToArray();
+    for (int beat = 3; beat >= 0; beat--)
+    {
+        await Task.WhenAll(reached.Select(client => client[beat].Task)).WaitAsync(TimeSpan.FromSeconds(3));
+        if (beat == cancelBeat)
+        {
+            var cancel = players[0].SetLocal(false, 1100);
+            players[1].Receive("A", false, cancel, 1100);
+            players[1].Receive("A", true, 1000, 1101);
+            var again = players[0].SetLocal(true, 1200);
+            players[0].Confirm("B", again);
+            players[1].Receive("A", true, again, 1200);
+        }
+        gates[beat].SetResult();
+        if (beat == cancelBeat) break;
+    }
+    var outcomes = await Task.WhenAll(countdowns).WaitAsync(TimeSpan.FromSeconds(3));
+    Check(outcomes.All(launch => launch == (cancelBeat == -1)) &&
+        beats.All(list => list.SequenceEqual(new[] { 3, 2, 1, 0 }.Where(n => n >= cancelBeat))),
+        cancelBeat < 0 ? "both clients complete the countdown" : $"both countdowns stop at beat {cancelBeat} even after immediate re-ready");
+}
 var hostReady = new LobbyReadiness();
 var guestReady = new LobbyReadiness();
 hostReady.Select("guest");
@@ -705,6 +796,17 @@ try
     service.InstallTemporarySong("fixture", new("kept"), () =>
         File.WriteAllText(Path.Combine(game.GamePath, "kept_song.pak.xen"), "chart"), "trusted");
     Check(service.CanKeepSong("kept") && !service.CanKeepSong("temp"), "mixed session keeps only trusted songs");
+    var journal = Path.Combine(GH3_Sync.Environment.Root, "GH3-Sync", "temp_session.json.tmp");
+    using (File.Open(journal, FileMode.Create, FileAccess.Write, FileShare.None))
+    {
+        Check(!service.KeepSongPermanently("kept") && service.KeepAllSongsPermanently() == 0 &&
+            service.CanKeepSong("kept") && !AppConfig.IsKeptFriendSong("kept"), "failed Keep writes roll back both modes");
+    }
+    var keptAudio = Path.Combine(game.GamePath, "kept.fsb.xen");
+    File.WriteAllText(keptAudio, "audio");
+    Check(Open().HasSessionDownload("kept", "trusted") && !Open().HasSessionDownload("kept", "regular"),
+        "queued retry reuses a complete session download only for the same peer");
+    File.Delete(keptAudio); // Restore the missing-audio fixture for the recovery test.
     AppConfig.Current.Friends.Remove(("trusted", true));
     Check(!service.KeepSongPermanently("kept"), "removed friend cannot authorize Keep");
     AppConfig.Current.Friends.Add(("trusted", true));
@@ -758,6 +860,10 @@ try
     AppConfig.Current.KeptFriendSongIds.Clear();
     Open().ReconcileLibraryIntegrity();
     Check(File.ReadAllText(game.CustomsPakPath) == "original\nkept\nunrelated\nbulk", "orphan snapshot leaves newer library alone");
+    service = Open();
+    try { service.InstallTemporarySong("fixture", new("partial"), () => throw new IOException(), "trusted"); }
+    catch (IOException) { }
+    Check(!Open().CanKeepSong("partial") && Open().KeepAllSongsPermanently() == 0, "interrupted installs cannot be kept");
 }
 finally
 {

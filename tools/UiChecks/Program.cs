@@ -87,6 +87,11 @@ internal static class Program
         var shell = (Window)XamlReader.Parse(xaml.ToString());
         if (width == 1060 && !contrast)
         {
+            var cancelLaunch = (Button)shell.FindName("CancelCountdownBtn");
+            if (!cancelLaunch.Focusable || !cancelLaunch.IsEnabled ||
+                System.Windows.Automation.AutomationProperties.GetName(cancelLaunch) != "Cancel multiplayer launch")
+                throw new Exception("Countdown cancellation unavailable");
+            Console.WriteLine("PASS countdown cancel control and accessible name");
             var fields = xaml.Descendants().Where(n => n.Name.LocalName is "TextBox" or "PasswordBox" or "ComboBox" or "Slider")
                 .Select(n => (string?)n.Attribute(x + "Name")).OfType<string>().ToArray();
             foreach (var id in fields)
@@ -215,6 +220,18 @@ internal static class Program
     private static void Main(string[] args)
     {
         _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var styles = new ResourceDictionary { Source = new Uri("/UiChecks;component/Themes/AppTheme.xaml", UriKind.Relative) };
+        Application.Current.Resources.MergedDictionaries.Add(styles);
+        var toggle = new CheckBox { Content = "Keep Forever", IsThreeState = true };
+        toggle.Measure(new Size(200, 40));
+        var thumb = (FrameworkElement)toggle.Template.FindName("Thumb", toggle);
+        foreach (var (state, position) in new (bool?, HorizontalAlignment)[] {
+            (false, HorizontalAlignment.Left), (true, HorizontalAlignment.Right), (null, HorizontalAlignment.Center) })
+        {
+            toggle.IsChecked = state;
+            if (thumb.HorizontalAlignment != position) throw new Exception("Switch state mismatch");
+        }
+        Console.WriteLine("PASS shared toggle template and three states");
         foreach (var factor in new[] { 1.25, 1.5, 1.75, 2.0 })
         {
             var area = WindowFit.LogicalArea(1920, 1080 - (int)(48 * factor), new DpiScale(factor, factor));

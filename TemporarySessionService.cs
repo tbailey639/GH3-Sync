@@ -18,6 +18,7 @@ public class TempSessionSong
     public string Charter { get; set; } = "";
     public string Year { get; set; } = "";
     public string Album { get; set; } = "";
+    public bool InstallPending { get; set; }
     public bool Kept { get; set; } = false;
 }
 
@@ -197,6 +198,8 @@ public class TemporarySessionService
             install();
             if (CurrentState.Active)
             {
+                var entry = CurrentState.Songs.FirstOrDefault(s => s.SongId.Equals(song.SongId, StringComparison.OrdinalIgnoreCase));
+                if (entry != null) entry.InstallPending = false;
                 CurrentState.ExpectedIndexHash = known ? IndexHash(_gh3.CustomsPakPath) : null;
                 WriteState(CurrentState);
             }
@@ -220,6 +223,7 @@ public class TemporarySessionService
                 Charter = song.Charter,
                 Year = song.Year,
                 Album = song.Album,
+                InstallPending = true,
                 Kept = false
             });
             try { WriteState(CurrentState); }
@@ -238,7 +242,31 @@ public class TemporarySessionService
     {
         lock (_lock)
             return CurrentState.Active && !CurrentState.CleanupPending && CurrentState.Songs.Any(s =>
-                !s.Kept && s.SongId.Equals(songId, StringComparison.OrdinalIgnoreCase) && Trusted(s.SourceFriendCode));
+                !s.InstallPending && !s.Kept && s.SongId.Equals(songId, StringComparison.OrdinalIgnoreCase) && Trusted(s.SourceFriendCode));
+    }
+
+    public bool HasSessionDownload(string songId, string peerCode)
+    {
+        lock (_lock)
+            return CurrentState.Active && !CurrentState.CleanupPending && OriginalGameDetected() &&
+                CurrentState.Songs.Any(s => !s.InstallPending && s.SongId.Equals(songId, StringComparison.OrdinalIgnoreCase)
+                    && peerCode.Equals(s.SourceFriendCode, StringComparison.OrdinalIgnoreCase)) &&
+                File.Exists(Path.Combine(_gh3.SongsPath, songId + "_song.pak.xen")) &&
+                File.Exists(Path.Combine(_gh3.MusicPath, songId + ".fsb.xen"));
+    }
+
+    private bool CommitKeeps(TempSessionSong[] songs)
+    {
+        foreach (var song in songs) song.Kept = true;
+        try { WriteState(CurrentState); }
+        catch (Exception ex)
+        {
+            foreach (var song in songs) song.Kept = false;
+            _logger.LogWarn($"[TEMP SESSION] Keep failed while saving session ({ex.GetType().Name}).");
+            return false;
+        }
+        foreach (var song in songs) AppConfig.MarkSongAsKept(song.SongId);
+        return true;
     }
 
     public bool KeepSongPermanently(string songId)
@@ -247,10 +275,9 @@ public class TemporarySessionService
         {
             if (CurrentState.CleanupPending) return false;
             var s = CurrentState.Songs.FirstOrDefault(x => x.SongId.Equals(songId, StringComparison.OrdinalIgnoreCase));
+            if (s?.Kept == true && CurrentState.Active && AppConfig.IsKeptFriendSong(songId)) return true;
             if (s == null || !CanKeepSong(songId)) return false;
-            s.Kept = true;
-            SaveState();
-            AppConfig.MarkSongAsKept(songId);
+            if (!CommitKeeps([s])) return false;
             _logger.LogInfo($"[TEMP SESSION] Promoted '{songId}' to permanent library.");
             return true;
         }
@@ -261,18 +288,9 @@ public class TemporarySessionService
         lock (_lock)
         {
             if (CurrentState.CleanupPending || !CurrentState.Active) return 0;
-            int count = 0;
-            foreach (var s in CurrentState.Songs)
-            {
-                if (!s.Kept && Trusted(s.SourceFriendCode))
-                {
-                    s.Kept = true;
-                    AppConfig.MarkSongAsKept(s.SongId);
-                    count++;
-                }
-            }
-            // Preserve the recovery journal and backup for any remaining temporary songs.
-            if (count > 0) SaveState();
+            var eligible = CurrentState.Songs.Where(s => !s.InstallPending && !s.Kept && Trusted(s.SourceFriendCode)).ToArray();
+            int count = eligible.Length;
+            if (count == 0 || !CommitKeeps(eligible)) return 0;
             _logger.LogInfo($"[TEMP SESSION] Kept {count} songs from trusted friends.");
             return count;
         }

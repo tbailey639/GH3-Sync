@@ -39,7 +39,7 @@ public partial class MainWindow
             var cyan = System.Windows.Media.Brushes.DeepSkyBlue;
             if (AdornedElement is System.Windows.Controls.CheckBox)
             {
-                context.DrawEllipse(null, new System.Windows.Media.Pen(cyan, 2), new System.Windows.Point(7, rect.Height / 2), 10, 10);
+                context.DrawRoundedRectangle(null, new System.Windows.Media.Pen(cyan, 2), new Rect(-2, rect.Height / 2 - 10, 34, 20), 10, 10);
                 return;
             }
             rect.Inflate(-1, -1);
@@ -231,6 +231,12 @@ public partial class MainWindow
                 _menuDevice = pad.DeviceName;
                 PadSelection.Text = pad.DeviceName;
                 PadHints.Text = pad.Connected ? MenuHints(pad, false) : "Connect a gamepad or guitar. Turn navigation off in Settings.";
+            }
+            if (StageCountdownOverlay.IsVisible)
+            {
+                _pageMotion?.Stop();
+                if (_menuInput.Read(pad, Environment.TickCount64) == MenuAction.Back) CancelCountdown();
+                return;
             }
             _pageMotion?.Sample(pad);
             if (Math.Abs(pad.RightStickY) > .22 && !pad.IsGuitarDevice) ShelfInteraction();

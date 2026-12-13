@@ -27,11 +27,52 @@ public partial class MainWindow
         return peer;
     }
 
-    private bool CountdownCurrent(long revision) =>
-        _ready.CanLaunch && _ready.Revision == revision && IsLoaded &&
-        _ready.Peer == SignalingRelayService.NormalizeCode(GetActivePeerFriendCode());
+    private async Task StartSynchronizedCountdownAsync()
+    {
+        if (!_ready.CanLaunch || _countdownRevision == _ready.Revision) return;
+        var revision = _countdownRevision = _ready.Revision;
+        try
+        {
+            bool StillInLobby() => IsLoaded && !_isLastPeerOfflineCatalog &&
+                _ready.Peer == SignalingRelayService.NormalizeCode(GetActivePeerFriendCode());
+            void Display(int beat)
+            {
+                StageCountdownOverlay.Visibility = Visibility.Visible;
+                StageCountdownNumber.Text = beat == 0 ? "🎸" : beat.ToString();
+                StageCountdownSub.Text = beat switch
+                {
+                    3 => "GET READY...", 2 => "SET...", 1 => "ALMOST THERE...", _ => "ROCK ON!"
+                };
+                if (beat == 0) AudioWaveformAndSfxService.PlayCompilePowerChord();
+                else AudioWaveformAndSfxService.PlayMetronomeClick();
+            }
+            if (!await _ready.CountDownAsync(revision, StillInLobby, Display, Task.Delay)) return;
+            if (!_ready.CanLaunch || revision != _ready.Revision || !StillInLobby()) return;
+            ResetReadiness();
+            LaunchGh3(skipAudioAlert: true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarn($"[COUNTDOWN] Exception during countdown: {ex.Message}");
+            if (revision == _ready.Revision) ResetReadiness();
+        }
+        finally
+        {
+            if (_countdownRevision == revision) StageCountdownOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
 
-    private async void LobbyReadyBtn_Click(object sender, RoutedEventArgs e)
+    private void CancelCountdown_Click(object sender, RoutedEventArgs e) => CancelCountdown();
+
+    private void CancelCountdown()
+    {
+        if (!_ready.CanLaunch || _countdownRevision != _ready.Revision) return;
+        SetLobbyReady(false);
+    }
+
+    private void LobbyReadyBtn_Click(object sender, RoutedEventArgs e) => SetLobbyReady(!_ready.Local);
+
+    private async void SetLobbyReady(bool ready)
     {
         var peer = SelectReadyPeer();
         var me = SignalingRelayService.NormalizeCode(AppConfig.Current.FriendCode);
@@ -40,7 +81,7 @@ public partial class MainWindow
             ShowStageToast("Choose a live friend", "Compare songs with your friend before readying up.");
             return;
         }
-        bool ready = !_ready.Local;
+        if (!ready && !_ready.Local) return;
         long stamp = _ready.SetLocal(ready, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         UpdateLobbyReadyUi();
         bool Current() => _ready.Peer == peer && _ready.Sent == stamp;

@@ -72,6 +72,8 @@ public partial class StageHudProgressControl : System.Windows.Controls.UserContr
         // Brief delay before fading or resetting if needed
     }
 
+    public event Action<string, string>? Failure;
+
     public void SetError(string headline, string errorDetail)
     {
         if (!Dispatcher.CheckAccess())
@@ -80,6 +82,7 @@ public partial class StageHudProgressControl : System.Windows.Controls.UserContr
             return;
         }
 
+        Failure?.Invoke(headline, errorDetail);
         Visibility = Visibility.Visible;
         TxtHeadline.Text = headline.ToUpperInvariant();
         TxtDetail.Text = errorDetail;

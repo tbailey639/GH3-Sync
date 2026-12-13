@@ -63,5 +63,25 @@ internal static class QueueChecks
             unavailable.Unavailable(queue, now);
         check(scheduler.Start(queue, "bob", normal, null, false, now) == null,
             "offline peer discovery failure also backs off");
+        var restored = System.Text.Json.JsonSerializer.Deserialize<List<OfflineQueuedSong>>(
+            System.Text.Json.JsonSerializer.Serialize(queue))!;
+        var restarted = new DownloadQueue();
+        var offline = restored.Single(x => x.FriendCode == "bob");
+        check(offline.LastIssue == QueueIssue.Offline &&
+            restarted.Start(restored, "bob", normal, null, false, now.AddMinutes(4)) == null,
+            "restart retains offline reason and cooldown");
+        check(offline.StatusText(false, paused, now).Contains("Paused") &&
+            offline.StatusText(false, local, now).Contains("Manual start"), "queue status respects manual and paused modes");
+        using (var retry = restarted.Start(restored, "bob", normal, null, true, now)!)
+        {
+            check(retry.Next(restored, normal) == offline && offline.LastIssue == QueueIssue.None,
+                "manual retry clears old failure after restart");
+            retry.Finish(false, false, now, DownloadQueuePolicy.IssueFor(System.Net.HttpStatusCode.TooManyRequests));
+            check(retry.Deferred && offline.StatusText(false, normal, now).Contains("Transfer limit") &&
+                !offline.StatusText(false, normal, now.AddMinutes(5)).Contains("eligible"),
+                "rate limit explains wait until cooldown expires");
+        }
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<OfflineQueuedSong>("{}")!;
+        check(!restarted.Failed(legacy) && legacy.LastIssue == QueueIssue.None, "older queue entries remain eligible");
     }
 }

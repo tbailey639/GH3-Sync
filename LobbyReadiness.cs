@@ -13,6 +13,20 @@ internal sealed class LobbyReadiness
     public bool Delivered { get; private set; }
     public bool CanLaunch => Local && Remote && Delivered;
 
+    // A new Ready after cancellation belongs to a different countdown even for the same peer.
+    public async Task<bool> CountDownAsync(long revision, Func<bool> stillInLobby,
+        Action<int> display, Func<int, Task> delay)
+    {
+        bool Current() => CanLaunch && Revision == revision && stillInLobby();
+        for (int beat = 3; beat >= 0; beat--)
+        {
+            if (!Current()) return false;
+            display(beat);
+            await delay(beat == 0 ? 600 : 950);
+        }
+        return Current();
+    }
+
     public void Select(string peer)
     {
         if (Peer == peer) return;

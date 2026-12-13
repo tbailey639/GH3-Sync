@@ -272,6 +272,7 @@ app.Use(async (context, next) =>
     if (!securityService.CheckRequestRateLimit(effectiveIp, syncLogger))
     {
         context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.Response.Headers.RetryAfter = "61";
         await context.Response.WriteAsJsonAsync(new { error = "Rate limit exceeded. Please wait a moment and try again." });
         return;
     }

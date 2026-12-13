@@ -48,13 +48,11 @@ public sealed class LobbyComparison
 
 internal sealed class LobbyJoinGate
 {
-    private string _last = "";
-    private long _time;
+    private readonly Dictionary<string, long> _accepted = new(StringComparer.OrdinalIgnoreCase);
     public bool Accept(string code, long now)
     {
-        if (code.Equals(_last, StringComparison.OrdinalIgnoreCase) && now - _time < 5000) return false;
-        _last = code;
-        _time = now;
+        if (_accepted.TryGetValue(code, out var last) && now - last < 5000) return false;
+        _accepted[code] = now;
         return true;
     }
 }

@@ -277,6 +277,27 @@ function sanitizeCatalogJson(raw) {
   }
 }
 
+function peerSnapshot(r, onlineMap) {
+  const endpoints = parseJsonArraySafe(r.endpoints_json);
+  const now = Math.floor(Date.now() / 1000);
+  const live = onlineMap[r.friend_code];
+  const isOnline = Boolean(live) || (now - Number(r.last_seen_utc || 0)) <= 360;
+  return {
+    found: true,
+    friendCode: r.friend_code,
+    username: r.username,
+    pubkeyFp: r.pubkey_fp || "",
+    endpoints,
+    address: endpoints[0] || "",
+    isOnline,
+    activityStatus: live?.activityStatus || (isOnline ? (r.activity_status || "Online") : "Offline"),
+    songCount: r.song_count || 0,
+    showcaseSong: live?.showcaseSong || r.showcase_song || "",
+    avatarB64: r.avatar_b64 || "",
+    lastSeenUtc: live?.lastSeen ? Math.floor(live.lastSeen / 1000) : r.last_seen_utc
+  };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -473,6 +494,23 @@ export default {
       return jsonResp({ ok: true, matches });
     }
 
+    // Same public presence fields as /api/resolve, with a bounded list of directory keys.
+    if (path === "/api/presence" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      if (!Array.isArray(body?.codes) || !body.codes.length || body.codes.length > 24 ||
+          body.codes.some(c => typeof c !== "string" || c.length > 32 || !normCode(c)))
+        return jsonResp({ error: "invalid_codes" }, 400);
+      const codes = [...new Set(body.codes.map(normCode))];
+      const [rows, online] = await Promise.all([
+        env.DB.prepare(`
+          SELECT friend_code, username, endpoints_json, activity_status, song_count, showcase_song, last_seen_utc
+          FROM users WHERE friend_code IN (${codes.map(() => "?").join(",")})
+        `).bind(...codes).all(),
+        getLivePresenceMap(env)
+      ]);
+      return jsonResp({ friends: rows.results.map(row => peerSnapshot(row, online)) });
+    }
+
     // GET /api/resolve?code=...
     if (path === "/api/resolve" && request.method === "GET") {
       await ensureSchemaColumns(env.DB);
@@ -487,24 +525,7 @@ export default {
       ]);
       if (!r) return jsonResp({ found: false });
 
-      const endpoints = parseJsonArraySafe(r.endpoints_json);
-      const now = Math.floor(Date.now() / 1000);
-      const live = onlineMap[r.friend_code];
-      const isOnline = Boolean(live) || (now - Number(r.last_seen_utc || 0)) <= 360;
-      return jsonResp({
-        found: true,
-        friendCode: r.friend_code,
-        username: r.username,
-        pubkeyFp: r.pubkey_fp || "",
-        endpoints,
-        address: endpoints[0] || "",
-        isOnline,
-        activityStatus: live?.activityStatus || (isOnline ? (r.activity_status || "Online") : "Offline"),
-        songCount: r.song_count || 0,
-        showcaseSong: live?.showcaseSong || r.showcase_song || "",
-        avatarB64: r.avatar_b64 || "",
-        lastSeenUtc: live?.lastSeen ? Math.floor(live.lastSeen / 1000) : r.last_seen_utc
-      });
+      return jsonResp(peerSnapshot(r, onlineMap));
     }
 
     // GET /api/catalog?code=... -> Offline browsable friend library index
@@ -1287,7 +1308,7 @@ export default {
         env.DB.prepare("SELECT friend_code, username, activity_status, song_count, showcase_song, app_version, recovery_hash, backup_code_hash, sec_q1, email, usage_json, last_seen_utc, updated_at FROM users ORDER BY last_seen_utc DESC LIMIT 1000").all(),
         env.DB.prepare("SELECT COUNT(*) AS cnt FROM friendships").first().catch(() => ({ cnt: 0 })),
         env.DB.prepare("SELECT * FROM support_tickets ORDER BY updated_at DESC LIMIT 200").all(),
-        env.DB.prepare("SELECT * FROM support_messages ORDER BY created_at ASC LIMIT 1000").all(),
+        env.DB.prepare("SELECT * FROM (SELECT * FROM support_messages ORDER BY created_at DESC, rowid DESC LIMIT 1000) ORDER BY created_at ASC").all(),
         env.DB.prepare("SELECT * FROM reset_requests ORDER BY created_at DESC LIMIT 100").all(),
         env.DB.prepare("SELECT value FROM admin_state WHERE key = 'global_broadcast'").first().catch(() => null),
         getLivePresenceMap(env)

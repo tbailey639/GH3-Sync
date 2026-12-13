@@ -9,14 +9,24 @@ public readonly record struct DownloadQueuePolicy(bool Paused, bool LocalOnly)
 
     public bool NotifyPeer => !LocalOnly;
 
+    public static QueueIssue IssueFor(System.Net.HttpStatusCode? status) => status switch
+    {
+        System.Net.HttpStatusCode.Unauthorized => QueueIssue.Pairing,
+        System.Net.HttpStatusCode.Forbidden => QueueIssue.Declined,
+        System.Net.HttpStatusCode.TooManyRequests => QueueIssue.RateLimit,
+        _ => QueueIssue.Transfer
+    };
+
     public static string? PeerFailure(System.Net.HttpStatusCode? status) => status switch
     {
         System.Net.HttpStatusCode.Unauthorized => "Pairing was rejected (401). Check Friends & Trust or refresh the invite, then compare again.",
-        System.Net.HttpStatusCode.Forbidden => "Access denied (403). Downloads need a trusted friendship or active invite.",
+        System.Net.HttpStatusCode.Forbidden => "Download declined (403). Check with your friend before retrying.",
         System.Net.HttpStatusCode.TooManyRequests => "Transfer limit reached (429). Wait before retrying this friend.",
         _ => null
     };
 }
+
+public enum QueueIssue { None, Offline, Trust, Transfer, Pairing, Declined, RateLimit, Cleanup, Install }
 
 public class OfflineQueuedSong
 {
@@ -24,6 +34,30 @@ public class OfflineQueuedSong
     internal string LogId => TransferId.ToString("N")[..12];
     public bool OnHold { get; set; }
     public bool KeepForever { get; set; }
+    // Persist only a category, never raw errors, peer addresses or local file paths.
+    public QueueIssue LastIssue { get; set; }
+    public DateTimeOffset? RetryAfterUtc { get; set; }
+
+    internal string StatusText(bool transferring, DownloadQueuePolicy policy, DateTimeOffset now)
+    {
+        if (transferring) return "Downloading";
+        var reason = LastIssue switch
+        {
+            QueueIssue.Offline => "Friend unreachable",
+            QueueIssue.Trust => "Check Friends & Trust",
+            QueueIssue.Pairing => "Refresh pairing",
+            QueueIssue.Declined => "Download declined",
+            QueueIssue.RateLimit => "Transfer limit reached",
+            QueueIssue.Cleanup => "Finish lobby cleanup",
+            QueueIssue.Install => "Enable direct installation for sync",
+            QueueIssue.None => "",
+            _ => "Transfer interrupted"
+        };
+        var state = OnHold ? "On hold" : policy.Paused ? "Paused" : policy.LocalOnly ? "Manual start" :
+            RetryAfterUtc is { } until && until > now ? $"Auto-retry eligible {until.ToLocalTime():t}" :
+            "Waiting for friend";
+        return reason.Length == 0 ? state : $"{reason} • {state}";
+    }
 
     public static bool Enqueue(List<OfflineQueuedSong> queue, OfflineQueuedSong request)
     {
@@ -49,25 +83,26 @@ public class OfflineQueuedSong
 // Dispatcher-owned state. A presence event may start work but never creates a retry timer.
 internal sealed class DownloadQueue
 {
-    private readonly Dictionary<OfflineQueuedSong, DateTimeOffset> failures = new();
     private readonly HashSet<string> peers = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<OfflineQueuedSong> active = [];
     public bool AnyBusy => peers.Count > 0;
     public bool Busy(string peer) => peers.Contains(peer);
     public bool Transferring(OfflineQueuedSong item) => active.Contains(item);
-    public bool Failed(OfflineQueuedSong item) => failures.ContainsKey(item);
-    public void Forget(OfflineQueuedSong item) => failures.Remove(item);
+    public bool Failed(OfflineQueuedSong item) => item.RetryAfterUtc.HasValue;
+    public void Forget(OfflineQueuedSong item)
+    {
+        item.LastIssue = QueueIssue.None;
+        item.RetryAfterUtc = null;
+    }
 
     public Batch? Start(IReadOnlyList<OfflineQueuedSong> queue, string peer, DownloadQueuePolicy policy,
         OfflineQueuedSong? requested, bool retryPeer, DateTimeOffset now)
     {
         if (Busy(peer) || !policy.CanStart(requested != null)) return null;
-        var live = queue.ToHashSet();
-        foreach (var key in failures.Keys.Where(k => !live.Contains(k)).ToArray()) failures.Remove(key);
         var pending = queue.Where(item =>
             peer.Equals(item.FriendCode, StringComparison.OrdinalIgnoreCase) &&
             policy.Include(item.OnHold, requested != null, item == requested) &&
-            (requested != null || retryPeer || !failures.TryGetValue(item, out var until) || now >= until))
+            (requested != null || retryPeer || item.RetryAfterUtc is not { } until || now >= until))
             .ToHashSet();
         if (pending.Count == 0) return null;
         peers.Add(peer);
@@ -94,19 +129,28 @@ internal sealed class DownloadQueue
             return current;
         }
 
-        public void Finish(bool success, bool canceled, DateTimeOffset now)
+        public void Finish(bool success, bool canceled, DateTimeOffset now, QueueIssue issue = QueueIssue.Transfer)
         {
             if (current == null) throw new InvalidOperationException("No active download.");
             owner.active.Remove(current);
             if (canceled) current.OnHold = true;
-            else if (!success) owner.failures[current] = now.AddMinutes(5);
+            else if (!success) Defer(current, now, issue);
             current = null;
         }
 
-        public void Unavailable(IEnumerable<OfflineQueuedSong> queue, DateTimeOffset now)
+        public bool Deferred { get; private set; }
+
+        private void Defer(OfflineQueuedSong item, DateTimeOffset now, QueueIssue issue)
+        {
+            item.LastIssue = issue;
+            item.RetryAfterUtc = now.AddMinutes(5);
+            Deferred = true;
+        }
+
+        public void Unavailable(IEnumerable<OfflineQueuedSong> queue, DateTimeOffset now, QueueIssue issue = QueueIssue.Offline)
         {
             foreach (var item in queue.Where(pending.Contains))
-                owner.failures[item] = now.AddMinutes(5);
+                Defer(item, now, issue);
         }
 
         public void Dispose()

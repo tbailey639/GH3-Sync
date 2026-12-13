@@ -251,6 +251,15 @@ public partial class MainWindow : Window
         _communityCharts = new CommunityChartService(logger);
 
         InitializeComponent();
+        foreach (var (hud, area) in new[]
+        {
+            (PageCustoms_StageHud, "Library"), (PageCreator_StageHud, "Song Creator"),
+            (PageAiTools_StageHud, "Stem separation"), (PageFriends_StageHud, "Friends"),
+            (PageP2P_StageHud, "Multiplayer"), (PageImport_StageHud, "Import"),
+            (PageSaves_StageHud, "Career saves"), (PageSettings_StageHud, "Settings"),
+            (PageAccount_StageHud, "Account")
+        })
+            hud.Failure += (title, detail) => _logger.LogError($"[{area}] {DiagnosticReport.Reason(title + " " + detail)}");
         WindowFit.Attach(this);
         ApplyTheme(AppConfig.Current.ThemeMode, save: false);
 
@@ -1048,6 +1057,14 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (StageCountdownOverlay?.IsVisible == true)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat && (e.Key == System.Windows.Input.Key.Escape ||
+                (CancelCountdownBtn.IsKeyboardFocused && e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Space)))
+                CancelCountdown();
+            return;
+        }
         bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
         if (e.Key == System.Windows.Input.Key.F11 || (_fullscreen && e.Key == System.Windows.Input.Key.Escape &&
             HomeBell.IsChecked != true && !CommandPaletteOverlay.IsVisible && System.Windows.Input.Keyboard.FocusedElement is not System.Windows.Controls.ComboBox { IsDropDownOpen: true }))
@@ -5784,7 +5801,7 @@ public partial class MainWindow : Window
 
     private void HandleRemoteLobbySessionJoin(string peerCode, string peerUsername, string peerAddr)
     {
-        if (_comparing || _activeDownloads.Count > 0 || string.IsNullOrWhiteSpace(peerCode)) return;
+        if (_comparing || _syncingLobby || _downloadQueue.AnyBusy || _activeDownloads.Count > 0 || string.IsNullOrWhiteSpace(peerCode)) return;
         if (_ready.Local || _ready.Remote) return;
         if (!AppConfig.Current.Friends.Any(f => f.FriendCode.Equals(peerCode, StringComparison.OrdinalIgnoreCase))) return;
         if (!_joinGate.Accept(peerCode, Environment.TickCount64)) return;
@@ -7278,6 +7295,7 @@ public partial class MainWindow : Window
             try
             {
                 using var chResp = await http.GetAsync($"{baseUrl.TrimEnd('/')}/api/auth/challenge", cancel);
+                if ((int)chResp.StatusCode == 429) return new HttpResponseMessage(chResp.StatusCode);
                 if (chResp.IsSuccessStatusCode)
                 {
                     var chJson = await chResp.Content.ReadAsStringAsync();
@@ -7557,6 +7575,7 @@ public partial class MainWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Margin = new Thickness(0, 0, 0, 8)
         };
+        msgInput.MaxLength = 2000;
         bottomStack.Children.Add(msgInput);
 
         var btnDock = new DockPanel();
@@ -7564,6 +7583,32 @@ public partial class MainWindow : Window
         var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
         var refreshBtn = new System.Windows.Controls.Button { Content = "↻ Refresh", Style = (Style)FindResource("OutlineButton"), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 8, 0) };
         var sendBtn = new System.Windows.Controls.Button { Content = "📤 Send", Style = (Style)FindResource("FlameButton"), Padding = new Thickness(16, 6, 16, 6) };
+        var attach = new System.Windows.Controls.Button
+        {
+            Content = "Add diagnostics", Style = (Style)FindResource("OutlineButton"),
+            Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(0, 0, 8, 0),
+            ToolTip = "Preview recent error and warning summaries in the message box. No raw logs are attached."
+        };
+        attach.Click += async (_, _) =>
+        {
+            attach.IsEnabled = false;
+            try
+            {
+                var rows = await Task.Run(() => DiagnosticReport.Read());
+                if (rows.Count == 0) { statusTxt.Text = "No recent log issues."; return; }
+                var draft = msgInput.Text.TrimEnd();
+                if (draft.Contains(DiagnosticReport.Header)) { statusTxt.Text = "Already attached."; return; }
+                var report = DiagnosticReport.Format(rows, Math.Min(1500, 1998 - draft.Length));
+                if (report.Length == 0) { statusTxt.Text = "Shorten your message first."; return; }
+                msgInput.Text = (draft.Length > 0 ? draft + "\n\n" : "") + report;
+                msgInput.ScrollToEnd();
+                statusTxt.Text = "Review before sending.";
+            }
+            catch (Exception) { statusTxt.Text = "Log unavailable. Retry."; }
+            finally { attach.IsEnabled = true; }
+        };
+        statusTxt.TextWrapping = TextWrapping.Wrap;
+        btnRow.Children.Add(attach);
         btnRow.Children.Add(refreshBtn);
         btnRow.Children.Add(sendBtn);
         DockPanel.SetDock(btnRow, Dock.Right);
@@ -7654,6 +7699,9 @@ public partial class MainWindow : Window
             if (FriendService.SignalingRelay == null) return;
             var txt = msgInput.Text.Trim();
             if (string.IsNullOrWhiteSpace(txt)) return;
+            if (txt.Contains(DiagnosticReport.Header) && System.Windows.MessageBox.Show(dlg,
+                "Send the diagnostics shown in this message to GH3-Sync support? The summary includes local times, feature names, issue types and counts.",
+                "Share diagnostics", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             sendBtn.IsEnabled = false;
             var (ok, resMsg) = await FriendService.SignalingRelay.SendSupportMessageAsync(
                 catCombo.SelectedItem?.ToString() ?? "Support",
@@ -7667,7 +7715,7 @@ public partial class MainWindow : Window
             statusTxt.Foreground = GetFrozenBrush(ok ? "#22C55E" : "#EF4444");
             if (ok)
             {
-                msgInput.Text = "";
+                if (msgInput.Text.Trim() == txt) msgInput.Text = "";
                 await LoadThreadAsync();
             }
         };
@@ -8572,11 +8620,12 @@ public partial class MainWindow : Window
 
     private async Task RunComparisonAsync(bool incoming)
     {
-        if (_comparing) return;
+        if (_comparing || _syncingLobby || _activeDownloads.Count > 0) return;
         _comparing = true;
         try
         {
             SelectReadyPeer();
+            _logger.LogInfo($"[P2P] Comparison started. Incoming={incoming}.");
             await CompareLibraryAsync(new LobbyCompareAttempt(incoming));
         }
         catch (Exception ex)
@@ -8637,9 +8686,21 @@ public partial class MainWindow : Window
             }
         }
 
-        // Notify remote friend over Global Signaling Relay that a lobby sync session has started
+        if (matchingFriend != null && baseUrl.StartsWith("relay://", StringComparison.OrdinalIgnoreCase)
+            && FriendService.SignalingRelay?.RelayPaused(matchingFriend.FriendCode) == true)
+        {
+            PeerCompareStatus.Text = "Relay rate limit reached. Wait before comparing again.";
+            return;
+        }
+        // Remember outgoing joins too, so an older client echoing our join
+        // cannot trigger a second comparison after the first one finishes.
         if (attempt.Announce && matchingFriend != null && FriendService.SignalingRelay != null && !string.IsNullOrWhiteSpace(matchingFriend.FriendCode))
         {
+            if (!_joinGate.Accept(matchingFriend.FriendCode, Environment.TickCount64))
+            {
+                PeerCompareStatus.Text = "Comparison recently requested. Wait a few seconds to refresh.";
+                return;
+            }
             var myAddress = FriendService.BestAddressProvider?.Invoke() ?? "";
             _ = FriendService.SignalingRelay.SendLobbySessionJoinPacketAsync(
                 matchingFriend.FriendCode,
@@ -8730,10 +8791,17 @@ public partial class MainWindow : Window
                 _lastPeerSecret = string.IsNullOrWhiteSpace(secret) ? _security.PairingPin : secret;
 
                 RenderPeerLibrary();
+                _logger.LogInfo("[P2P] Library comparison completed.");
             }
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+        {
+            _logger.LogWarn("[P2P] Comparison stopped. HTTP 429. No alternate route attempted.");
+            PeerCompareStatus.Text = "Transfer limit reached. Wait before comparing again.";
         }
         catch (Exception ex)
         {
+            _logger.LogWarn($"[P2P] Comparison failed ({ex.GetType().Name}). {DiagnosticReport.Reason(ex.Message)}");
             // Multi-path auto-heal: race Mesh/UPnP/LAN/Built-In Worker Relay when initial path fails
             matchingFriend ??= AppConfig.Current.Friends.FirstOrDefault(f =>
                 (!string.IsNullOrWhiteSpace(_lastPeerFriendCode) && f.FriendCode.Equals(_lastPeerFriendCode, StringComparison.OrdinalIgnoreCase)) ||
@@ -8742,6 +8810,7 @@ public partial class MainWindow : Window
 
             if (matchingFriend != null && attempt.TryAlternate())
             {
+                _logger.LogInfo("[P2P] Checking alternate route.");
                 PeerCompareStatus.Text = $"Primary path timed out. Racing alternate paths & relay for {matchingFriend.Username}...";
                 if (FriendService.SignalingRelay != null)
                     await FriendService.SignalingRelay.ResolvePeerWithEndpointsAsync(matchingFriend.FriendCode);
@@ -8794,107 +8863,6 @@ public partial class MainWindow : Window
         RenderPeerLibrary();
         ShowStageToast("📀 OFFLINE CATALOG LOADED", $"{songs.Count} song(s) from {friendUsername}. Queue downloads to auto-sync when they come online!", "#38BDF8");
         return true;
-    }
-
-    private readonly DownloadQueue _downloadQueue = new();
-
-    private async Task ProcessPendingQueuedDownloadsForPeerAsync(string friendCode, OfflineQueuedSong? requested = null, bool retryPeer = false)
-    {
-        var normCode = SignalingRelayService.NormalizeCode(friendCode);
-        var batch = _downloadQueue.Start(AppConfig.Current.QueuedSongDownloads, normCode, QueuePolicy,
-            requested, retryPeer, DateTimeOffset.UtcNow);
-        if (batch == null) return;
-
-        try
-        {
-            var fr = AppConfig.Current.Friends.FirstOrDefault(f => f.FriendCode.Equals(normCode, StringComparison.OrdinalIgnoreCase));
-            if (fr == null || !fr.IsTrusted)
-            {
-                batch.Unavailable(AppConfig.Current.QueuedSongDownloads, DateTimeOffset.UtcNow);
-                _logger.LogWarn("[QUEUE] Waiting for a trusted friendship. No download attempted.");
-                if (retryPeer || requested != null)
-                    ShowStageToast("Download unavailable", "Check this friendship in Friends & Trust, then retry.");
-                return;
-            }
-            if (NavHome.IsChecked == true) UpdateHome();
-            var (bestTarget, _, _) = await _friends.RaceBestEndpointAsync(normCode, fr.LastAddress, fr.Endpoints);
-            if (string.IsNullOrWhiteSpace(bestTarget))
-            {
-                batch.Unavailable(AppConfig.Current.QueuedSongDownloads, DateTimeOffset.UtcNow);
-                _logger.LogWarn("[QUEUE] No reachable peer. Waiting for presence or manual retry.");
-                if (retryPeer || requested != null)
-                    ShowStageToast("Friend unavailable", "The request is still queued. Retry when your friend is online.");
-                return;
-            }
-
-            var queuedSecret = string.IsNullOrWhiteSpace(fr.TrustToken) ? FriendService.DeriveSharedSecret(AppConfig.Current.FriendCode, normCode) : fr.TrustToken;
-
-            int downloaded = 0;
-            while (batch.Next(AppConfig.Current.QueuedSongDownloads, QueuePolicy) is { } item)
-            {
-                bool ok, stopPeer;
-                string message;
-                try
-                {
-                    if (NavHome.IsChecked == true) UpdateHome();
-                    (ok, message, stopPeer) = await DownloadAndInstallPeerSongAsync(
-                        new CustomSongInfo { SongId = item.SongId, Title = item.SongTitle, Artist = item.Artist },
-                        true, bestTarget, queuedSecret, queuedItem: item);
-                }
-                catch (Exception ex)
-                {
-                    batch.Finish(false, false, DateTimeOffset.UtcNow);
-                    _logger.LogWarn($"[QUEUE] {item.LogId} interrupted ({ex.GetType().Name}).");
-                    break;
-                }
-                if (ok && item.KeepForever && message != "Staged" && !_tempSession.KeepSongPermanently(item.SongId))
-                {
-                    ok = false;
-                    message = "Finish lobby cleanup before retrying Keep Forever.";
-                }
-                if (!ok && message != CanceledDownload)
-                    ShowStageToast("Queued download failed", $"{item.SongTitle} • {message}", "#F59E0B");
-                batch.Finish(ok, message == CanceledDownload, DateTimeOffset.UtcNow);
-                if (ok) _logger.LogInfo($"[QUEUE] {item.LogId} completed. Keep Forever={item.KeepForever}.");
-                else if (message == CanceledDownload)
-                {
-                    AppConfig.Save();
-                    _logger.LogInfo($"[QUEUE] {item.LogId} canceled and held.");
-                }
-                else _logger.LogWarn($"[QUEUE] {item.LogId} failed. Automatic retry deferred for five minutes.");
-                if (stopPeer)
-                {
-                    batch.Unavailable(AppConfig.Current.QueuedSongDownloads, DateTimeOffset.UtcNow);
-                    _logger.LogWarn("[QUEUE] Remaining songs deferred after peer rejection or rate limit.");
-                    break;
-                }
-                if (ok)
-                {
-                    downloaded++;
-                    AppConfig.Current.QueuedSongDownloads.RemoveAll(q => q.FriendCode.Equals(normCode, StringComparison.OrdinalIgnoreCase) && q.SongId.Equals(item.SongId, StringComparison.OrdinalIgnoreCase));
-                    AppConfig.Save();
-                }
-            }
-            if (downloaded > 0)
-            {
-                Dispatcher.Invoke(() =>
-                {
-                    RefreshSongsList();
-                    RefreshTempSessionBanner();
-                    ShowStageToast("📥 QUEUED SONGS SYNCED!", $"Auto-downloaded {downloaded} queued song(s) from {fr.Username}!", "#22C55E");
-                });
-            }
-        }
-        catch (Exception ex)
-        {
-            batch.Unavailable(AppConfig.Current.QueuedSongDownloads, DateTimeOffset.UtcNow);
-            _logger.LogWarn($"[QUEUE] Batch unavailable ({ex.GetType().Name}).");
-        }
-        finally
-        {
-            batch.Dispose();
-            if (NavHome.IsChecked == true) UpdateHome();
-        }
     }
 
     private void ShowFullPeerLib_Changed(object sender, RoutedEventArgs e)
@@ -9142,7 +9110,7 @@ public partial class MainWindow : Window
 
                     if (!alreadyOwned)
                     {
-                        var (dlOk, dlErr, _) = await DownloadAndInstallPeerSongAsync(s, temporaryMode: true, keepRequested: true);
+                        var (dlOk, dlErr, _, _) = await DownloadAndInstallPeerSongAsync(s, temporaryMode: true, keepRequested: true);
                         if (dlOk && dlErr == "Staged")
                         {
                             ShowStageToast("Song saved to staging", s.Title);
@@ -9199,7 +9167,7 @@ public partial class MainWindow : Window
                 }
                 dlBtn.IsEnabled = false;
                 dlBtn.Content = "Syncing...";
-                var (ok, err, _) = await DownloadAndInstallPeerSongAsync(s, temporaryMode: true);
+                var (ok, err, _, _) = await DownloadAndInstallPeerSongAsync(s, temporaryMode: true);
                 if (ok)
                 {
                     dlBtn.Content = "⚡ Synced";
@@ -9269,7 +9237,31 @@ public partial class MainWindow : Window
         return added;
     }
 
+    private bool _syncingLobby;
+
     private async void AutoSyncLobbyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncingLobby || _comparing || _downloadQueue.AnyBusy || _activeDownloads.Count > 0)
+        {
+            ShowStageToast("Sync in progress", "Wait for the current comparison or transfer to finish.");
+            return;
+        }
+        _syncingLobby = true;
+        try { await SyncMissingSongsAsync(); }
+        catch (Exception ex)
+        {
+            _logger.LogWarn($"[P2P] Lobby sync interrupted ({ex.GetType().Name}).");
+            PageP2P_StageHud.SetError("SYNC INTERRUPTED", "Compare again to check the remaining songs.");
+        }
+        finally
+        {
+            _syncingLobby = false;
+            PauseBatch.Visibility = Visibility.Collapsed;
+            AutoSyncLobbyBtn.IsEnabled = true;
+        }
+    }
+
+    private async Task SyncMissingSongsAsync()
     {
         if (_lastPeerManifest == null) return;
         var missing = ComparePeer(_lastPeerManifest).Missing;
@@ -9316,7 +9308,7 @@ public partial class MainWindow : Window
             int pct = (int)((i + 1) * 90.0 / missing.Count);
             PeerCompareStatus.Text = $"Syncing ({installed + 1}/{missing.Count}): {s.Title}...";
             PageP2P_StageHud.Report(pct, "TRANSFERRING P2P AUDIO & CHARTS", $"({i + 1}/{missing.Count}) Downloading {s.Artist} - {s.Title}...");
-            var (ok, err, stopPeer) = await DownloadAndInstallPeerSongAsync(s, tempMode, batch: true);
+            var (ok, err, stopPeer, _) = await DownloadAndInstallPeerSongAsync(s, tempMode, batch: true);
             if (ok) installed++;
             else { lastErr = err; if (stopPeer || err == CanceledDownload) break; }
         }
@@ -9345,15 +9337,25 @@ public partial class MainWindow : Window
 
     private const string CanceledDownload = "Download canceled before installation.";
 
-    private async Task<(bool Ok, string Error, bool StopPeer)> DownloadAndInstallPeerSongAsync(CustomSongInfo song, bool temporaryMode,
+    private async Task<(bool Ok, string Error, bool StopPeer, QueueIssue Issue)> DownloadAndInstallPeerSongAsync(CustomSongInfo song, bool temporaryMode,
         string? endpoint = null, string? transferSecret = null, OfflineQueuedSong? queuedItem = null, bool batch = false, bool keepRequested = false)
     {
-        if (_activeDownloads.ContainsKey(song.SongId)) return (false, "This song is already transferring.", false);
+        if (_syncingLobby && !batch) return (false, "Lobby sync is running.", true, QueueIssue.Transfer);
+        if (_activeDownloads.ContainsKey(song.SongId)) return (false, "This song is already transferring.", false, QueueIssue.Transfer);
         var sourceFriendCode = queuedItem?.FriendCode ?? _catalogFriendCode;
+        if (queuedItem != null && !AppConfig.Current.Friends.Any(f => f.IsTrusted &&
+            f.FriendCode.Equals(sourceFriendCode, StringComparison.OrdinalIgnoreCase)))
+            return (false, "Trusted friendship required.", true, QueueIssue.Trust);
+        if (queuedItem != null && AppConfig.Current.DirectInstallToGame &&
+            _tempSession.HasSessionDownload(song.SongId, sourceFriendCode))
+            return (true, "", false, QueueIssue.None);
         bool CanStage() => (keepRequested || queuedItem?.KeepForever == true) && AppConfig.Current.Friends.Any(f =>
             f.IsTrusted && string.Equals(f.FriendCode, sourceFriendCode, StringComparison.OrdinalIgnoreCase));
         if (!AppConfig.Current.DirectInstallToGame && !CanStage())
-            return (false, "Enable direct installation in Settings for temporary sync.", false);
+        {
+            _logger.LogWarn("[DOWNLOAD] Temporary sync unavailable. Issue=Install.");
+            return (false, "Enable direct installation in Settings for temporary sync.", false, QueueIssue.Install);
+        }
         var peer = endpoint ?? _lastPeerBaseUrl;
         var selectedSecret = transferSecret ?? _lastPeerSecret;
         bool relay = peer.StartsWith("relay://", StringComparison.OrdinalIgnoreCase);
@@ -9373,7 +9375,7 @@ public partial class MainWindow : Window
             {
                 _logger.LogWarn($"[DOWNLOAD] {logId} HTTP {(int)resp.StatusCode}.");
                 if (DownloadQueuePolicy.PeerFailure(resp.StatusCode) is { } failure)
-                    return (false, failure, true);
+                    return (false, failure, true, DownloadQueuePolicy.IssueFor(resp.StatusCode));
             }
             resp.EnsureSuccessStatusCode();
 
@@ -9387,13 +9389,14 @@ public partial class MainWindow : Window
             if (!SecurityService.ValidateCompiledSongPackageBytes(zipBytes, out var binErr))
             {
                 _logger.LogWarn($"[DOWNLOAD] {logId} package validation failed.");
-                return (false, $"Security Block: {binErr}", false);
+                return (false, $"Security Block: {binErr}", false, QueueIssue.Transfer);
             }
 
             // If recipient doesn't have DATA\customs.pak.xen yet, pull initial template before merging
-            bool Changed() => (!direct && !CanStage()) || direct != AppConfig.Current.DirectInstallToGame ||
+            bool Changed() => (queuedItem != null && !AppConfig.Current.Friends.Any(f => f.IsTrusted &&
+                f.FriendCode.Equals(sourceFriendCode, StringComparison.OrdinalIgnoreCase))) || (!direct && !CanStage()) || direct != AppConfig.Current.DirectInstallToGame ||
                 !string.Equals(game, _gh3.GamePath, StringComparison.OrdinalIgnoreCase);
-            if (Changed()) return (false, "Install settings changed during transfer. Please retry.", false);
+            if (Changed()) return (false, "Install settings changed during transfer. Please retry.", false, QueueIssue.Transfer);
             transfer.Token.ThrowIfCancellationRequested();
             byte[]? initialSetlist = null;
             if (direct && !File.Exists(_gh3.CustomsPakPath))
@@ -9402,7 +9405,7 @@ public partial class MainWindow : Window
                 initialSetlist = await PullPeerCustomsPakAsync(peer, selectedSecret, transfer.Token, queuedItem?.FriendCode);
             }
             transfer.Token.ThrowIfCancellationRequested();
-            if (Changed()) return (false, "Install settings changed during transfer. Please retry.", false);
+            if (Changed()) return (false, "Install settings changed during transfer. Please retry.", false, QueueIssue.Transfer);
             transfer.SetState("Installing", false);
             if (initialSetlist != null && !File.Exists(_gh3.CustomsPakPath))
             {
@@ -9410,7 +9413,7 @@ public partial class MainWindow : Window
                 _gh3.BackupAndDeployCustomsPak(initialSetlist);
                 CustomsPakService.AlignAndSortCustomsPak(_gh3.GamePath, _logger);
             }
-            if (direct && !File.Exists(_gh3.CustomsPakPath)) return (false, "Could not prepare the GH3 setlist.", false);
+            if (direct && !File.Exists(_gh3.CustomsPakPath)) return (false, "Could not prepare the GH3 setlist.", false, QueueIssue.Transfer);
 
             void Install() => _gh3.InstallSongPackage(zipBytes, _logger, song.PakHash, song.FsbHash, mergeIntoCustomsPak: true);
             if (temporaryMode && direct)
@@ -9419,23 +9422,23 @@ public partial class MainWindow : Window
                 Install();
 
             _logger.LogInfo($"[DOWNLOAD] {logId} {(direct ? "installed" : "staged")}. Temporary={temporaryMode && direct}.");
-            return (true, direct ? "" : "Staged", false);
+            return (true, direct ? "" : "Staged", false, QueueIssue.None);
         }
         catch (Exception) when (transfer.Token.IsCancellationRequested)
         {
             _logger.LogInfo($"[DOWNLOAD] {logId} canceled.");
             ShowStageToast("Download canceled", queuedItem != null ? "On hold. Use Start song on Home to retry." : "Installation skipped.");
-            return (false, CanceledDownload, false);
+            return (false, CanceledDownload, false, QueueIssue.None);
         }
         catch (HttpRequestException ex) when (DownloadQueuePolicy.PeerFailure(ex.StatusCode) != null)
         {
             _logger.LogWarn($"[DOWNLOAD] {logId} HTTP {(int)ex.StatusCode!.Value}.");
-            return (false, DownloadQueuePolicy.PeerFailure(ex.StatusCode)!, true);
+            return (false, DownloadQueuePolicy.PeerFailure(ex.StatusCode)!, true, DownloadQueuePolicy.IssueFor(ex.StatusCode));
         }
         catch (Exception ex)
         {
             _logger.LogWarn($"[DOWNLOAD] {logId} failed ({ex.GetType().Name}).");
-            return (false, ex.Message, false);
+            return (false, ex.Message, false, QueueIssue.Transfer);
         }
         finally { _activeDownloads.Remove(song.SongId); }
     }
@@ -9455,6 +9458,8 @@ public partial class MainWindow : Window
 
     private void UpdateLobbyReadyUi()
     {
+        if (!_ready.CanLaunch && StageCountdownOverlay != null)
+            StageCountdownOverlay.Visibility = Visibility.Collapsed;
         if (LocalReadyBadge != null && LocalReadyText != null)
         {
             LocalReadyBadge.Background = (WpfBrush)new BrushConverter().ConvertFromString(_isLocalLobbyReady ? "#065F46" : "#1E293B")!;
@@ -9473,62 +9478,6 @@ public partial class MainWindow : Window
         {
             LobbyReadyBtn.Content = _isLocalLobbyReady ? "⚪ Cancel Ready" : "🟢 Ready Up";
             LobbyReadyBtn.Style = (Style)FindResource(_isLocalLobbyReady ? "OutlineButton" : "FlameButton");
-        }
-    }
-
-    private async Task StartSynchronizedCountdownAsync()
-    {
-        if (!_ready.CanLaunch || _countdownRevision == _ready.Revision) return;
-        var revision = _countdownRevision = _ready.Revision;
-
-        try
-        {
-            if (StageCountdownOverlay != null)
-            {
-                StageCountdownOverlay.Visibility = Visibility.Visible;
-            }
-            AudioWaveformAndSfxService.PlayMetronomeClick();
-
-            if (StageCountdownNumber != null) StageCountdownNumber.Text = "3";
-            if (StageCountdownSub != null) StageCountdownSub.Text = "GET READY...";
-            await Task.Delay(950);
-            if (!CountdownCurrent(revision)) return;
-
-            if (StageCountdownNumber != null) StageCountdownNumber.Text = "2";
-            if (StageCountdownSub != null) StageCountdownSub.Text = "SET...";
-            AudioWaveformAndSfxService.PlayMetronomeClick();
-            await Task.Delay(950);
-            if (!CountdownCurrent(revision)) return;
-
-            if (StageCountdownNumber != null) StageCountdownNumber.Text = "1";
-            if (StageCountdownSub != null) StageCountdownSub.Text = "ALMOST THERE...";
-            AudioWaveformAndSfxService.PlayMetronomeClick();
-            await Task.Delay(950);
-            if (!CountdownCurrent(revision)) return;
-
-            if (StageCountdownNumber != null) StageCountdownNumber.Text = "🎸";
-            if (StageCountdownSub != null) StageCountdownSub.Text = "ROCK ON!";
-            AudioWaveformAndSfxService.PlayCompilePowerChord();
-            await Task.Delay(600);
-            if (!CountdownCurrent(revision)) return;
-
-            if (StageCountdownOverlay != null)
-            {
-                StageCountdownOverlay.Visibility = Visibility.Collapsed;
-            }
-
-            ResetReadiness();
-
-            LaunchGh3(skipAudioAlert: true);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarn($"[COUNTDOWN] Exception during countdown: {ex.Message}");
-        }
-        finally
-        {
-            if (_countdownRevision == revision && StageCountdownOverlay != null)
-                StageCountdownOverlay.Visibility = Visibility.Collapsed;
         }
     }
 

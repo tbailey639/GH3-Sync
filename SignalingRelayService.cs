@@ -638,26 +638,7 @@ public class SignalingRelayService
                     var root = doc.RootElement;
                     if (root.TryGetProperty("found", out var fp) && fp.GetBoolean())
                     {
-                        var un = root.TryGetProperty("username", out var up) ? up.GetString() ?? "Player" : "Player";
-                        var addr = root.TryGetProperty("address", out var ap) ? ap.GetString() ?? "" : "";
-                        var act = root.TryGetProperty("activityStatus", out var acp) ? acp.GetString() ?? "Online" : "Online";
-                        var sc = root.TryGetProperty("showcaseSong", out var shp) ? shp.GetString() ?? "" : "";
-                        var av = root.TryGetProperty("avatarB64", out var avp) ? avp.GetString() ?? "" : "";
-                        var scnt = root.TryGetProperty("songCount", out var scp) && scp.TryGetInt32(out var sv) ? sv : 0;
-                        var isOn = root.TryGetProperty("isOnline", out var op) && op.GetBoolean();
-                        long ts = root.TryGetProperty("lastSeenUtc", out var tsp) && tsp.TryGetInt64(out var tVal) ? tVal : 0;
-
-                        var eps = new List<string>();
-                        if (root.TryGetProperty("endpoints", out var epArr) && epArr.ValueKind == JsonValueKind.Array)
-                        {
-                            foreach (var e in epArr.EnumerateArray())
-                                if (!string.IsNullOrWhiteSpace(e.GetString())) eps.Add(e.GetString()!);
-                        }
-                        if (!string.IsNullOrWhiteSpace(addr) && !eps.Contains(addr, StringComparer.OrdinalIgnoreCase))
-                            eps.Insert(0, addr);
-
-                        UpdateFriendFromResolvedTelemetry(normCode, addr, eps, act, sc, ts, isOn, un, av, scnt);
-                        return (true, un, addr, normCode, eps, isOn);
+                        return ReadPeer(normCode, root);
                     }
                 }
             }
@@ -681,6 +662,31 @@ public class SignalingRelayService
     {
         var full = await ResolvePeerWithEndpointsAsync(rawCode);
         return (full.Found, full.Username, full.Address, full.NormalizedCode);
+    }
+
+    private (bool Found, string Username, string Address, string NormalizedCode, List<string> Endpoints, bool IsOnline)
+        ReadPeer(string normCode, JsonElement root)
+    {
+        var un = root.TryGetProperty("username", out var up) ? up.GetString() ?? "Player" : "Player";
+        var addr = root.TryGetProperty("address", out var ap) ? ap.GetString() ?? "" : "";
+        var act = root.TryGetProperty("activityStatus", out var acp) ? acp.GetString() ?? "Online" : "Online";
+        var sc = root.TryGetProperty("showcaseSong", out var shp) ? shp.GetString() ?? "" : "";
+        var av = root.TryGetProperty("avatarB64", out var avp) ? avp.GetString() ?? "" : "";
+        var scnt = root.TryGetProperty("songCount", out var scp) && scp.TryGetInt32(out var sv) ? sv : 0;
+        var isOn = root.TryGetProperty("isOnline", out var op) && op.GetBoolean();
+        long ts = root.TryGetProperty("lastSeenUtc", out var tsp) && tsp.TryGetInt64(out var tVal) ? tVal : 0;
+
+        var eps = new List<string>();
+        if (root.TryGetProperty("endpoints", out var epArr) && epArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var e in epArr.EnumerateArray())
+                if (!string.IsNullOrWhiteSpace(e.GetString())) eps.Add(e.GetString()!);
+        }
+        if (!string.IsNullOrWhiteSpace(addr) && !eps.Contains(addr, StringComparer.OrdinalIgnoreCase))
+            eps.Insert(0, addr);
+
+        UpdateFriendFromResolvedTelemetry(normCode, addr, eps, act, sc, ts, isOn, un, av, scnt);
+        return (true, un, addr, normCode, eps, isOn);
     }
 
     private void UpdateFriendFromResolvedTelemetry(
@@ -1049,6 +1055,7 @@ public class SignalingRelayService
         try
         {
             var single = await SendSingleRelayRequestAsync(normTarget, method, pathAndQuery, headers, bodyBytes, contentType, ct);
+            if (!single.Response.Ok) return single.Response;
             if (single.ChunkedInfo is not { } chunkMeta)
                 return single.Response;
 
@@ -1069,7 +1076,8 @@ public class SignalingRelayService
                 {
                     sliceRes = (await SendSingleRelayRequestAsync(normTarget, HttpMethod.Get, chunkPath, headers, null, null, ct)).Response;
                     if (sliceRes.Ok) break;
-                    await Task.Delay(150, ct);
+                    if (sliceRes.StatusCode == 429) return sliceRes;
+                    if (attempt == 0) await Task.Delay(150, ct);
                 }
 
                 if (sliceRes == null || !sliceRes.Ok)
@@ -1097,7 +1105,36 @@ public class SignalingRelayService
 
     private readonly record struct RelayChunkMetadata(int StatusCode, Dictionary<string, string> Headers, string ChunkId, int TotalBytes, int ChunkSize);
 
-    private async Task<(RelayHttpResponse Response, RelayChunkMetadata? ChunkedInfo)> SendSingleRelayRequestAsync(
+    private readonly ConcurrentDictionary<string, RelayBackoff> _relayLimits = new(StringComparer.OrdinalIgnoreCase);
+
+    internal bool RelayPaused(string code) =>
+        _relayLimits.TryGetValue(NormalizeCode(code), out var gate) && gate.Paused(Environment.TickCount64);
+
+    private Task<(RelayHttpResponse Response, RelayChunkMetadata? ChunkedInfo)> SendSingleRelayRequestAsync(
+        string normTarget, HttpMethod method, string pathAndQuery, IDictionary<string, string>? headers,
+        byte[]? bodyBytes, string? contentType, CancellationToken ct)
+    {
+        var gate = _relayLimits.GetOrAdd(normTarget, static _ => new RelayBackoff());
+        return gate.SendAsync<(RelayHttpResponse Response, RelayChunkMetadata? ChunkedInfo)>(
+            () => ExchangeRelayRequestAsync(normTarget, method, pathAndQuery, headers, bodyBytes, contentType, ct),
+            result =>
+            {
+                if (result.Response.StatusCode != 429) return null;
+                result.Response.Headers.TryGetValue("Retry-After", out var delay);
+                int seconds = 61;
+                if (System.Net.Http.Headers.RetryConditionHeaderValue.TryParse(delay, out var retry))
+                {
+                    var wait = retry.Delta ?? (retry.Date - DateTimeOffset.UtcNow);
+                    if (wait.HasValue) seconds = (int)Math.Clamp(Math.Ceiling(wait.Value.TotalSeconds), 61, int.MaxValue);
+                }
+                _logger?.LogWarn($"[P2P] Relay HTTP 429. Pausing requests to this peer for {seconds}s.");
+                return seconds;
+            },
+            () => (new RelayHttpResponse(false, 429, [], new(), "Relay rate limit cooldown."), null),
+            static () => Environment.TickCount64, ct);
+    }
+
+    private async Task<(RelayHttpResponse Response, RelayChunkMetadata? ChunkedInfo)> ExchangeRelayRequestAsync(
         string normTarget,
         HttpMethod method,
         string pathAndQuery,
@@ -1127,6 +1164,12 @@ public class SignalingRelayService
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         linked.CancelAfter(TimeSpan.FromSeconds(30));
         using var resp = await _http.SendAsync(req, linked.Token);
+        if ((int)resp.StatusCode == 429)
+        {
+            var limits = new Dictionary<string, string>();
+            if (resp.Headers.RetryAfter is { } delay) limits["Retry-After"] = delay.ToString();
+            return (new RelayHttpResponse(false, 429, [], limits, "HTTP 429"), null);
+        }
         var rawText = await resp.Content.ReadAsStringAsync(linked.Token);
 
         try
@@ -1660,6 +1703,7 @@ public class SignalingRelayService
 
     private async Task RunSignalingLoopAsync(CancellationToken ct)
     {
+        var presence = new PresenceRefresh(_http);
         int cycleIndex = 0;
         while (!ct.IsCancellationRequested)
         {
@@ -1710,8 +1754,14 @@ public class SignalingRelayService
                     }
                 }
 
-                // 4. Staggered address & multi-endpoint refresh for existing friends
-                if (cycleIndex % 2 == 0)
+                if (IsWorkerConfigured())
+                {
+                    if (AppConfig.Current.HasClaimedStageName || WorkerRelayOverrideUrl != null)
+                        await presence.RunAsync(GetWorkerBaseUrl(),
+                            AppConfig.Current.Friends.Select(f => NormalizeCode(f.FriendCode)),
+                            DateTimeOffset.UtcNow, (code, row) => ReadPeer(code, row), ct);
+                }
+                else if (cycleIndex % 2 == 0)
                 {
                     var friends = AppConfig.Current.Friends.ToList();
                     foreach (var friend in friends)

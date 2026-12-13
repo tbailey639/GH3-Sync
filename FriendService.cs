@@ -1526,6 +1526,10 @@ public class FriendService
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var relayProbe = await SignalingRelay.SendRelayHttpAsync(cleanCode, HttpMethod.Get, "/api/profile", ct: ct);
             sw.Stop();
+            // A throttled relay is reachable. Preserve the route so callers
+            // see the shared 429 instead of probing stale addresses again.
+            if (relayProbe.StatusCode == 429)
+                return ($"relay://{cleanCode}", (int)sw.ElapsedMilliseconds, "Relay cooldown");
             if (relayProbe.Ok)
                 return ($"relay://{cleanCode}", (int)sw.ElapsedMilliseconds, "Built-In Relay");
         }
@@ -1611,6 +1615,8 @@ public class FriendService
         if (!string.IsNullOrWhiteSpace(myAddr)) reqHeaders["X-GH3-Sender-Address"] = myAddr;
 
         var chResp = await SendRawAsync(HttpMethod.Get, "/api/auth/challenge", reqHeaders, null, null);
+        if (chResp.Status == 429)
+            return (false, 429, chResp.Bytes, chResp.Headers, secret, "HTTP 429");
         if (chResp.Ok && !string.IsNullOrEmpty(secret))
         {
             try

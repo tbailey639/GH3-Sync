@@ -2856,6 +2856,10 @@
             <StackPanel HorizontalAlignment="Center">
                 <TextBlock x:Name="StageCountdownNumber" Text="3" FontSize="72" FontWeight="Black" Foreground="{DynamicResource AccentFlameText}" HorizontalAlignment="Center"/>
                 <TextBlock x:Name="StageCountdownSub" Text="READY TO ROCK!" FontSize="18" FontWeight="Black" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                <Button x:Name="CancelCountdownBtn" Content="Cancel launch" Click="CancelCountdown_Click"
+                        AutomationProperties.Name="Cancel multiplayer launch" Style="{StaticResource OutlineButton}"
+                        Margin="0,16,0,4" Padding="18,7" HorizontalAlignment="Center"/>
+                <TextBlock Text="Esc  •  Controller Back" HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondary}"/>
             </StackPanel>
         </Border>
 

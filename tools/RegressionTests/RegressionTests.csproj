@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../DiagnosticReport.cs" />
+    <Compile Include="../../PresenceRefresh.cs" />
     <Compile Include="../../LobbyReadiness.cs" />
     <Compile Include="../../CalibrationSamples.cs" />
     <Compile Include="../../ControllerPollingTesterService.cs" />
@@ -37,6 +39,7 @@
     <Compile Include="../../Loudness.cs" />
     <Compile Include="../../LibraryVerification.cs" />
     <Compile Include="../../LobbyComparison.cs" />
+    <Compile Include="../../RelayBackoff.cs" />
     <Compile Include="../../SetlistDraft.cs" />
     <Compile Include="../../FriendRequestItem.cs" />
     <Compile Include="../../TemporarySessionService.cs" />
